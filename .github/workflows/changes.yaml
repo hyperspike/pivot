@@ -1,0 +1,45 @@
+name: Detect changes
+# Reusable: tells callers whether a pull request touches anything besides
+# documentation, so they can skip expensive jobs. Callers skip with a job
+# `if:` rather than `paths-ignore`, because a skipped job still satisfies a
+# required status check while a workflow that never runs does not.
+on:
+  workflow_call:
+    outputs:
+      code:
+        description: "'true' unless every changed file is documentation"
+        value: ${{ jobs.detect.outputs.code }}
+permissions:
+  contents: read
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Anything other than a pull request (e.g. a push to main) runs everything.
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE...$HEAD")
+          echo "Changed files:"; echo "$files"
+          # Documentation: anything under docs/, Markdown files, and LICENSE files.
+          # An empty diff also counts as code, to stay on the safe side.
+          if [ -z "$files" ] || grep -qvE '^(docs/|LICENSE)|\.md$' <<< "$files"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "Documentation-only change: skipping build, test and scan jobs."
+          fi
