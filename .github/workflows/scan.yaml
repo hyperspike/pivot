@@ -13,7 +13,11 @@ permissions:
   security-events: write
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yaml
   hadolint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,6 +25,8 @@ jobs:
       with:
         dockerfile: Dockerfile
   gosec:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
     - name: Check out code into the Go module directory
@@ -42,6 +48,8 @@ jobs:
         sarif_file: results.sarif
   golangci:
     name: lint
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

@@ -69,3 +69,42 @@ This part isn't built yet. A separate bootstrap tool will provision the hub clus
 3. ArgoCD on the hub manages the hub from git, like every other component.
 
 The bootstrap tool isn't needed again after that.
+
+## Planned: multi-cluster ([#209](https://github.com/hyperspike/pivot/issues/209))
+
+![planned multi-cluster flow](multi-cluster.png)
+
+> Source: [`multi-cluster.drawio`](multi-cluster.drawio). Re-export it the same way as the workflow diagram.
+
+This part isn't built yet. The hub from the section above becomes the control plane for workload clusters (spokes), using [argocd-agent](https://github.com/argoproj-labs/argocd-agent):
+
+- **Pull-based.** Each spoke runs an argocd-agent *agent* that dials out to the *principal* on the hub over gRPC with mTLS. The hub needs no inbound access to spokes and holds no credentials for them.
+- **The pivot CA from #210 issues the mTLS certificates** for the principal and each agent.
+- **Each spoke reconciles locally** with its own Argo CD application-controller. Karpenter manages nodes where the provider supports it.
+- **The hub keeps managing itself.** By default, argocd-agent's control plane doesn't reconcile Applications at all, including its own, so the hub also runs an application-controller. Upstream calls this the [hybrid architecture](https://github.com/argoproj-labs/argocd-agent/blob/main/docs/user-guide/managed-agent/hybrid-architecture.md).
+- **There are two kinds of workload cluster:**
+  - managed services (EKS, GKE, AKS, LKE, DOKS);
+  - self-managed control planes on VMs (k3s/k0s/kubeadm) backed by kine.
+
+Still open (tracked in #209):
+
+- Agent mode: *managed* (Applications created on the hub) or *autonomous* (Applications come from git on the spoke, and the hub only observes).
+- How workload clusters are provisioned: by the hub's ArgoCD from `infra`, or outside and then imported like the hub.
+- Where the kine datastore for self-managed spokes lives: an independent database, or one hosted on the hub.
+- In autonomous mode, which git spokes pull from.
+
+## Logo credits
+
+The diagrams embed each project's or vendor's own logo to identify it. The logos are trademarks of their respective projects and are used here only for identification. Sources:
+
+- Kubernetes, Argo, cert-manager: [cncf/artwork](https://github.com/cncf/artwork)
+- Gitea: [go-gitea/gitea](https://github.com/go-gitea/gitea/blob/main/assets/logo.svg)
+- Valkey: [valkey-io/valkey-io.github.io](https://github.com/valkey-io/valkey-io.github.io/blob/main/static/img/Valkey-logo.svg)
+- PostgreSQL: [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Postgresql_elephant.svg)
+- Git: [git-scm.com](https://git-scm.com/downloads/logos)
+- GitHub: [primer/octicons](https://github.com/primer/octicons) (`mark-github`)
+- Karpenter: [aws/karpenter-provider-aws](https://github.com/aws/karpenter-provider-aws/blob/main/website/assets/icons/logo.svg)
+- k3s, SQLite, Akamai (Linode), DigitalOcean: [simple-icons](https://github.com/simple-icons/simple-icons), coloured with each brand's colour
+- EKS, GKE, AKS: draw.io's built-in AWS, Google Cloud and Azure architecture icon libraries
+
+The SVGs are embedded in the `.drawio` files, and the EKS, GKE and AKS icons are draw.io built-in shapes, so neither diagram depends on any external files.
