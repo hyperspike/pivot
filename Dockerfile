@@ -18,5 +18,5 @@ COPY --from=ca /etc/passwd /etc/passwd
 COPY --from=ca /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY ./pivot /pivot
 
-USER pivot
+USER 9911:9911
 ENTRYPOINT ["/pivot"]
