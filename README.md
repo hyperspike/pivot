@@ -51,6 +51,8 @@ It then applies the manifests to the cluster, and pushes the `infra` repository 
 
 Finally it wires up the now cluster local `infra` repository to ArgoCD for continuous deployment.
 
+See [docs/workflow.md](docs/workflow.md) for the step-by-step workflow and a diagram.
+
 ### GitOps Repository
 
 The `infra` repository is a GitOps repository that contains the manifests for bootstrapping bare Cluster to self-hosted, self-managed, GitOps.
@@ -61,10 +63,12 @@ infra/
 ├── argocd
 │   ├── argocd.yaml
 │   ├── kustomization.yaml
-│   └── namespace.yaml
+│   ├── namespace.yaml
+│   └── tls-certs.yaml
 ├── cert-manager
 │   ├── cert-manager.yaml
-│   └── kustomization.yaml
+│   ├── kustomization.yaml
+│   └── pivot-ca.yaml
 ├── gitea
 │   ├── gitea.yaml
 │   └── kustomization.yaml
