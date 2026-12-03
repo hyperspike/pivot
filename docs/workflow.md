@@ -69,3 +69,16 @@ This part isn't built yet. A separate bootstrap tool will provision the hub clus
 3. ArgoCD on the hub manages the hub from git, like every other component.
 
 The bootstrap tool isn't needed again after that.
+
+## Logo credits
+
+The diagram embeds each project's own logo to identify it. The logos are trademarks of their respective projects and are used here only for identification. Sources:
+
+- Kubernetes, Argo, cert-manager: [cncf/artwork](https://github.com/cncf/artwork)
+- Gitea: [go-gitea/gitea](https://github.com/go-gitea/gitea/blob/main/assets/logo.svg)
+- Valkey: [valkey-io/valkey-io.github.io](https://github.com/valkey-io/valkey-io.github.io/blob/main/static/img/Valkey-logo.svg)
+- PostgreSQL: [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Postgresql_elephant.svg)
+- Git: [git-scm.com](https://git-scm.com/downloads/logos)
+- GitHub: [primer/octicons](https://github.com/primer/octicons) (`mark-github`)
+
+The SVGs are embedded in `workflow.drawio`, so the diagram doesn't depend on any external files.
