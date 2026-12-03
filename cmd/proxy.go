@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"hyperspike.io/pivot/internal/kubernetes"
 	"hyperspike.io/pivot/internal/proxy"
 )
 
@@ -32,7 +33,7 @@ func init() {
 	if err := viper.BindPFlag("POD_NAME", proxyCmd.Flags().Lookup("name")); err != nil {
 		panic(err)
 	}
-	proxyCmd.Flags().String("namespace", "", "namespace of the pod to proxy")
+	proxyCmd.Flags().String("namespace", kubernetes.DefaultNamespace, "namespace of the pod to proxy")
 	if err := viper.BindPFlag("POD_NAMESPACE", proxyCmd.Flags().Lookup("namespace")); err != nil {
 		panic(err)
 	}

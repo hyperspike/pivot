@@ -90,12 +90,12 @@ func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 		name = "gitea-0"
 	}
 	if namespace == "" {
-		namespace = "default"
+		namespace = kubernetes.DefaultNamespace
 	}
 	if port == "" {
 		port = "3000"
 	}
-	// GET /api/v1/namespaces/default/pods/gitea-0
+	// GET /api/v1/namespaces/<namespace>/pods/gitea-0
 	req := f.Client.Get().
 		Resource("pods").
 		Namespace(namespace).
@@ -127,7 +127,7 @@ func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 			return resp.Error()
 		}
 	}
-	// POST /api/v1/namespaces/default/pods/gitea-0/portforward
+	// POST /api/v1/namespaces/<namespace>/pods/gitea-0/portforward
 	req = f.Client.Post().
 		Resource("pods").
 		Namespace(namespace).

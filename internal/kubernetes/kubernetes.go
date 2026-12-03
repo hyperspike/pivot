@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
 	"golang.org/x/exp/maps"
 	goyaml "gopkg.in/yaml.v2"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -39,24 +42,61 @@ const (
 	PATH       = "path"
 	SPEC       = "spec"
 	GITEA      = "gitea"
+
+	// DefaultNamespace is where pivot runs Gitea and keeps its secrets.
+	DefaultNamespace = "pivot"
+	// ArgoReader is the Gitea user ArgoCD pulls the infra repo as. It is
+	// only a member of a read-only team.
+	ArgoReader = "argocd"
+	// Project is the ArgoCD AppProject pivot's Applications belong to.
+	Project = "pivot"
+	// CAName names the pivot CA's Certificate, Secret and ClusterIssuer.
+	CAName = "pivot-ca"
+	// CertManagerNamespace is where cert-manager keeps ClusterIssuer secrets.
+	CertManagerNamespace = "cert-manager"
+	selfSignedIssuer     = "pivot-selfsigned"
+	inClusterServer      = "https://kubernetes.default.svc"
+)
+
+var (
+	secretsGVR = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+	// retry settings for waiting on cert-manager; variables so tests can
+	// shorten them.
+	retryAttempts = 60
+	retryInterval = 5 * time.Second
 )
 
 type K8s struct {
 	// Kubernetes client
-	client *dynamic.DynamicClient
+	client dynamic.Interface
 	list   map[string][]*unstructured.Unstructured
 	dryRun bool
 	ctx    context.Context
 	log    *zap.SugaredLogger
+	// namespace holds Gitea, its users' secrets and its custom resources.
+	namespace string
+	// clusterKinds and namespaces record what pivot applies, so the
+	// AppProject only allows those.
+	clusterKinds map[schema.GroupKind]struct{}
+	namespaces   map[string]struct{}
 }
 
-func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext string, dryRun bool) (*K8s, error) {
+func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace string, dryRun bool) (*K8s, error) {
 	KubeContext = kubeContext
 	if ctx == nil {
 		ctx = context.TODO()
 	}
+	if namespace == "" {
+		namespace = DefaultNamespace
+	}
 	log = log.Named("k8s").With("context", kubeContext)
-	k := &K8s{ctx: ctx, log: log}
+	k := &K8s{
+		ctx:          ctx,
+		log:          log,
+		namespace:    namespace,
+		clusterKinds: map[schema.GroupKind]struct{}{},
+		namespaces:   map[string]struct{}{namespace: {}, ARGOCD: {}},
+	}
 	k.list = make(map[string][]*unstructured.Unstructured)
 	if dryRun {
 		k.dryRun = true
@@ -87,10 +127,6 @@ func (k *K8s) ApplyKustomize(path string) error {
 		k.log.Errorw("failed to run kustomize", "error", err)
 		return errors.Wrap(err, "")
 	}
-	if err != nil {
-		k.log.Errorw("failed to run kustomize", "error", err)
-		return errors.Wrap(err, "")
-	}
 	for _, r := range m.Resources() {
 		if err := k.ApplyResource(r); err != nil {
 			k.log.Errorw("failed to apply resource", "error", err)
@@ -111,24 +147,7 @@ func (k *K8s) CreateNamespace(namespace string) error {
 			},
 		},
 	}
-	gvr := schema.GroupVersionResource{
-		Group:    "",
-		Version:  "v1",
-		Resource: "namespaces",
-	}
-	if k.dryRun {
-		k.log.Infow("Dry run: Creating resource", KIND, "Namespace", NAME, namespace)
-		return nil
-	}
-	k.log.Infow("Creating resource", KIND, "Namespace", NAME, namespace)
-	_, err := k.client.Resource(gvr).Create(k.ctx, ns, metav1.CreateOptions{})
-	if err != nil && strings.Contains(err.Error(), "already exists") {
-		return nil
-	} else if err != nil {
-		k.log.Errorw("failed to create resource", "error", err)
-		return errors.Wrap(err, "")
-	}
-	return nil
+	return k.create(schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}, ns)
 }
 
 func (k *K8s) ApplyResource(res *resource.Resource) error {
@@ -157,6 +176,7 @@ func (k *K8s) ApplyResource(res *resource.Resource) error {
 		Resource: resource,
 	}
 	kind := obj.GetKind()
+	k.record(obj)
 	if k.dryRun {
 		k.log.Infow("Dry run: Creating resource", NAMESPACE, namespace, KIND, kind, NAME, obj.GetName())
 		return nil
@@ -184,7 +204,198 @@ func (k *K8s) ApplyResource(res *resource.Resource) error {
 	return nil
 }
 
-func (k *K8s) CreateArgoInit(path, user, password string) error {
+// record notes the namespace or, for cluster-scoped objects, the kind of an
+// object pivot applies, for the AppProject's allow lists.
+func (k *K8s) record(obj *unstructured.Unstructured) {
+	if ns := obj.GetNamespace(); ns != "" {
+		k.namespaces[ns] = struct{}{}
+		return
+	}
+	k.clusterKinds[obj.GroupVersionKind().GroupKind()] = struct{}{}
+}
+
+// create creates obj, treating "already exists" as success. namespace is
+// empty for cluster-scoped objects.
+func (k *K8s) create(gvr schema.GroupVersionResource, obj *unstructured.Unstructured) error {
+	kind, name, namespace := obj.GetKind(), obj.GetName(), obj.GetNamespace()
+	if k.dryRun {
+		k.log.Infow("Dry run: Creating resource", NAMESPACE, namespace, KIND, kind, NAME, name)
+		return nil
+	}
+	k.log.Infow("Creating resource", NAMESPACE, namespace, KIND, kind, NAME, name)
+	var err error
+	if namespace == "" {
+		_, err = k.client.Resource(gvr).Create(k.ctx, obj, metav1.CreateOptions{})
+	} else {
+		_, err = k.client.Resource(gvr).Namespace(namespace).Create(k.ctx, obj, metav1.CreateOptions{})
+	}
+	if apierrors.IsAlreadyExists(err) {
+		k.log.Infow("Resource already exists, ignoring", KIND, kind, NAME, name)
+		return nil
+	}
+	if err != nil {
+		k.log.Errorw("failed to create resource", "error", err, NAMESPACE, namespace, KIND, kind, NAME, name)
+		return errors.Wrap(err, "")
+	}
+	return nil
+}
+
+// retry calls fn until it succeeds or the attempts run out.
+func (k *K8s) retry(what string, fn func() error) error {
+	var err error
+	for i := 0; i < retryAttempts; i++ {
+		if err = fn(); err == nil {
+			return nil
+		}
+		k.log.Infow("waiting", "for", what, "try", i, "error", err)
+		select {
+		case <-k.ctx.Done():
+			return k.ctx.Err()
+		case <-time.After(retryInterval):
+		}
+	}
+	return errors.Wrapf(err, "gave up waiting for %s", what)
+}
+
+// Namespace is the namespace Gitea and pivot's secrets live in.
+func (k *K8s) Namespace() string {
+	return k.namespace
+}
+
+// RepoURL is the in-cluster URL ArgoCD pulls the infra repo from.
+func (k *K8s) RepoURL() string {
+	return "https://" + k.GiteaHost() + "/infra/infra"
+}
+
+// GiteaHost is Gitea's in-cluster service hostname.
+func (k *K8s) GiteaHost() string {
+	return GITEA + "." + k.namespace + ".svc"
+}
+
+// CAObjects returns the cert-manager objects for the pivot CA: a self-signed
+// ClusterIssuer, the CA Certificate it signs, and a ClusterIssuer that issues
+// from that CA.
+func CAObjects() []*unstructured.Unstructured {
+	issuerRef := func(name string) map[string]interface{} {
+		return map[string]interface{}{NAME: name, KIND: "ClusterIssuer", "group": "cert-manager.io"}
+	}
+	return []*unstructured.Unstructured{
+		{Object: map[string]interface{}{
+			APIVERSION: "cert-manager.io/v1",
+			KIND:       "ClusterIssuer",
+			METADATA:   map[string]interface{}{NAME: selfSignedIssuer},
+			SPEC:       map[string]interface{}{"selfSigned": map[string]interface{}{}},
+		}},
+		{Object: map[string]interface{}{
+			APIVERSION: "cert-manager.io/v1",
+			KIND:       "Certificate",
+			METADATA:   map[string]interface{}{NAME: CAName, NAMESPACE: CertManagerNamespace},
+			SPEC: map[string]interface{}{
+				"isCA":       true,
+				"commonName": CAName,
+				"secretName": CAName,
+				"duration":   "87600h",
+				"privateKey": map[string]interface{}{"algorithm": "ECDSA", "size": int64(256)},
+				"issuerRef":  issuerRef(selfSignedIssuer),
+			},
+		}},
+		{Object: map[string]interface{}{
+			APIVERSION: "cert-manager.io/v1",
+			KIND:       "ClusterIssuer",
+			METADATA:   map[string]interface{}{NAME: CAName},
+			SPEC:       map[string]interface{}{"ca": map[string]interface{}{"secretName": CAName}},
+		}},
+	}
+}
+
+// CreateCA creates the pivot CA with cert-manager, waits for it to be
+// issued, and returns its PEM certificate. cert-manager must already be
+// installed; its webhook may still be starting, so creates are retried. In a
+// dry run it returns no certificate.
+func (k *K8s) CreateCA() ([]byte, error) {
+	k.list["ca"] = CAObjects()
+	for _, obj := range k.list["ca"] {
+		k.record(obj)
+		resource := strings.ToLower(obj.GetKind()) + "s"
+		gvr := schema.GroupVersionResource{Group: "cert-manager.io", Version: "v1", Resource: resource}
+		if err := k.retry("cert-manager webhook", func() error { return k.create(gvr, obj) }); err != nil {
+			return nil, err
+		}
+	}
+	if k.dryRun {
+		return nil, nil
+	}
+	var ca []byte
+	err := k.retry("pivot CA certificate", func() error {
+		secret, err := k.client.Resource(secretsGVR).Namespace(CertManagerNamespace).Get(k.ctx, CAName, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		ca, err = secretValue(secret, "ca.crt")
+		if err == nil && len(ca) == 0 {
+			err = errors.New("ca.crt is empty")
+		}
+		return err
+	})
+	return ca, err
+}
+
+// ArgoTLSPatch returns a patch for argocd-tls-certs-cm that makes ArgoCD trust
+// ca for host.
+func ArgoTLSPatch(host string, ca []byte) ([]byte, error) {
+	return goyaml.Marshal(map[string]interface{}{
+		APIVERSION: "v1",
+		KIND:       "ConfigMap",
+		// No namespace: the upstream install manifest has none, and the
+		// kustomization's namespace is applied after patches.
+		METADATA: map[string]interface{}{NAME: "argocd-tls-certs-cm"},
+		"data":   map[string]interface{}{host: string(ca)},
+	})
+}
+
+func secretValue(secret *unstructured.Unstructured, key string) ([]byte, error) {
+	v, found, err := unstructured.NestedString(secret.Object, "data", key)
+	if err != nil {
+		return nil, errors.Wrap(err, "")
+	}
+	if !found {
+		return nil, fmt.Errorf("secret %s has no key %q", secret.GetName(), key)
+	}
+	b, err := base64.StdEncoding.DecodeString(v)
+	return b, errors.Wrap(err, "")
+}
+
+func (k *K8s) appProject() *unstructured.Unstructured {
+	namespaces := maps.Keys(k.namespaces)
+	sort.Strings(namespaces)
+	destinations := make([]interface{}, 0, len(namespaces))
+	for _, ns := range namespaces {
+		destinations = append(destinations, map[string]interface{}{"server": inClusterServer, NAMESPACE: ns})
+	}
+	kinds := maps.Keys(k.clusterKinds)
+	sort.Slice(kinds, func(i, j int) bool { return kinds[i].String() < kinds[j].String() })
+	whitelist := make([]interface{}, 0, len(kinds))
+	for _, gk := range kinds {
+		whitelist = append(whitelist, map[string]interface{}{"group": gk.Group, KIND: gk.Kind})
+	}
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		APIVERSION: "argoproj.io/v1alpha1",
+		KIND:       "AppProject",
+		METADATA:   map[string]interface{}{NAME: Project, NAMESPACE: ARGOCD},
+		SPEC: map[string]interface{}{
+			"description":              "Pivot's GitOps components",
+			"sourceRepos":              []interface{}{k.RepoURL()},
+			"destinations":             destinations,
+			"clusterResourceWhitelist": whitelist,
+		},
+	}}
+}
+
+// CreateArgoInit registers the infra repo with ArgoCD using the read-only
+// reader credentials, and creates the pivot AppProject and the Applications
+// that sync the repo. Call it after every ApplyKustomize, CreateCA and
+// CreateGitea, since the AppProject only allows what those applied.
+func (k *K8s) CreateArgoInit(readerPassword string) error {
 	repo := &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: "v1",
@@ -200,34 +411,24 @@ func (k *K8s) CreateArgoInit(path, user, password string) error {
 				},
 			},
 			"type": "Opaque",
-			"data": map[string]interface{}{
-				"insecure": base64.StdEncoding.EncodeToString([]byte("true")),
-				NAME:       base64.StdEncoding.EncodeToString([]byte("infra")),
-				"username": base64.StdEncoding.EncodeToString([]byte(user)),
-				"password": base64.StdEncoding.EncodeToString([]byte(password)),
-				"project":  base64.StdEncoding.EncodeToString([]byte(DEFAULT)),
-				"type":     base64.StdEncoding.EncodeToString([]byte("git")),
-				"url":      base64.StdEncoding.EncodeToString([]byte("https://gitea.default.svc/infra/infra")), // this is the internal url
+			"stringData": map[string]interface{}{
+				NAME:       "infra",
+				"username": ArgoReader,
+				"password": readerPassword,
+				"project":  Project,
+				"type":     "git",
+				"url":      k.RepoURL(), // this is the internal url
 			},
 		},
 	}
-
-	gvr := schema.GroupVersionResource{
-		Group:    "",
-		Version:  "v1",
-		Resource: "secrets",
+	if err := k.create(secretsGVR, repo); err != nil {
+		return err
 	}
-	if k.dryRun {
-		k.log.Infow("Dry run: Creating resource", NAMESPACE, ARGOCD, KIND, "Secret", NAME, "infra-repo")
-	} else {
-		k.log.Infow("Creating resource", NAMESPACE, ARGOCD, KIND, "Secret", NAME, "infra-repo")
-		_, err := k.client.Resource(gvr).Namespace(ARGOCD).Create(k.ctx, repo, metav1.CreateOptions{})
-		if err != nil && strings.Contains(err.Error(), "already exists") {
-			k.log.Infow("Repo already exists, ignoring")
-		} else if err != nil {
-			k.log.Errorw("failed to create repo resource", "error", err)
-			return errors.Wrap(err, "")
-		}
+
+	project := k.appProject()
+	k.list[ARGOCD] = []*unstructured.Unstructured{project}
+	if err := k.create(schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "appprojects"}, project); err != nil {
+		return err
 	}
 
 	argo := &unstructured.Unstructured{
@@ -248,12 +449,12 @@ func (k *K8s) CreateArgoInit(path, user, password string) error {
 			SPEC: map[string]interface{}{
 				"destination": map[string]interface{}{
 					NAMESPACE: ARGOCD,
-					"server":  "https://kubernetes.default.svc",
+					"server":  inClusterServer,
 				},
-				"project": DEFAULT,
+				"project": Project,
 				"source": map[string]interface{}{
 					PATH:             INIT,
-					"repoURL":        "https://gitea.default.svc/infra/infra",
+					"repoURL":        k.RepoURL(),
 					"targetRevision": "HEAD",
 				},
 				"syncPolicy": map[string]interface{}{
@@ -262,24 +463,9 @@ func (k *K8s) CreateArgoInit(path, user, password string) error {
 			},
 		},
 	}
-	k.list[ARGOCD] = []*unstructured.Unstructured{}
 	k.list[ARGOCD] = append(k.list[ARGOCD], argo)
-	gvr = schema.GroupVersionResource{
-		Group:    "argoproj.io",
-		Version:  "v1alpha1",
-		Resource: "applications",
-	}
-	if k.dryRun {
-		k.log.Infow("Dry run: Creating resource", NAMESPACE, ARGOCD, KIND, "Application", NAME, INIT)
-	} else {
-		k.log.Infow("Creating resource", NAMESPACE, ARGOCD, KIND, "Application", NAME, INIT)
-		_, err := k.client.Resource(gvr).Namespace(ARGOCD).Create(k.ctx, argo, metav1.CreateOptions{})
-		if err != nil && strings.Contains(err.Error(), "already exists") {
-			k.log.Infow("Argo already exists, ignoring")
-		} else if err != nil {
-			k.log.Errorw("failed to create argo resource", "error", err)
-			return errors.Wrap(err, "")
-		}
+	if err := k.create(schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}, argo); err != nil {
+		return err
 	}
 
 	apps := &unstructured.Unstructured{
@@ -336,12 +522,12 @@ func (k *K8s) CreateArgoInit(path, user, password string) error {
 					SPEC: map[string]interface{}{
 						"destination": map[string]interface{}{
 							NAMESPACE: ARGOCD,
-							"server":  "https://kubernetes.default.svc",
+							"server":  inClusterServer,
 						},
-						"project": DEFAULT,
+						"project": Project,
 						"source": map[string]interface{}{
 							PATH:             "{{.path}}",
-							"repoURL":        "https://gitea.default.svc/infra/infra",
+							"repoURL":        k.RepoURL(),
 							"targetRevision": "HEAD",
 						},
 						"syncPolicy": map[string]interface{}{
@@ -356,138 +542,113 @@ func (k *K8s) CreateArgoInit(path, user, password string) error {
 	return nil
 }
 
-func (k *K8s) GetPivotPassword() (string, error) {
-	secret, err := k.client.Resource(schema.GroupVersionResource{
-		Group:    "",
-		Version:  "v1",
-		Resource: "secrets",
-	}).Namespace(DEFAULT).Get(k.ctx, "pivot-password", metav1.GetOptions{})
+// GetPivotPassword returns the password of the Gitea user created by
+// `pivot run`, read from its "<user>-password" Secret.
+func (k *K8s) GetPivotPassword(user string) (string, error) {
+	secret, err := k.client.Resource(secretsGVR).Namespace(k.namespace).Get(k.ctx, user+"-password", metav1.GetOptions{})
 	if err != nil {
 		k.log.Errorw("failed to get secret", "error", err)
 		return "", errors.Wrap(err, "")
 	}
-	pass, _, err := unstructured.NestedString(secret.Object, "data", "password")
+	pass, err := secretValue(secret, "password")
 	if err != nil {
-		k.log.Errorw("failed to get password", "error", err)
-		return "", errors.Wrap(err, "")
+		k.log.Errorw("failed to read password", "error", err)
+		return "", err
 	}
-	passb64, err := base64.StdEncoding.DecodeString(pass)
-	if err != nil {
-		k.log.Errorw("failed to decode password", "error", err)
-		return "", errors.Wrap(err, "")
-	}
-	return string(passb64), nil
+	return string(pass), nil
 }
 
-func (k *K8s) CreateGitea(path, user, password, domain string, valkey bool) error {
+func (k *K8s) passwordSecret(user, password string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{
+		Object: map[string]interface{}{
+			APIVERSION: "v1",
+			KIND:       "Secret",
+			METADATA: map[string]interface{}{
+				NAME:      user + "-password",
+				NAMESPACE: k.namespace,
+			},
+			"type": "Opaque",
+			"stringData": map[string]interface{}{
+				"password": password,
+			},
+		},
+	}
+}
+
+func (k *K8s) giteaUser(name, email string) *unstructured.Unstructured {
+	spec := map[string]interface{}{
+		"email": email,
+		"password": map[string]interface{}{
+			NAME:  name + "-password",
+			"key": "password",
+		},
+		"instance": map[string]interface{}{
+			NAME: GITEA,
+		},
+	}
+	return &unstructured.Unstructured{
+		Object: map[string]interface{}{
+			APIVERSION: "hyperspike.io/v1",
+			KIND:       "User",
+			METADATA: map[string]interface{}{
+				NAME:      name,
+				NAMESPACE: k.namespace,
+			},
+			SPEC: spec,
+		},
+	}
+}
+
+// CreateGitea creates Gitea with a certificate from the pivot CA, the admin
+// user, the read-only ArgoCD reader user, and the infra org and repo. Their
+// password Secrets are created directly and are not written to the repo.
+func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey bool) error {
+	if user == ArgoReader {
+		return fmt.Errorf("user %q is reserved for ArgoCD", ArgoReader)
+	}
+	giteaGVR := func(resource string) schema.GroupVersionResource {
+		return schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: resource}
+	}
 	gitea := &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: "hyperspike.io/v1",
 			KIND:       "Gitea",
 			METADATA: map[string]interface{}{
 				NAME:      GITEA,
-				NAMESPACE: DEFAULT,
+				NAMESPACE: k.namespace,
 			},
 			SPEC: map[string]interface{}{
-				"tls":        true,
-				"valkey":     valkey,
-				"certIssuer": "selfsigned",
+				"tls":            true,
+				"valkey":         valkey,
+				"certIssuer":     CAName,
+				"certIssuerType": "ClusterIssuer",
 				"ingress": map[string]interface{}{
 					"host": domain,
 				},
 			},
 		},
 	}
-	k.list[GITEA] = []*unstructured.Unstructured{}
-	k.list[GITEA] = append(k.list[GITEA], gitea)
-	gvr := schema.GroupVersionResource{
-		Group:    "hyperspike.io",
-		Version:  "v1",
-		Resource: GITEA,
+	k.list[GITEA] = []*unstructured.Unstructured{gitea}
+	if err := k.create(giteaGVR(GITEA), gitea); err != nil {
+		return err
 	}
-	if k.dryRun {
-		k.log.Infow("Dry run: Creating resource", NAMESPACE, DEFAULT, KIND, "Gitea", NAME, GITEA)
-	} else {
-		k.log.Infow("Creating resource", NAMESPACE, DEFAULT, KIND, "Gitea", NAME, GITEA)
-		_, err := k.client.Resource(gvr).Namespace(DEFAULT).Create(k.ctx, gitea, metav1.CreateOptions{})
-		if err != nil && strings.Contains(err.Error(), "already exists") {
-			k.log.Infow("Gitea already exists, ignoring")
-		} else if err != nil {
-			k.log.Errorw("failed to create gitea resource", "error", err)
-			return errors.Wrap(err, "")
+
+	for _, s := range []*unstructured.Unstructured{
+		k.passwordSecret(user, password),
+		k.passwordSecret(ArgoReader, readerPassword),
+	} {
+		if err := k.create(secretsGVR, s); err != nil {
+			return err
 		}
 	}
 
-	base64pass := base64.StdEncoding.EncodeToString([]byte(password))
-
-	passwordSecret := &unstructured.Unstructured{
-		Object: map[string]interface{}{
-			APIVERSION: "v1",
-			KIND:       "Secret",
-			METADATA: map[string]interface{}{
-				NAME:      user + "-password",
-				NAMESPACE: DEFAULT,
-			},
-			"type": "Opaque",
-			"data": map[string]interface{}{
-				"password": base64pass,
-			},
-		},
-	}
-	gvr = schema.GroupVersionResource{
-		Group:    "",
-		Version:  "v1",
-		Resource: "secrets",
-	}
-	if k.dryRun {
-		k.log.Infow("Dry run: Creating resource", NAMESPACE, DEFAULT, KIND, "Secret", NAME, user+"-password")
-	} else {
-		k.log.Infow("Creating resource", NAMESPACE, DEFAULT, KIND, "Secret", NAME, user+"-password")
-		_, err := k.client.Resource(gvr).Namespace(DEFAULT).Create(k.ctx, passwordSecret, metav1.CreateOptions{})
-		if err != nil && strings.Contains(err.Error(), "already exists") {
-			k.log.Infow("Password already exists, ignoring")
-		} else if err != nil {
-			k.log.Errorw("failed to create password resource", "error", err)
-			return errors.Wrap(err, "")
-		}
-	}
-
-	giteaUser := &unstructured.Unstructured{
-		Object: map[string]interface{}{
-			APIVERSION: "hyperspike.io/v1",
-			KIND:       "User",
-			METADATA: map[string]interface{}{
-				NAME:      user,
-				NAMESPACE: DEFAULT,
-			},
-			SPEC: map[string]interface{}{
-				"email": fmt.Sprintf("%s@%s", user, domain),
-				"password": map[string]interface{}{
-					NAME:  user + "-password",
-					"key": "password",
-				},
-				"instance": map[string]interface{}{
-					NAME: GITEA,
-				},
-			},
-		},
-	}
-	k.list[GITEA] = append(k.list[GITEA], giteaUser)
-	gvr = schema.GroupVersionResource{
-		Group:    "hyperspike.io",
-		Version:  "v1",
-		Resource: "users",
-	}
-	if k.dryRun {
-		k.log.Infow("Dry run: Creating resource", NAMESPACE, DEFAULT, KIND, "User", NAME, user)
-	} else {
-		k.log.Infow("Creating resource", NAMESPACE, DEFAULT, KIND, "User", NAME, user)
-		_, err := k.client.Resource(gvr).Namespace(DEFAULT).Create(k.ctx, giteaUser, metav1.CreateOptions{})
-		if err != nil && strings.Contains(err.Error(), "already exists") {
-			k.log.Infow("User already exists, ignoring")
-		} else if err != nil {
-			k.log.Errorw("failed to create user resource", "error", err)
-			return errors.Wrap(err, "")
+	for _, u := range []*unstructured.Unstructured{
+		k.giteaUser(user, fmt.Sprintf("%s@%s", user, domain)),
+		k.giteaUser(ArgoReader, fmt.Sprintf("%s@%s", ArgoReader, domain)),
+	} {
+		k.list[GITEA] = append(k.list[GITEA], u)
+		if err := k.create(giteaGVR("users"), u); err != nil {
+			return err
 		}
 	}
 
@@ -497,7 +658,7 @@ func (k *K8s) CreateGitea(path, user, password, domain string, valkey bool) erro
 			KIND:       "Org",
 			METADATA: map[string]interface{}{
 				NAME:      "infra",
-				NAMESPACE: DEFAULT,
+				NAMESPACE: k.namespace,
 			},
 			SPEC: map[string]interface{}{
 				"description": "Infrastructure team",
@@ -512,27 +673,23 @@ func (k *K8s) CreateGitea(path, user, password, domain string, valkey bool) erro
 						"createOrgRepo":   true,
 						"members":         []string{user},
 					},
+					{
+						NAME:              "readers",
+						"description":     "Read-only access for ArgoCD",
+						"permission":      "read",
+						"includeAllRepos": true,
+						"unitsMap": map[string]interface{}{
+							"repo.code": "read",
+						},
+						"members": []string{ArgoReader},
+					},
 				},
 			},
 		},
 	}
 	k.list[GITEA] = append(k.list[GITEA], org)
-	gvr = schema.GroupVersionResource{
-		Group:    "hyperspike.io",
-		Version:  "v1",
-		Resource: "orgs",
-	}
-	if k.dryRun {
-		k.log.Infow("Dry run: Creating resource", NAMESPACE, DEFAULT, KIND, "Org", NAME, "infra")
-	} else {
-		k.log.Infow("Creating resource", NAMESPACE, DEFAULT, KIND, "Org", NAME, "infra")
-		_, err := k.client.Resource(gvr).Namespace(DEFAULT).Create(k.ctx, org, metav1.CreateOptions{})
-		if err != nil && strings.Contains(err.Error(), "already exists") {
-			k.log.Infow("Org already exists, ignoring")
-		} else if err != nil {
-			k.log.Errorw("failed to create org resource", "error", err)
-			return errors.Wrap(err, "")
-		}
+	if err := k.create(giteaGVR("orgs"), org); err != nil {
+		return err
 	}
 
 	repo := &unstructured.Unstructured{
@@ -541,7 +698,7 @@ func (k *K8s) CreateGitea(path, user, password, domain string, valkey bool) erro
 			KIND:       "Repo",
 			METADATA: map[string]interface{}{
 				NAME:      "infra",
-				NAMESPACE: DEFAULT,
+				NAMESPACE: k.namespace,
 			},
 			SPEC: map[string]interface{}{
 				"org": map[string]interface{}{
@@ -552,24 +709,7 @@ func (k *K8s) CreateGitea(path, user, password, domain string, valkey bool) erro
 		},
 	}
 	k.list[GITEA] = append(k.list[GITEA], repo)
-	gvr = schema.GroupVersionResource{
-		Group:    "hyperspike.io",
-		Version:  "v1",
-		Resource: "repoes",
-	}
-	if k.dryRun {
-		k.log.Infow("Dry run: Creating resource", NAMESPACE, DEFAULT, KIND, "Repo", NAME, "infra")
-	} else {
-		k.log.Infow("Creating resource", NAMESPACE, DEFAULT, KIND, "Repo", NAME, "infra")
-		_, err := k.client.Resource(gvr).Namespace(DEFAULT).Create(k.ctx, repo, metav1.CreateOptions{})
-		if err != nil && strings.Contains(err.Error(), "already exists") {
-			k.log.Infow("Repo already exists, ignoring")
-		} else if err != nil {
-			k.log.Errorw("failed to create repo resource", "error", err)
-			return errors.Wrap(err, "")
-		}
-	}
-	return nil
+	return k.create(giteaGVR("repoes"), repo)
 }
 
 func (k *K8s) WriteGiteaToFile(path string) error {
@@ -579,6 +719,16 @@ func (k *K8s) WriteGiteaToFile(path string) error {
 	}
 	return k.writeToFile(GITEA, path)
 }
+
+// WriteCAToFile writes the pivot CA's cert-manager objects; run CreateCA
+// first.
+func (k *K8s) WriteCAToFile(path string) error {
+	if len(k.list["ca"]) == 0 {
+		return errors.New("no objects to write, you may need to run CreateCA first")
+	}
+	return k.writeToFile("ca", path)
+}
+
 func (k *K8s) WriteArgoToFile(path string) error {
 	if len(k.list[ARGOCD]) == 0 {
 		k.log.Error("no objects to write, you may need to run CreateArgoInit first")

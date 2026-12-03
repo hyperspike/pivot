@@ -76,8 +76,8 @@ Once installed, you can start the bootstrapping process.
     *   **ArgoCD Sync**: It wires up ArgoCD to watch this repository.
 
     **Useful Flags:**
-    *   `-n, --namespace string`: Specify a namespace (defaults to context default).
-    *   `-p, --password string`: Set a custom password for the Gitea `pivot` user. If not set, one is generated.
+    *   `-n, --namespace string`: Namespace for Gitea and pivot's secrets (default "pivot").
+    *   `--password-file string`: Read the Gitea `pivot` user's password from a file, or `-` for stdin (or set `PIVOT_PASSWD`). If not set, one is generated.
     *   `-r, --remote string`: Set the remote repository domain (default "git.local.net").
     *   `-d, --dry-run`: Simulate the process without making changes to the cluster.
 
@@ -115,7 +115,7 @@ pivot proxy
 If you didn't manually set a password during the run step, retrieve the generated password:
 
 ```bash
-pivot password
+pivot password    # add -u <user> / -n <namespace> if you changed them
 ```
 *Copy the output password.*
 
@@ -137,9 +137,9 @@ Once pushed, ArgoCD will automatically detect the changes in the repository and 
     pivot --help
     pivot run --help
     ```
-*   **Check Pods**: If something fails, check the status of the pods in the current namespace.
+*   **Check Pods**: If something fails, check the status of the pods in the `pivot` namespace.
     ```bash
-    kubectl get pods
+    kubectl -n pivot get pods
     ```
 *   **Logs**: View logs of specific pods for debugging.
     ```bash

@@ -17,14 +17,19 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"go.uber.org/zap"
+	kusttypes "sigs.k8s.io/kustomize/api/types"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 type Spool struct {
 	Repo   *git.Repository
 	Path   string
 	Remote string
-	ctx    context.Context
-	log    *zap.SugaredLogger
+	// CABundle is the PEM CA bundle used to verify the remote's TLS
+	// certificate when pushing. When empty the system roots are used.
+	CABundle []byte
+	ctx      context.Context
+	log      *zap.SugaredLogger
 }
 
 var (
@@ -201,6 +206,26 @@ func (s *Spool) AddRemote(name, remote string) error {
 	return err
 }
 
+// TrustCA saves ca in the repository's .git directory and points git's
+// http.<url>.sslCAInfo at it, so plain `git push` to url verifies the
+// server against ca. It also sets CABundle for pushes made by pivot.
+func (s *Spool) TrustCA(url string, ca []byte) error {
+	s.CABundle = ca
+	abs, err := filepath.Abs(filepath.Join(s.Path, ".git", "pivot-ca.crt"))
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(abs, ca, 0600); err != nil {
+		return err
+	}
+	cfg, err := s.Repo.Config()
+	if err != nil {
+		return err
+	}
+	cfg.Raw.Section("http").Subsection(url).SetOption("sslCAInfo", abs)
+	return s.Repo.SetConfig(cfg)
+}
+
 func (s *Spool) PushBasic(remote, user, pass string) error {
 	remoteObj, err := s.Repo.Remote(remote)
 	if err != nil {
@@ -213,9 +238,9 @@ func (s *Spool) PushBasic(remote, user, pass string) error {
 		Password: pass,
 	}
 	err = s.Repo.Push(&git.PushOptions{
-		RemoteName:      remote,
-		InsecureSkipTLS: true,
-		Auth:            auth,
+		RemoteName: remote,
+		CABundle:   s.CABundle,
+		Auth:       auth,
 	})
 	if err != nil {
 		s.log.Errorw("failed to push", "error", err)
@@ -474,6 +499,89 @@ func (s *Spool) createKustomizationWithNamespace(path, namespace, msg string) er
 		return err
 	}
 	return nil
+}
+
+// AddToKustomization writes content to dir/file, lists the file under
+// section ("resources" or "patches") in dir/kustomization.yaml, and commits
+// both.
+func (s *Spool) AddToKustomization(dir, file, section string, content []byte) error {
+	w, err := s.Repo.Worktree()
+	if err != nil {
+		return err
+	}
+	f := filepath.Join(s.Path, dir, file)
+	if !strings.HasPrefix(filepath.Clean(f), filepath.Clean(s.Path)+string(filepath.Separator)) {
+		return fmt.Errorf("invalid file path %s", f)
+	}
+	if err := os.MkdirAll(filepath.Dir(f), 0750); err != nil {
+		return err
+	}
+	if err := os.WriteFile(f, content, 0600); err != nil {
+		return err
+	}
+	kf := filepath.Join(s.Path, dir, "kustomization.yaml")
+	raw, err := os.ReadFile(filepath.Clean(kf))
+	if err != nil {
+		return err
+	}
+	k := kusttypes.Kustomization{}
+	if err := sigsyaml.Unmarshal(raw, &k); err != nil {
+		return err
+	}
+	switch section {
+	case "resources":
+		if !includes(k.Resources, file) {
+			k.Resources = append(k.Resources, file)
+		}
+	case "patches":
+		found := false
+		for _, p := range k.Patches {
+			if p.Path == file {
+				found = true
+			}
+		}
+		if !found {
+			k.Patches = append(k.Patches, kusttypes.Patch{Path: file})
+		}
+	default:
+		return fmt.Errorf("unsupported kustomization section %q", section)
+	}
+	out, err := sigsyaml.Marshal(&k)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Clean(kf), out, 0600); err != nil {
+		return err
+	}
+	if _, err = w.Add(filepath.Join(dir, file)); err != nil {
+		return err
+	}
+	if _, err = w.Add(filepath.Join(dir, "kustomization.yaml")); err != nil {
+		return err
+	}
+	status, err := w.Status()
+	if err != nil {
+		return err
+	}
+	changed := false
+	for _, p := range []string{filepath.Join(dir, file), filepath.Join(dir, "kustomization.yaml")} {
+		if fs, ok := status[filepath.ToSlash(p)]; ok && fs.Staging != git.Unmodified && fs.Staging != git.Untracked {
+			changed = true
+		}
+	}
+	if !changed {
+		return nil // already present, nothing to commit
+	}
+	return s.commit("adding " + filepath.Join(dir, file))
+}
+
+func includes(list []string, item string) bool {
+	for _, i := range list {
+		if i == item {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Spool) createKustomization(path, msg string) error {
