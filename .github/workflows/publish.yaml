@@ -39,7 +39,7 @@ jobs:
   #  - name: Build Installer
   #    run: make build-installer IMG=ghcr.io/${{ github.repository}}:${{ github.ref_name }}
   #  - name: Upload dist/install.yaml to release
-  #    uses: svenstaro/upload-release-action@v2
+  #    uses: svenstaro/upload-release-action@29e53e917877a24fad85510ded594ab3c9ca12de # 2.11.5
   #    with:
   #      repo_token: ${{ secrets.GITHUB_TOKEN }}
   #      file: dist/install.yaml
