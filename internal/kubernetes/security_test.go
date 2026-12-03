@@ -1,0 +1,210 @@
+package kubernetes
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"go.uber.org/zap"
+	goyaml "gopkg.in/yaml.v2"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+)
+
+func secret(namespace, name string, data map[string]string) *unstructured.Unstructured {
+	enc := map[string]interface{}{}
+	for k, v := range data {
+		enc[k] = base64.StdEncoding.EncodeToString([]byte(v))
+	}
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		APIVERSION: "v1",
+		KIND:       "Secret",
+		METADATA:   map[string]interface{}{NAME: name, NAMESPACE: namespace},
+		"data":     enc,
+	}}
+}
+
+// fakeK8s serves objs from a minimal API server: GETs return the object at
+// that path, and POSTs echo the created object back.
+func fakeK8s(t *testing.T, namespace string, objs ...*unstructured.Unstructured) *K8s {
+	t.Helper()
+	byPath := map[string]*unstructured.Unstructured{}
+	for _, o := range objs {
+		byPath["/api/v1/namespaces/"+o.GetNamespace()+"/secrets/"+o.GetName()] = o
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			b := map[string]interface{}{}
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			_ = json.NewEncoder(w).Encode(b)
+		case http.MethodGet:
+			o, ok := byPath[r.URL.Path]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					KIND: "Status", APIVERSION: "v1", "status": "Failure", "reason": "NotFound", "code": 404,
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(o.Object)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client, err := dynamic.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := NewK8s(context.Background(), zap.NewNop().Sugar(), "", namespace, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.dryRun = false
+	k.client = client
+	return k
+}
+
+func dryK8s(t *testing.T) *K8s {
+	t.Helper()
+	k, err := NewK8s(context.Background(), zap.NewNop().Sugar(), "", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func TestGetPivotPasswordUsesUserAndNamespace(t *testing.T) {
+	k := fakeK8s(t, "pivot",
+		secret("pivot", "alice-password", map[string]string{"password": "s3cret"}),
+		secret("default", "pivot-password", map[string]string{"password": "wrong"}),
+	)
+	got, err := k.GetPivotPassword("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "s3cret" {
+		t.Errorf("got %q, want s3cret", got)
+	}
+}
+
+func TestCreateCAReturnsIssuedCert(t *testing.T) {
+	retryInterval = time.Millisecond
+	k := fakeK8s(t, "pivot", secret(CertManagerNamespace, CAName, map[string]string{"ca.crt": "PEM"}))
+	ca, err := k.CreateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(ca) != "PEM" {
+		t.Errorf("got %q, want PEM", ca)
+	}
+	if _, ok := k.clusterKinds[schema.GroupKind{Group: "cert-manager.io", Kind: "ClusterIssuer"}]; !ok {
+		t.Error("ClusterIssuer not allowed in the AppProject")
+	}
+}
+
+func TestDefaultsAwayFromDefaultNamespace(t *testing.T) {
+	k := dryK8s(t)
+	if k.Namespace() != DefaultNamespace || DefaultNamespace == DEFAULT {
+		t.Fatalf("namespace = %q", k.Namespace())
+	}
+	if k.RepoURL() != "https://gitea.pivot.svc/infra/infra" {
+		t.Errorf("RepoURL = %q", k.RepoURL())
+	}
+}
+
+func TestCreateGiteaRejectsReservedUser(t *testing.T) {
+	if err := dryK8s(t).CreateGitea(ArgoReader, "p", "r", "git.local.net", false); err == nil {
+		t.Error("expected an error for the reserved ArgoCD user")
+	}
+}
+
+func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
+	k := dryK8s(t)
+	if err := k.CreateGitea("pivot", "p", "r", "git.local.net", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, obj := range k.list[GITEA] {
+		if obj.GetNamespace() != DefaultNamespace {
+			t.Errorf("%s/%s in namespace %q", obj.GetKind(), obj.GetName(), obj.GetNamespace())
+		}
+		if obj.GetKind() == "Secret" {
+			t.Errorf("secret %s would be committed to the repo", obj.GetName())
+		}
+	}
+	gitea := k.list[GITEA][0]
+	if issuer, _, _ := unstructured.NestedString(gitea.Object, SPEC, "certIssuer"); issuer != CAName {
+		t.Errorf("certIssuer = %q", issuer)
+	}
+	y, err := goyaml.Marshal(k.list[GITEA][len(k.list[GITEA])-2].Object) // Org
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(y), "name: readers") || !strings.Contains(string(y), "permission: read") {
+		t.Errorf("org has no read-only readers team:\n%s", y)
+	}
+}
+
+func TestCreateArgoInitScopesProject(t *testing.T) {
+	k := dryK8s(t)
+	k.record(&unstructured.Unstructured{Object: map[string]interface{}{
+		APIVERSION: "apiextensions.k8s.io/v1", KIND: "CustomResourceDefinition",
+		METADATA: map[string]interface{}{NAME: "x"},
+	}})
+	k.record(&unstructured.Unstructured{Object: map[string]interface{}{
+		APIVERSION: "v1", KIND: "ConfigMap",
+		METADATA: map[string]interface{}{NAME: "x", NAMESPACE: "cert-manager"},
+	}})
+	if err := k.CreateArgoInit("r"); err != nil {
+		t.Fatal(err)
+	}
+	project := k.list[ARGOCD][0]
+	if project.GetKind() != "AppProject" || project.GetName() != Project {
+		t.Fatalf("first object is %s/%s", project.GetKind(), project.GetName())
+	}
+	repos, _, _ := unstructured.NestedStringSlice(project.Object, SPEC, "sourceRepos")
+	if len(repos) != 1 || repos[0] != k.RepoURL() {
+		t.Errorf("sourceRepos = %v", repos)
+	}
+	dests, _, _ := unstructured.NestedSlice(project.Object, SPEC, "destinations")
+	namespaces := make([]string, 0, len(dests))
+	for _, d := range dests {
+		namespaces = append(namespaces, d.(map[string]interface{})[NAMESPACE].(string))
+	}
+	if strings.Join(namespaces, ",") != "argocd,cert-manager,pivot" {
+		t.Errorf("destinations = %v", namespaces)
+	}
+	wl, _, _ := unstructured.NestedSlice(project.Object, SPEC, "clusterResourceWhitelist")
+	if len(wl) != 1 || wl[0].(map[string]interface{})[KIND] != "CustomResourceDefinition" {
+		t.Errorf("clusterResourceWhitelist = %v", wl)
+	}
+	for _, obj := range k.list[ARGOCD][1:] {
+		y, _ := goyaml.Marshal(obj.Object)
+		if strings.Contains(string(y), "project: default") || !strings.Contains(string(y), "project: pivot") {
+			t.Errorf("%s does not use the pivot project:\n%s", obj.GetKind(), y)
+		}
+	}
+}
+
+func TestArgoTLSPatch(t *testing.T) {
+	p, err := ArgoTLSPatch("gitea.pivot.svc", []byte("-----BEGIN CERTIFICATE-----\nabc\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]interface{}{}
+	if err := goyaml.Unmarshal(p, &m); err != nil {
+		t.Fatal(err)
+	}
+	data := m["data"].(map[interface{}]interface{})
+	if data["gitea.pivot.svc"] != "-----BEGIN CERTIFICATE-----\nabc\n" {
+		t.Errorf("patch = %s", p)
+	}
+}
