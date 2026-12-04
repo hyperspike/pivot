@@ -16,20 +16,26 @@
 
 The numbers match the diagram.
 
-1. **Build the local `infra` repo.** pivot runs `git init infra/`, downloads each component's manifests (the ArgoCD install manifest and the latest cert-manager, valkey-operator and gitea-operator releases, plus a postgres-operator tag), writes a `kustomization.yaml` per directory, and commits each step.
+1. **Build the local `infra` repo.** pivot runs `git init infra/`, downloads each component's manifests (the ArgoCD install manifest and the latest cert-manager, valkey-operator and forge-operator releases, plus a postgres-operator tag), writes a `kustomization.yaml` per directory, and commits each step.
 2. **Apply cert-manager** to the cluster.
 3. **Create the pivot CA.** pivot creates a self-signed root, a `pivot-ca` CA Certificate in `cert-manager`, and a `pivot-ca` ClusterIssuer, then waits for the CA to be issued. It commits:
    - `cert-manager/pivot-ca.yaml`, the CA objects, so ArgoCD manages them later.
    - `argocd/tls-certs.yaml`, a patch to `argocd-tls-certs-cm` so ArgoCD trusts the CA for `gitea.<namespace>.svc`.
 
    The local `infra` repo is also set to trust the CA for `https://localhost:3000/`.
-4. **Apply ArgoCD and the operators:** postgres-operator, valkey-operator and gitea-operator.
+
+   It also commits two more ArgoCD patches, for SSO through Gitea:
+   - `argocd/oidc.yaml`, which sets `url` (`https://<--argocd-host>`) and `oidc.config` in `argocd-cm`. The issuer is Gitea's public address, `https://<--remote>/`, which argocd-server must be able to resolve and reach from inside the cluster (an `/etc/hosts` entry on your workstation is not enough), and `rootCA` is the pivot CA. The client ID and secret are `$argocd-gitea-oauth:…` references, not values.
+   - `argocd/rbac.yaml`, which maps the `infra` org's teams to roles in `argocd-rbac-cm`: `infra:admin` to `role:admin` and `infra:readers` to `role:readonly`.
+4. **Apply ArgoCD and the operators:** postgres-operator, valkey-operator and forge-operator.
 5. **Create Gitea and its users** in the pivot namespace (`--namespace`, default `pivot`):
    - Password Secrets for the admin user and the `argocd` reader. These are created through the API and never committed.
-   - A `Gitea` with a certificate from `pivot-ca`.
+   - A `Forge` (forge-operator's Gitea instance) with a certificate from `pivot-ca`.
    - `User`s, the `infra` `Org` (an `admin` team, and a read-only `readers` team that holds `argocd`), and the `infra` `Repo`.
 
    The custom resources are committed to `gitea/`.
+
+   pivot then creates two `OAuthApp`s in the `argocd` namespace and commits them to `argocd/oauthapps.yaml`: `argocd`, a confidential client for the UI, and `argocd-cli`, a public PKCE client for `argocd login --sso`. forge-operator registers them in Gitea and writes their credentials to the `argocd-gitea-oauth` and `argocd-cli-gitea-oauth` Secrets, labelled so ArgoCD can read them.
 6. **Push to Gitea.** pivot port-forwards `gitea-0:3000`, waits for `/api/healthz`, and pushes to the `local` remote (`https://localhost:3000/infra/infra.git`), checking TLS against the pivot CA. An `origin` remote is also added for `https://<--remote>/infra/infra.git`.
 7. **Register the repo with ArgoCD.** pivot creates these directly:
    - The `infra-repo` repository Secret, with the read-only `argocd` user's credentials.
@@ -37,13 +43,14 @@ The numbers match the diagram.
    - The `init` Application.
 
    It commits `init/init.yaml` (the AppProject, the `init` Application and the `init` ApplicationSet) and pushes again.
-8. **pivot exits.** ArgoCD syncs `init/`, which creates the `init` ApplicationSet. That generates one Application per directory: `init`, `gitea`, `argocd`, `cert-manager`, `postgres-operator`, `valkey-operator` and `gitea-operator`. From here on, git is the source of truth.
+8. **pivot exits.** ArgoCD syncs `init/`, which creates the `init` ApplicationSet. That generates one Application per directory: `init`, `gitea`, `argocd`, `cert-manager`, `postgres-operator`, `valkey-operator` and `forge-operator`. From here on, git is the source of truth.
 
 ### Access boundaries
 
 - ArgoCD pulls `https://gitea.<namespace>.svc/infra/infra` as `argocd`, which can only read code.
 - Every pivot Application is in the `pivot` AppProject. Its only source repo is `infra`, and it allows only the namespaces and cluster-scoped kinds that pivot applied in steps 2–5.
 - Passwords come from `--password-file`, stdin, or `PIVOT_PASSWD`, never from a flag.
+- People sign in to ArgoCD through Gitea. Members of the `infra` org's `admin` team are ArgoCD admins, `readers` are read-only, and anyone else who signs in gets no access. ArgoCD's local `admin` account stays enabled as a break-glass login.
 
 ## Making changes after bootstrap
 

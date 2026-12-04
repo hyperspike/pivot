@@ -240,12 +240,25 @@ func (k *K8s) create(gvr schema.GroupVersionResource, obj *unstructured.Unstruct
 	return nil
 }
 
-// retry calls fn until it succeeds or the attempts run out.
+// createForge creates obj, a forge-operator resource, retrying while the
+// operator starts: it applies its own CRDs at startup, so they don't exist
+// straight after its install manifest is applied.
+func (k *K8s) createForge(resource string, obj *unstructured.Unstructured) error {
+	gvr := schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: resource}
+	return k.retry("forge-operator "+resource, func() error { return k.create(gvr, obj) })
+}
+
+// retry calls fn until it succeeds or the attempts run out. Errors that
+// waiting can't fix, such as a rejected object or missing permissions, are
+// returned at once.
 func (k *K8s) retry(what string, fn func() error) error {
 	var err error
 	for i := 0; i < retryAttempts; i++ {
 		if err = fn(); err == nil {
 			return nil
+		}
+		if permanent(err) {
+			return err
 		}
 		k.log.Infow("waiting", "for", what, "try", i, "error", err)
 		select {
@@ -255,6 +268,15 @@ func (k *K8s) retry(what string, fn func() error) error {
 		}
 	}
 	return errors.Wrapf(err, "gave up waiting for %s", what)
+}
+
+// permanent reports whether err is an API error that retrying won't clear.
+// Not found (a CRD that isn't installed yet) and server errors (a webhook
+// that is still starting) are left to retry.
+func permanent(err error) bool {
+	return apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) ||
+		apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) ||
+		apierrors.IsMethodNotSupported(err)
 }
 
 // Namespace is the namespace Gitea and pivot's secrets live in.
@@ -502,7 +524,7 @@ func (k *K8s) CreateArgoInit(readerPassword string) error {
 									PATH: "valkey-operator",
 								},
 								{
-									PATH: "gitea-operator",
+									PATH: "forge-operator",
 								},
 							},
 						},
@@ -588,7 +610,7 @@ func (k *K8s) giteaUser(name, email string) *unstructured.Unstructured {
 	}
 	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
-			APIVERSION: "hyperspike.io/v1",
+			APIVERSION: forgeAPIVersion,
 			KIND:       "User",
 			METADATA: map[string]interface{}{
 				NAME:      name,
@@ -606,13 +628,10 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 	if user == ArgoReader {
 		return fmt.Errorf("user %q is reserved for ArgoCD", ArgoReader)
 	}
-	giteaGVR := func(resource string) schema.GroupVersionResource {
-		return schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: resource}
-	}
 	gitea := &unstructured.Unstructured{
 		Object: map[string]interface{}{
-			APIVERSION: "hyperspike.io/v1",
-			KIND:       "Gitea",
+			APIVERSION: forgeAPIVersion,
+			KIND:       "Forge",
 			METADATA: map[string]interface{}{
 				NAME:      GITEA,
 				NAMESPACE: k.namespace,
@@ -629,7 +648,7 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 		},
 	}
 	k.list[GITEA] = []*unstructured.Unstructured{gitea}
-	if err := k.create(giteaGVR(GITEA), gitea); err != nil {
+	if err := k.createForge("forges", gitea); err != nil {
 		return err
 	}
 
@@ -647,14 +666,14 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 		k.giteaUser(ArgoReader, fmt.Sprintf("%s@%s", ArgoReader, domain)),
 	} {
 		k.list[GITEA] = append(k.list[GITEA], u)
-		if err := k.create(giteaGVR("users"), u); err != nil {
+		if err := k.createForge("users", u); err != nil {
 			return err
 		}
 	}
 
 	org := &unstructured.Unstructured{
 		Object: map[string]interface{}{
-			APIVERSION: "hyperspike.io/v1",
+			APIVERSION: forgeAPIVersion,
 			KIND:       "Org",
 			METADATA: map[string]interface{}{
 				NAME:      "infra",
@@ -667,14 +686,14 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 				},
 				"teams": []map[string]interface{}{
 					{
-						NAME:              "admin",
+						NAME:              AdminTeam,
 						"permission":      "admin",
 						"includeAllRepos": true,
 						"createOrgRepo":   true,
 						"members":         []string{user},
 					},
 					{
-						NAME:              "readers",
+						NAME:              ReadersTeam,
 						"description":     "Read-only access for ArgoCD",
 						"permission":      "read",
 						"includeAllRepos": true,
@@ -688,13 +707,13 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 		},
 	}
 	k.list[GITEA] = append(k.list[GITEA], org)
-	if err := k.create(giteaGVR("orgs"), org); err != nil {
+	if err := k.createForge("orgs", org); err != nil {
 		return err
 	}
 
 	repo := &unstructured.Unstructured{
 		Object: map[string]interface{}{
-			APIVERSION: "hyperspike.io/v1",
+			APIVERSION: forgeAPIVersion,
 			KIND:       "Repo",
 			METADATA: map[string]interface{}{
 				NAME:      "infra",
@@ -709,7 +728,7 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 		},
 	}
 	k.list[GITEA] = append(k.list[GITEA], repo)
-	return k.create(giteaGVR("repoes"), repo)
+	return k.createForge("repoes", repo)
 }
 
 func (k *K8s) WriteGiteaToFile(path string) error {

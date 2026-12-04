@@ -34,9 +34,9 @@ var runCmd = &cobra.Command{
 		if err != nil {
 			return
 		}
-		dryRun := cmd.Flag("dry-run").Value.String() == "true"
+		dryRun := viper.GetBool("PIVOT_DRY_RUN")
 		k8s, err := kubernetes.NewK8s(ctx, log,
-			cmd.Flag("context").Value.String(), cmd.Flag("namespace").Value.String(), dryRun)
+			viper.GetString("PIVOT_CONTEXT"), viper.GetString("PIVOT_NAMESPACE"), dryRun)
 		if err != nil {
 			log.Fatalw("failed to create k8s", "error", err)
 		}
@@ -80,6 +80,25 @@ var runCmd = &cobra.Command{
 		} else {
 			log.Infow("dry run: no CA issued, so ArgoCD's argocd-tls-certs-cm is left unpatched")
 		}
+		remote := viper.GetString("PIVOT_REMOTE")
+		argoHost := viper.GetString("PIVOT_ARGOCD_HOST")
+		// SSO through Gitea. The OAuthApps that hold the client
+		// credentials are created once Gitea exists; until then Argo CD
+		// only has its local admin account, which stays as a break-glass.
+		oidc, err := kubernetes.ArgoOIDCPatch(argoHost, remote, ca)
+		if err != nil {
+			log.Fatalw("failed to build argocd oidc patch", "error", err)
+		}
+		if err := r.AddToKustomization("argocd", "oidc.yaml", "patches", oidc); err != nil {
+			log.Fatalw("failed to add argocd oidc patch", "error", err)
+		}
+		rbac, err := kubernetes.ArgoRBACPatch()
+		if err != nil {
+			log.Fatalw("failed to build argocd rbac patch", "error", err)
+		}
+		if err := r.AddToKustomization("argocd", "rbac.yaml", "patches", rbac); err != nil {
+			log.Fatalw("failed to add argocd rbac patch", "error", err)
+		}
 		if err := k8s.ApplyKustomize("infra/argocd"); err != nil {
 			log.Fatalw("failed to apply argocd", "error", err)
 		}
@@ -92,15 +111,14 @@ var runCmd = &cobra.Command{
 		if err := k8s.ApplyKustomize("infra/valkey-operator"); err != nil {
 			log.Fatalw("failed to apply valkey-operator", "error", err)
 		}
-		if err := k8s.ApplyKustomize("infra/gitea-operator"); err != nil {
-			log.Fatalw("failed to apply gitea-operator", "error", err)
+		if err := k8s.ApplyKustomize("infra/forge-operator"); err != nil {
+			log.Fatalw("failed to apply forge-operator", "error", err)
 		}
 		if err := k8s.CreateNamespace(k8s.Namespace()); err != nil {
 			log.Fatalw("failed to create namespace", "error", err)
 		}
-		remote := cmd.Flag("remote").Value.String()
-		user := cmd.Flag("user").Value.String()
-		valkey := cmd.Flag("valkey").Value.String() == "true"
+		user := viper.GetString("PIVOT_USER")
+		valkey := viper.GetBool("PIVOT_VALKEY")
 		if err := k8s.CreateGitea(user, pass, readerPass, remote, valkey); err != nil {
 			log.Fatalw("failed to create gitea", "error", err)
 		}
@@ -112,6 +130,18 @@ var runCmd = &cobra.Command{
 		}
 		if err := r.GenerateKustomize(k8s.Namespace(), "gitea"); err != nil {
 			log.Fatalw("failed to generate kustomize", "error", err)
+		}
+		if err := k8s.CreateArgoSSO(argoHost); err != nil {
+			log.Fatalw("failed to create argocd oauth apps", "error", err)
+		}
+		apps, err := k8s.ArgoSSOYAML()
+		if err != nil {
+			log.Fatalw("failed to marshal argocd oauth apps", "error", err)
+		}
+		// In argocd/, not gitea/: the kustomization's namespace would
+		// move them out of argocd, where Argo CD reads their Secrets.
+		if err := r.AddToKustomization("argocd", "oauthapps.yaml", "resources", apps); err != nil {
+			log.Fatalw("failed to add argocd oauth apps", "error", err)
 		}
 
 		repoURL := "https://localhost:3000/infra/infra.git"
@@ -125,7 +155,7 @@ var runCmd = &cobra.Command{
 		if !dryRun {
 			failed := true
 			go func() {
-				forwarder, err := proxy.NewForwarder(ctx, log, cmd.Flag("context").Value.String())
+				forwarder, err := proxy.NewForwarder(ctx, log, viper.GetString("PIVOT_CONTEXT"))
 				if err != nil {
 					log.Fatalw("failed to create forwarder", "error", err)
 				}
@@ -252,6 +282,11 @@ func init() {
 		"file holding the Gitea admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]")
 	runCmd.Flags().StringP("remote", "r", "git.local.net", "remote repository [env PIVOT_REMOTE]")
 	if err := viper.BindPFlag("PIVOT_REMOTE", runCmd.Flags().Lookup("remote")); err != nil {
+		panic(err)
+	}
+	runCmd.Flags().String("argocd-host", "argocd.local.net",
+		"host Argo CD is served at, for SSO through Gitea [env PIVOT_ARGOCD_HOST]")
+	if err := viper.BindPFlag("PIVOT_ARGOCD_HOST", runCmd.Flags().Lookup("argocd-host")); err != nil {
 		panic(err)
 	}
 	runCmd.Flags().StringP("user", "u", "pivot", "remote user [env PIVOT_USER]")

@@ -15,13 +15,13 @@ var proxyCmd = &cobra.Command{
 	Short: "proxy a service",
 	Run: func(cmd *cobra.Command, args []string) {
 		ctx := context.TODO()
-		forwarder, err := proxy.NewForwarder(ctx, getLogger(cmd), cmd.Flag("context").Value.String())
+		forwarder, err := proxy.NewForwarder(ctx, getLogger(cmd), viper.GetString("PIVOT_CONTEXT"))
 		if err != nil {
 			panic(err)
 		}
-		if err := forwarder.ForwardPorts(cmd.Flag("name").Value.String(),
-			cmd.Flag("namespace").Value.String(),
-			cmd.Flag("port").Value.String()); err != nil {
+		if err := forwarder.ForwardPorts(viper.GetString("POD_NAME"),
+			viper.GetString("POD_NAMESPACE"),
+			viper.GetString("POD_PORT")); err != nil {
 			panic(err)
 		}
 	},

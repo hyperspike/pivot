@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"hyperspike.io/pivot/internal/kubernetes"
 )
 
@@ -14,7 +15,7 @@ var passwordCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		ctx := context.TODO()
 		kube, err := kubernetes.NewK8s(ctx, getLogger(cmd),
-			cmd.Flag("context").Value.String(), cmd.Flag("namespace").Value.String(), false)
+			viper.GetString("PIVOT_CONTEXT"), cmd.Flag("namespace").Value.String(), false)
 		if err != nil {
 			panic(err)
 		}
