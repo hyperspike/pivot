@@ -9,10 +9,10 @@ import (
 const (
 	// ArgoOAuthSecret holds the client credentials of the Argo CD UI's
 	// OAuth2 application in Gitea.
-	ArgoOAuthSecret = "argocd-gitea-oauth"
+	ArgoOAuthSecret = "argocd-gitea-oauth" // #nosec G101 -- a Secret name, not a credential
 	// ArgoCLIOAuthSecret holds the client ID of the public OAuth2
 	// application `argocd login --sso` signs in through.
-	ArgoCLIOAuthSecret = "argocd-cli-gitea-oauth"
+	ArgoCLIOAuthSecret = "argocd-cli-gitea-oauth" // #nosec G101 -- a Secret name, not a credential
 	// ArgoCLIRedirect is where `argocd login --sso` listens for the callback.
 	ArgoCLIRedirect = "http://localhost:8085/auth/callback"
 	// AdminTeam and ReadersTeam are the infra org's teams, which Gitea
@@ -106,6 +106,7 @@ type oidcConfig struct {
 // Secrets, not values. ca, when set, is trusted for the OIDC calls. The
 // local admin account is left enabled as a break-glass login.
 func ArgoOIDCPatch(argoHost, giteaHost string, ca []byte) ([]byte, error) {
+	// #nosec G117 -- clientSecret is a $secret:key reference Argo CD resolves, not a value
 	cfg, err := goyaml.Marshal(oidcConfig{
 		Name: "Gitea",
 		// Gitea's issuer is its ROOT_URL, with a trailing slash, and Argo
