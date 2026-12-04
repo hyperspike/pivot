@@ -34,9 +34,9 @@ var runCmd = &cobra.Command{
 		if err != nil {
 			return
 		}
-		dryRun := cmd.Flag("dry-run").Value.String() == "true"
+		dryRun := viper.GetBool("PIVOT_DRY_RUN")
 		k8s, err := kubernetes.NewK8s(ctx, log,
-			cmd.Flag("context").Value.String(), cmd.Flag("namespace").Value.String(), dryRun)
+			viper.GetString("PIVOT_CONTEXT"), viper.GetString("PIVOT_NAMESPACE"), dryRun)
 		if err != nil {
 			log.Fatalw("failed to create k8s", "error", err)
 		}
@@ -80,8 +80,8 @@ var runCmd = &cobra.Command{
 		} else {
 			log.Infow("dry run: no CA issued, so ArgoCD's argocd-tls-certs-cm is left unpatched")
 		}
-		remote := cmd.Flag("remote").Value.String()
-		argoHost := cmd.Flag("argocd-host").Value.String()
+		remote := viper.GetString("PIVOT_REMOTE")
+		argoHost := viper.GetString("PIVOT_ARGOCD_HOST")
 		// SSO through Gitea. The OAuthApps that hold the client
 		// credentials are created once Gitea exists; until then Argo CD
 		// only has its local admin account, which stays as a break-glass.
@@ -117,8 +117,8 @@ var runCmd = &cobra.Command{
 		if err := k8s.CreateNamespace(k8s.Namespace()); err != nil {
 			log.Fatalw("failed to create namespace", "error", err)
 		}
-		user := cmd.Flag("user").Value.String()
-		valkey := cmd.Flag("valkey").Value.String() == "true"
+		user := viper.GetString("PIVOT_USER")
+		valkey := viper.GetBool("PIVOT_VALKEY")
 		if err := k8s.CreateGitea(user, pass, readerPass, remote, valkey); err != nil {
 			log.Fatalw("failed to create gitea", "error", err)
 		}
@@ -155,7 +155,7 @@ var runCmd = &cobra.Command{
 		if !dryRun {
 			failed := true
 			go func() {
-				forwarder, err := proxy.NewForwarder(ctx, log, cmd.Flag("context").Value.String())
+				forwarder, err := proxy.NewForwarder(ctx, log, viper.GetString("PIVOT_CONTEXT"))
 				if err != nil {
 					log.Fatalw("failed to create forwarder", "error", err)
 				}

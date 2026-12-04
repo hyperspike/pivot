@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	goyaml "gopkg.in/yaml.v2"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -17,6 +16,7 @@ import (
 
 func TestCreateArgoSSO(t *testing.T) {
 	k := dryK8s(t)
+	delete(k.namespaces, ARGOCD) // so the check below sees CreateArgoSSO add it
 	if err := k.CreateArgoSSO("argocd.example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestCreateArgoSSO(t *testing.T) {
 // The OAuthApp CRD only exists once forge-operator has started, so creates
 // are retried until it does.
 func TestCreateArgoSSOWaitsForCRD(t *testing.T) {
-	retryInterval = time.Millisecond
+	fastRetry(t)
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -99,6 +99,34 @@ func TestCreateArgoSSOWaitsForCRD(t *testing.T) {
 	}
 	if n := calls.Load(); n != 4 {
 		t.Errorf("got %d creates, want 4 (2 failed, then 2 OAuthApps)", n)
+	}
+}
+
+// A create the API server rejects fails at once rather than being retried.
+func TestCreateArgoSSODoesNotRetryInvalid(t *testing.T) {
+	fastRetry(t)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			KIND: "Status", APIVERSION: "v1", "status": "Failure", "reason": "Invalid", "code": 422,
+		})
+	}))
+	t.Cleanup(srv.Close)
+	client, err := dynamic.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := dryK8s(t)
+	k.dryRun = false
+	k.client = client
+	if err := k.CreateArgoSSO("argocd.example.com"); err == nil {
+		t.Fatal("expected an error")
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("got %d creates, want 1", n)
 	}
 }
 

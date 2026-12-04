@@ -82,6 +82,14 @@ func dryK8s(t *testing.T) *K8s {
 	return k
 }
 
+// fastRetry shortens the retry interval for one test.
+func fastRetry(t *testing.T) {
+	t.Helper()
+	old := retryInterval
+	retryInterval = time.Millisecond
+	t.Cleanup(func() { retryInterval = old })
+}
+
 func TestGetPivotPasswordUsesUserAndNamespace(t *testing.T) {
 	k := fakeK8s(t, "pivot",
 		secret("pivot", "alice-password", map[string]string{"password": "s3cret"}),
@@ -97,7 +105,7 @@ func TestGetPivotPasswordUsesUserAndNamespace(t *testing.T) {
 }
 
 func TestCreateCAReturnsIssuedCert(t *testing.T) {
-	retryInterval = time.Millisecond
+	fastRetry(t)
 	k := fakeK8s(t, "pivot", secret(CertManagerNamespace, CAName, map[string]string{"ca.crt": "PEM"}))
 	ca, err := k.CreateCA()
 	if err != nil {

@@ -248,12 +248,17 @@ func (k *K8s) createForge(resource string, obj *unstructured.Unstructured) error
 	return k.retry("forge-operator "+resource, func() error { return k.create(gvr, obj) })
 }
 
-// retry calls fn until it succeeds or the attempts run out.
+// retry calls fn until it succeeds or the attempts run out. Errors that
+// waiting can't fix, such as a rejected object or missing permissions, are
+// returned at once.
 func (k *K8s) retry(what string, fn func() error) error {
 	var err error
 	for i := 0; i < retryAttempts; i++ {
 		if err = fn(); err == nil {
 			return nil
+		}
+		if permanent(err) {
+			return err
 		}
 		k.log.Infow("waiting", "for", what, "try", i, "error", err)
 		select {
@@ -263,6 +268,15 @@ func (k *K8s) retry(what string, fn func() error) error {
 		}
 	}
 	return errors.Wrapf(err, "gave up waiting for %s", what)
+}
+
+// permanent reports whether err is an API error that retrying won't clear.
+// Not found (a CRD that isn't installed yet) and server errors (a webhook
+// that is still starting) are left to retry.
+func permanent(err error) bool {
+	return apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) ||
+		apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) ||
+		apierrors.IsMethodNotSupported(err)
 }
 
 // Namespace is the namespace Gitea and pivot's secrets live in.

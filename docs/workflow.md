@@ -25,7 +25,7 @@ The numbers match the diagram.
    The local `infra` repo is also set to trust the CA for `https://localhost:3000/`.
 
    It also commits two more ArgoCD patches, for SSO through Gitea:
-   - `argocd/oidc.yaml`, which sets `url` (`https://<--argocd-host>`) and `oidc.config` in `argocd-cm`. The issuer is Gitea's public address, `https://<--remote>/`, and `rootCA` is the pivot CA. The client ID and secret are `$argocd-gitea-oauth:…` references, not values.
+   - `argocd/oidc.yaml`, which sets `url` (`https://<--argocd-host>`) and `oidc.config` in `argocd-cm`. The issuer is Gitea's public address, `https://<--remote>/`, which argocd-server must be able to resolve and reach from inside the cluster (an `/etc/hosts` entry on your workstation is not enough), and `rootCA` is the pivot CA. The client ID and secret are `$argocd-gitea-oauth:…` references, not values.
    - `argocd/rbac.yaml`, which maps the `infra` org's teams to roles in `argocd-rbac-cm`: `infra:admin` to `role:admin` and `infra:readers` to `role:readonly`.
 4. **Apply ArgoCD and the operators:** postgres-operator, valkey-operator and forge-operator.
 5. **Create Gitea and its users** in the pivot namespace (`--namespace`, default `pivot`):

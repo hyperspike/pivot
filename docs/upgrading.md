@@ -74,7 +74,7 @@ New bootstraps sign people in to ArgoCD through Gitea (see the [workflow](workfl
 
 ```bash
 mkdir /tmp/pivot-sso && cd /tmp/pivot-sso
-pivot run --dry-run --remote git.example.com --argocd-host argocd.example.com
+pivot run --dry-run --namespace pivot --remote git.example.com --argocd-host argocd.example.com
 cp infra/argocd/oauthapps.yaml infra/argocd/oidc.yaml infra/argocd/rbac.yaml <your infra>/argocd/
 ```
 
