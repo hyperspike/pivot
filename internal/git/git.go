@@ -136,17 +136,17 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string) (*Spoo
 	if err = s.createKustomization("postgres-operator", "adding postgres kustomization"); err != nil {
 		return nil, err
 	}
-	l, err = getLatest("https://api.github.com/repos/hyperspike/gitea-operator/releases/latest")
+	l, err = getLatest("https://api.github.com/repos/hyperspike/forge-operator/releases/latest")
 	if err != nil {
 		return nil, err
 	}
 	if err = s.addUrl(
-		"https://github.com/hyperspike/gitea-operator/releases/download/"+l+"/install.yaml",
-		"gitea-operator/gitea-operator.yaml",
-		"adding gitea-operator"); err != nil {
+		"https://github.com/hyperspike/forge-operator/releases/download/"+l+"/install.yaml",
+		"forge-operator/forge-operator.yaml",
+		"adding forge-operator"); err != nil {
 		return nil, err
 	}
-	if err = s.createKustomization("gitea-operator", "adding gitea kustomization"); err != nil {
+	if err = s.createKustomization("forge-operator", "adding forge-operator kustomization"); err != nil {
 		return nil, err
 	}
 	return s, nil
