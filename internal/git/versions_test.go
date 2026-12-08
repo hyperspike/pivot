@@ -62,8 +62,15 @@ func TestResolveLatest(t *testing.T) {
 }
 
 func TestResolveRejectsBadTag(t *testing.T) {
-	if _, err := (Versions{ArgoCD: "../master"}).Resolve(); err == nil {
-		t.Error("Resolve() with a path in a tag: want error")
+	for _, tag := range []string{"../master", "..", ".", "v1?x", "v1#x", "%2F..", "v1 x", "-v1", "v1..2"} {
+		if _, err := (Versions{ArgoCD: tag}).Resolve(); err == nil {
+			t.Errorf("Resolve() with tag %q: want error", tag)
+		}
+	}
+	for _, tag := range []string{"v3.6.4", "v1.0.0-rc.1", "v1.2.3+build", "2024.01_1"} {
+		if _, err := (Versions{ArgoCD: tag}).Resolve(); err != nil {
+			t.Errorf("Resolve() with tag %q: %v", tag, err)
+		}
 	}
 }
 

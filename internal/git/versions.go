@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -66,11 +67,21 @@ func (v Versions) Resolve() (Versions, error) {
 			}
 			*c.version = tag
 		}
-		if strings.ContainsAny(*c.version, "/ \t\n") {
-			return v, fmt.Errorf("invalid %s version %q", c.name, *c.version)
+		if !validTag(*c.version) {
+			return v, fmt.Errorf("invalid %s version %q: want a release tag such as v1.2.3", c.name, *c.version)
 		}
 	}
 	return v, nil
+}
+
+// tagRE matches the characters a release tag may use. Tags go into
+// download URLs, so anything that could change a URL's path, query or
+// fragment is refused.
+var tagRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+
+// validTag reports whether tag is safe to put in a download URL.
+func validTag(tag string) bool {
+	return tagRE.MatchString(tag) && !strings.Contains(tag, "..")
 }
 
 // Markdown lists the versions as a table, for the infra repo's README.

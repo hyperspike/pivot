@@ -112,19 +112,26 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 	if err = s.createKustomization("valkey-operator", "adding valkey kustomization"); err != nil {
 		return nil, err
 	}
-	if err := s.cloneTag(
+	// A fresh clone every run, so the manifests always match the tag that
+	// the README and the commit message record.
+	pgo, err := os.MkdirTemp("", "pivot-postgres-operator-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(pgo) }()
+	if err := cloneTag(
 		"https://github.com/zalando/postgres-operator",
-		"postgres-operator",
+		pgo,
 		v.PostgresOperator,
 	); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cloning postgres-operator %s: %w", v.PostgresOperator, err)
 	}
 	if err = s.concatFiles(
 		[]string{
-			"postgres-operator/manifests/configmap.yaml",
-			"postgres-operator/manifests/operator-service-account-rbac.yaml",
-			"postgres-operator/manifests/postgres-operator.yaml",
-			"postgres-operator/manifests/api-service.yaml",
+			filepath.Join(pgo, "manifests", "configmap.yaml"),
+			filepath.Join(pgo, "manifests", "operator-service-account-rbac.yaml"),
+			filepath.Join(pgo, "manifests", "postgres-operator.yaml"),
+			filepath.Join(pgo, "manifests", "api-service.yaml"),
 		},
 		"postgres-operator/postgres-operator.yaml",
 		"---\n",
@@ -236,6 +243,11 @@ func (s *Spool) PushBasic(remote, user, pass string) error {
 		CABundle:   s.CABundle,
 		Auth:       auth,
 	})
+	if errors.Is(err, git.NoErrAlreadyUpToDate) {
+		// The remote already has every commit, for example because an
+		// earlier try landed but its response was lost.
+		return nil
+	}
 	if err != nil {
 		s.log.Errorw("failed to push", "error", err)
 	}
@@ -382,10 +394,8 @@ func (s *Spool) addUrl(url, filePath, msg string) error {
 	return nil
 }
 
-func (s *Spool) cloneTag(url, path, tag string) error {
-	if RepoExists(path) {
-		return nil
-	}
+// cloneTag shallow-clones tag of url into path, which must be empty.
+func cloneTag(url, path, tag string) error {
 	_, err := git.PlainClone(path, false, &git.CloneOptions{
 		URL:           url,
 		Depth:         1,

@@ -31,10 +31,12 @@ You can install `pivot` using one of the following methods.
 
 ### Option B: Install via Go
 
-If you have Go installed (1.27+), you can install the latest version directly:
+If you have Go installed (1.27+), you can build and install it from a clone:
 
 ```bash
-go install hyperspike.io/pivot/cmd/pivot@latest
+git clone https://github.com/hyperspike/pivot.git
+cd pivot
+go install ./cmd/pivot
 ```
 *Note: Ensure `$GOPATH/bin` is in your system's `PATH`.*
 
@@ -84,7 +86,7 @@ Once installed, you can start the bootstrapping process.
 
 ### Re-running pivot
 
-`pivot run` is a one-shot bootstrap. It doesn't resume a run that failed partway, and it doesn't reconcile a cluster it has already bootstrapped. If `./infra` already exists, it exits with an error before it changes anything.
+`pivot run` is a one-shot bootstrap. It doesn't resume a run that failed partway, and it doesn't reconcile a cluster it has already bootstrapped. If `./infra` already exists, it exits with an error before it changes anything. That includes an `infra/` left by `pivot run --dry-run`, so delete it before the real run.
 
 If a run fails before it creates anything in the cluster (for example, while downloading manifests), delete `infra/` and run it again:
 

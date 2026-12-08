@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
@@ -38,7 +41,7 @@ var runCmd = &cobra.Command{
 		}
 		r, err := git.CreateRepo(ctx, log, repoDir, versionsFromFlags())
 		if err != nil {
-			log.Fatalw("failed to create the "+repoDir+" repo; remove "+repoDir+"/ before running again", "error", err)
+			log.Fatalw("failed to create the "+repoDir+" repo"+removeHint(repoDir), "error", err)
 		}
 		dryRun := viper.GetBool("PIVOT_DRY_RUN")
 		k8s, err := kubernetes.NewK8s(ctx, log,
@@ -172,15 +175,11 @@ var runCmd = &cobra.Command{
 			if err != nil {
 				log.Fatalw("failed to load pivot CA", "error", err)
 			}
-			for tries := 0; tries < 60; tries++ {
-				res, err := client.Get("https://localhost:3000/api/healthz")
-				if err == nil {
-					_ = res.Body.Close()
-					break
-				}
-				time.Sleep(3 * time.Second)
+			if err := waitHealthy(client, "https://localhost:3000/api/healthz"); err != nil {
+				log.Fatalw("Gitea never became healthy; check the Forge in namespace "+k8s.Namespace(),
+					"error", err)
 			}
-			if err := pushWithRetry(log, r, "local", user, pass); err != nil {
+			if err := pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) }); err != nil {
 				log.Fatalw("failed to push the infra repo to Gitea", "error", err)
 			}
 		}
@@ -200,7 +199,7 @@ var runCmd = &cobra.Command{
 		if !dryRun {
 			// The init Application already exists, so if init/ doesn't
 			// reach Gitea, Argo CD can't sync it and never takes over.
-			if err := pushWithRetry(log, r, "local", user, pass); err != nil {
+			if err := pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) }); err != nil {
 				unpushed, uerr := r.Unpushed("local")
 				if uerr != nil {
 					log.Errorw("failed to list unpushed commits", "error", uerr)
@@ -216,22 +215,73 @@ var runCmd = &cobra.Command{
 // repoDir is where pivot run creates the infra repo.
 const repoDir = "infra"
 
-// pushRetries and pushInterval bound how long pushWithRetry waits for Gitea.
-const (
-	pushRetries  = 60
-	pushInterval = 3 * time.Second
-)
+// removeHint tells the user what to delete before running again after
+// CreateRepo fails. It is empty when CreateRepo failed before making dir.
+func removeHint(dir string) string {
+	if _, err := os.Stat(dir); err != nil {
+		return ""
+	}
+	return "; remove " + dir + "/ before running again"
+}
 
-// pushWithRetry pushes r to remote, retrying while Gitea comes up. It
-// returns the last error if every try fails.
-func pushWithRetry(log *zap.SugaredLogger, r *git.Spool, remote, user, pass string) error {
+// retries and retryInterval bound how long pivot waits for Gitea, first
+// for its health check and then for each push.
+const retries = 60
+
+var retryInterval = 3 * time.Second
+
+// authRetries bounds how many pushes in a row may fail authentication.
+// Right after Gitea is healthy that is expected, because forge-operator
+// hasn't created the user or the infra repo yet; well after, the password
+// is wrong.
+const authRetries = 20
+
+// waitHealthy polls url until it answers, for up to retries tries.
+func waitHealthy(client *http.Client, url string) error {
 	var err error
-	for try := 1; try <= pushRetries; try++ {
-		if err = r.PushBasic(remote, user, pass); err == nil {
+	for try := 1; try <= retries; try++ {
+		var res *http.Response
+		if res, err = client.Get(url); err == nil {
+			_ = res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				return nil
+			}
+			err = fmt.Errorf("GET %s: %s", url, res.Status)
+		}
+		if try < retries {
+			time.Sleep(retryInterval)
+		}
+	}
+	return err
+}
+
+// pushWithRetry calls push, retrying while Gitea comes up. It returns at
+// once on errors a retry can't fix, and otherwise the last error if every
+// try fails.
+func pushWithRetry(log *zap.SugaredLogger, push func() error) error {
+	authFailures := 0
+	var err error
+	for try := 1; try <= retries; try++ {
+		if err = push(); err == nil {
 			return nil
 		}
-		log.Warnw("push failed", "error", err, "try", try, "of", pushRetries)
-		time.Sleep(pushInterval)
+		switch {
+		case errors.Is(err, gogit.ErrRemoteNotFound),
+			errors.Is(err, gogit.ErrNonFastForwardUpdate),
+			errors.Is(err, transport.ErrInvalidAuthMethod):
+			return err
+		case errors.Is(err, transport.ErrAuthenticationRequired),
+			errors.Is(err, transport.ErrAuthorizationFailed):
+			if authFailures++; authFailures >= authRetries {
+				return fmt.Errorf("%w (%d tries in a row; is the password right?)", err, authFailures)
+			}
+		default:
+			authFailures = 0
+		}
+		log.Warnw("push failed", "error", err, "try", try, "of", retries)
+		if try < retries {
+			time.Sleep(retryInterval)
+		}
 	}
 	return err
 }

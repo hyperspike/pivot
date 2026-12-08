@@ -160,5 +160,9 @@ pivot records the versions it installed in the `infra` repo's `README.md` and in
 ## Installation
 
 ```bash
-$ go install hyperspike.io/pivot/cmd/pivot@latest
+$ git clone https://github.com/hyperspike/pivot.git
+$ cd pivot
+$ go install ./cmd/pivot
 ```
+
+The module path is `hyperspike.io/pivot`, so `go install <path>@latest` needs that vanity import to resolve. Until it does, install from a clone as shown.
