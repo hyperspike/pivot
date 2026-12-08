@@ -385,7 +385,7 @@ func init() {
 	if err := viper.BindPFlag("PIVOT_NAMESPACE", runCmd.Flags().Lookup("namespace")); err != nil {
 		panic(err)
 	}
-	runCmd.Flags().BoolP("valkey", "k", false, "enable valkey support")
+	runCmd.Flags().BoolP("valkey", "k", false, "deploy Valkey for Gitea (sets spec.valkey on the Forge)")
 	if err := viper.BindPFlag("PIVOT_VALKEY", runCmd.Flags().Lookup("valkey")); err != nil {
 		panic(err)
 	}

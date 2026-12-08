@@ -16,10 +16,15 @@ Usage:
 Available Commands:
   completion  Generate the autocompletion script for the specified shell
   help        Help about any command
+  password    fetch the generated pivot password
+  proxy       proxy a service
   run         start pivoting
+  version     print the version of the application
 
 Flags:
-  -h, --help   help for pivot
+  -c, --context string   use an explicit Kubernetes context [env PIVOT_CONTEXT]
+  -f, --format string    output format (default "text")
+  -h, --help             help for pivot
 
 Use "pivot [command] --help" for more information about a command.
 ```
@@ -43,7 +48,7 @@ Flags:
       --postgres-operator-version string   release tag to install, or "latest" [env PIVOT_POSTGRES_OPERATOR_VERSION] (default "v2.0.3")
   -r, --remote string                      remote repository [env PIVOT_REMOTE] (default "git.local.net")
   -u, --user string                        remote user [env PIVOT_USER] (default "pivot")
-  -k, --valkey                             enable valkey support
+  -k, --valkey                             deploy Valkey for Gitea (sets spec.valkey on the Forge)
       --valkey-operator-version string     release tag to install, or "latest" [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.2.0")
 
 Global Flags:
