@@ -2,21 +2,17 @@
 
 `pivot run` runs once. It sets up every component on the bootstrap cluster, pushes the generated `infra` repository to the Gitea it just installed, and hands the cluster over to ArgoCD. From then on, ArgoCD on the bootstrap cluster manages everything from git, including Gitea and ArgoCD themselves. pivot does not keep running.
 
+Before you run it, check the [prerequisites](prerequisites.md). For what comes after, see [Day 2](day-2.md). All the docs are listed in the [docs index](README.md).
+
 ![pivot workflow](workflow.png)
 
-> The diagram's source is [`workflow.drawio`](workflow.drawio). Edit it in [draw.io](https://www.drawio.com/), then re-export the PNG and commit both files:
->
-> ```bash
-> drawio -x -f png -s 2 -b 20 -o docs/workflow.png docs/workflow.drawio
-> ```
->
-> On macOS the CLI is `/Applications/draw.io.app/Contents/MacOS/draw.io`.
+> The diagram's source is [`workflow.drawio`](workflow.drawio). See [Diagrams](README.md#diagrams) to re-export it.
 
 ## Steps
 
 The numbers match the diagram.
 
-1. **Build the local `infra` repo.** pivot generates a throwaway OpenPGP key, kept only in memory, and signs every commit it makes with it. It runs `git init infra/`, downloads each component's manifests (ArgoCD, cert-manager, valkey-operator, postgres-operator and forge-operator, each at the release pivot pins or the one given with its `--*-version` flag; see [Component versions](../README.md#component-versions)), writes a `kustomization.yaml` per directory, and commits each step.
+1. **Build the local `infra` repo.** pivot generates a throwaway OpenPGP key, kept only in memory, and signs every commit it makes with it ([#243](https://github.com/hyperspike/pivot/issues/243)). It runs `git init infra/`, downloads each component's manifests (ArgoCD, cert-manager, valkey-operator, postgres-operator and forge-operator, each at the release pivot pins or the one given with its `--*-version` flag; see [Component versions](../README.md#component-versions) and [#224](https://github.com/hyperspike/pivot/issues/224)), writes a `kustomization.yaml` per directory, and commits each step.
 2. **Apply cert-manager** to the cluster.
 3. **Create the pivot CA.** pivot creates a self-signed root, a `pivot-ca` CA Certificate in `cert-manager`, and a `pivot-ca` ClusterIssuer, then waits for the CA to be issued. It commits:
    - `cert-manager/pivot-ca.yaml`, the CA objects, so ArgoCD manages them later.
@@ -24,15 +20,15 @@ The numbers match the diagram.
 
    The local `infra` repo is also set to trust the CA for `https://localhost:3000/`.
 
-   It also commits two more ArgoCD patches, for SSO through Gitea:
+   It also commits two more ArgoCD patches, for SSO through Gitea ([#213](https://github.com/hyperspike/pivot/issues/213)):
    - `argocd/oidc.yaml`, which sets `url` (`https://<--argocd-host>`) and `oidc.config` in `argocd-cm`. The issuer is Gitea's public address, `https://<--remote>/`, which argocd-server must be able to resolve and reach from inside the cluster (an `/etc/hosts` entry on your workstation is not enough), and `rootCA` is the pivot CA. The client ID and secret are `$argocd-gitea-oauth:…` references, not values.
    - `argocd/rbac.yaml`, which maps the `infra` org's teams to roles in `argocd-rbac-cm`: `infra:admin` to `role:admin` and `infra:readers` to `role:readonly`.
 
    And `argocd/gpg-keys.yaml`, a patch to `argocd-gpg-keys-cm` that adds the public half of pivot's signing key to ArgoCD's keyring.
 4. **Apply ArgoCD and the operators:** postgres-operator, valkey-operator and forge-operator.
-5. **Create Gitea and its users** in the pivot namespace (`--namespace`, default `pivot`):
+5. **Create Gitea and its users** in the pivot namespace (`--namespace`, default `pivot`, from [#210](https://github.com/hyperspike/pivot/issues/210)):
    - Password Secrets for the admin user and the `argocd` reader. These are created through the API and never committed.
-   - A `Forge` (forge-operator's Gitea instance) with a certificate from `pivot-ca`. It signs the merges and web edits it makes (`spec.signing`, and `MERGES` and `CRUD_ACTIONS` set to `always` in `[repository.signing]`) with an OpenPGP key forge-operator generates.
+   - A `Forge` (forge-operator's Gitea instance, [#214](https://github.com/hyperspike/pivot/issues/214)) with a certificate from `pivot-ca`. It signs the merges and web edits it makes (`spec.signing`, and `MERGES` and `CRUD_ACTIONS` set to `always` in `[repository.signing]`) with an OpenPGP key forge-operator generates.
    - `User`s, the `infra` `Org` (an `admin` team, and a read-only `readers` team that holds `argocd`), and the `infra` `Repo`. Pull requests to it merge only with a merge commit or a squash, and branch protection refuses pushes to `main`.
 
    The custom resources are committed to `gitea/`. The `Repo` pivot creates lets its own user push to `main`, which it needs for steps 6 and 7. The committed one doesn't, so pushing to `main` stops once ArgoCD syncs `gitea/`.
@@ -45,9 +41,13 @@ The numbers match the diagram.
    - The `init` Application.
 
    It commits `init/init.yaml` (the AppProject, the `init` Application and the `init` ApplicationSet) and pushes again.
-8. **pivot exits.** ArgoCD syncs `init/`, which creates the `init` ApplicationSet. That generates one Application per directory: `init`, `gitea`, `argocd`, `cert-manager`, `postgres-operator`, `valkey-operator` and `forge-operator`. From here on, git is the source of truth.
+8. **pivot exits.** ArgoCD syncs `init/`, which creates the `init` ApplicationSet. That generates one Application per directory in its list: `init`, `gitea`, `argocd`, `cert-manager`, `postgres-operator`, `valkey-operator` and `forge-operator`. From here on, git is the source of truth. The Applications sync automatically, but without prune or self-heal ([#223](https://github.com/hyperspike/pivot/issues/223)); see [Sync policy](day-2.md#sync-policy).
+
+   If a push fails, pivot exits non-zero and lists the commits Gitea doesn't have ([#221](https://github.com/hyperspike/pivot/issues/221)). pivot doesn't resume a failed run ([#220](https://github.com/hyperspike/pivot/issues/220)); see [Re-running pivot](../TUTORIAL.md#re-running-pivot).
 
 ### Access boundaries
+
+See [Security model](security-model.md) for the full picture, with a diagram.
 
 - ArgoCD pulls `https://gitea.<namespace>.svc/infra/infra` as `argocd`, which can only read code.
 - Every pivot Application is in the `pivot` AppProject. Its only source repo is `infra`, and it allows only the namespaces and cluster-scoped kinds that pivot applied in steps 2–5.
@@ -70,7 +70,7 @@ git push local update-configuration
 # open a pull request at https://localhost:3000/infra/infra and merge it
 ```
 
-See [Making Changes](../README.md#making-changes) for details.
+See [Day 2](day-2.md) for details, including how to add an app and when Argo CD picks up a merge.
 
 ## Planned: provisioning the hub ([#209](https://github.com/hyperspike/pivot/issues/209))
 
@@ -119,4 +119,4 @@ The diagrams embed each project's or vendor's own logo to identify it. The logos
 - k3s, SQLite, Akamai (Linode), DigitalOcean: [simple-icons](https://github.com/simple-icons/simple-icons), coloured with each brand's colour
 - EKS, GKE, AKS: draw.io's built-in AWS, Google Cloud and Azure architecture icon libraries
 
-The SVGs are embedded in the `.drawio` files, and the EKS, GKE and AKS icons are draw.io built-in shapes, so neither diagram depends on any external files.
+The SVGs are embedded in the `.drawio` files, and the EKS, GKE and AKS icons are draw.io built-in shapes, so no diagram depends on any external files.

@@ -12,6 +12,8 @@ Before you begin, ensure you have the following:
 *   `kubectl` installed and configured to access your cluster.
 *   `git` installed on your local machine.
 
+The cluster also needs a default StorageClass, an ingress controller, outbound internet access, and DNS for `--remote` that resolves from inside the cluster. See [Prerequisites](docs/prerequisites.md) for the full list.
+
 ## 1. Installation
 
 You can install `pivot` using one of the following methods.
@@ -84,7 +86,7 @@ Once installed, you can start the bootstrapping process.
     *   `-r, --remote string`: Set the remote repository domain (default "git.local.net").
     *   `--argocd-host string`: Host Argo CD is served at, for SSO through Gitea (default "argocd.local.net").
     *   `-c, --context string`: Use an explicit Kubernetes context (env `PIVOT_CONTEXT`) instead of the current one. A global flag: `pivot proxy` and `pivot password` honor it too.
-    *   `-d, --dry-run`: Simulate the process without making changes to the cluster.
+    *   `-d, --dry-run`: Generate `infra/` locally without touching the cluster. It still downloads the manifests and commits. Delete `infra/` before the real run. See [What `--dry-run` does](docs/prerequisites.md#what---dry-run-does).
     *   `--argocd-version`, `--cert-manager-version`, `--valkey-operator-version`, `--postgres-operator-version`, `--forge-operator-version`: Install a different release of a component than the one this pivot release pins, or `latest` for its newest GitHub release. See [Component versions](README.md#component-versions).
 
 ### Re-running pivot

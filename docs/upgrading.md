@@ -2,6 +2,59 @@
 
 `pivot run` is a one-shot, so a newer pivot only changes what a fresh bootstrap generates. An `infra` repo bootstrapped by an older pivot is changed through git, like everything else after bootstrap.
 
+- [Upgrading a component](#upgrading-a-component): a newer Argo CD, cert-manager or operator ([#229](https://github.com/hyperspike/pivot/issues/229))
+- [From gitea-operator to forge-operator](#from-gitea-operator-to-forge-operator) ([#214](https://github.com/hyperspike/pivot/issues/214))
+- [Adding ArgoCD SSO through Gitea](#adding-argocd-sso-through-gitea) ([#213](https://github.com/hyperspike/pivot/issues/213))
+
+A `pivot upgrade` command that refreshes the vendored manifests and applies migrations like these for you is proposed in [#235](https://github.com/hyperspike/pivot/issues/235). Renovate pull requests are another option discussed in #229.
+
+## Upgrading a component
+
+Each component's release manifest is vendored into its own directory of `infra`, at the version pivot pinned ([#224](https://github.com/hyperspike/pivot/issues/224)). `infra/README.md` records which. To upgrade one, replace that file on a branch and merge it through a pull request. Argo CD then applies it like any other change.
+
+Read the component's release notes first, and upgrade one component per pull request, so a failed sync points at one change.
+
+```bash
+cd infra
+git switch main && git pull --ff-only local main
+git switch -c upgrade-cert-manager
+```
+
+Then fetch the new manifest. Each line uses the same URL that `pivot run` does:
+
+| Component | Command |
+|---|---|
+| Argo CD | `curl -fsSL -o argocd/argocd.yaml https://raw.githubusercontent.com/argoproj/argo-cd/$tag/manifests/install.yaml` |
+| cert-manager | `curl -fsSL -o cert-manager/cert-manager.yaml https://github.com/cert-manager/cert-manager/releases/download/$tag/cert-manager.yaml` |
+| valkey-operator | `curl -fsSL -o valkey-operator/valkey-operator.yaml https://github.com/hyperspike/valkey-operator/releases/download/$tag/install.yaml` |
+| forge-operator | `curl -fsSL -o forge-operator/forge-operator.yaml https://github.com/hyperspike/forge-operator/releases/download/$tag/install.yaml` |
+| postgres-operator | see below |
+
+postgres-operator has no single release manifest. pivot concatenates four files from the tagged source:
+
+```bash
+git clone --depth 1 --branch "$tag" https://github.com/zalando/postgres-operator /tmp/pgo
+for f in configmap operator-service-account-rbac postgres-operator api-service; do
+  cat /tmp/pgo/manifests/$f.yaml; echo ---
+done > postgres-operator/postgres-operator.yaml
+```
+
+Update the version in `infra/README.md`, then commit, push the branch and merge it:
+
+```bash
+git commit -am "Upgrade cert-manager to $tag"
+pivot proxy &
+git push local upgrade-cert-manager
+# open a pull request at https://localhost:3000/infra/infra and merge it
+```
+
+Things to watch:
+
+- **Argo CD and forge-operator manage themselves and Gitea.** If an Argo CD upgrade breaks its sync, it can't fix itself through git. Fix it with `kubectl apply --server-side -k infra/argocd` from the merged `main`. Argo CD has to keep supporting the AppProject's `sourceIntegrity` policy, or it stops syncing anything.
+- **forge-operator installs its CRDs when it starts**, not from its manifest. After an upgrade, wait for the new operator to be running before you merge changes that use new fields of `Forge`, `Repo` and the others.
+- **New namespaces or cluster-scoped kinds.** If a release adds a cluster-scoped kind (a new CRD, or a new kind of webhook configuration) that the `pivot` AppProject doesn't allow, the sync fails with a permission error. Add the kind to `clusterResourceWhitelist` in `init/init.yaml` first. See [Adding an app](day-2.md#adding-an-app).
+- **No prune.** Objects that a new release no longer ships aren't deleted ([#223](https://github.com/hyperspike/pivot/issues/223)). Find them in the Argo CD UI, where they're marked for pruning, and delete them if the release notes say to.
+
 ## From gitea-operator to forge-operator
 
 gitea-operator was renamed to [forge-operator](https://github.com/hyperspike/forge-operator) in v0.5.0. pivot now installs it from `forge-operator/`, which the `init` ApplicationSet turns into a `forge-operator` Application in the `forge-operator` namespace. Older repos have `gitea-operator/`, deployed to the `gitea-operator` namespace.
