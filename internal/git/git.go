@@ -2,7 +2,7 @@ package git
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +15,7 @@ import (
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/storer"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"go.uber.org/zap"
 	kusttypes "sigs.k8s.io/kustomize/api/types"
@@ -46,18 +47,27 @@ func RepoExists(path string) bool {
 	return exists
 }
 
-// Create a new git repository and adds the initial GitOps tooling
-func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string) (*Spool, error) {
+// CreateRepo creates a new git repository at path and adds the GitOps
+// tooling at versions, which it resolves first (see Versions.Resolve). It
+// fails if path already holds a git repository.
+func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versions Versions) (*Spool, error) {
 	if ctx == nil {
 		ctx = context.TODO()
 	}
+	log = log.Named("git").With("path", path)
+	v, err := versions.Resolve()
+	if err != nil {
+		return nil, err
+	}
+	log.Infow("component versions", "argocd", v.ArgoCD, "cert-manager", v.CertManager,
+		"valkey-operator", v.ValkeyOperator, "postgres-operator", v.PostgresOperator,
+		"forge-operator", v.ForgeOperator)
 	repo, err := git.PlainInitWithOptions(path, &git.PlainInitOptions{
 		Bare: false,
 		InitOptions: git.InitOptions{
 			DefaultBranch: plumbing.Main,
 		},
 	})
-	log = log.Named("git").With("path", path)
 	if err != nil {
 		log.Errorw("failed to create git repo", "error", err)
 		return nil, err
@@ -68,13 +78,13 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string) (*Spoo
 		ctx:  ctx,
 		log:  log,
 	}
-	if err = s.readme(); err != nil {
+	if err = s.readme(v); err != nil {
 		return nil, err
 	}
 	if err = s.addUrl(
-		"https://raw.githubusercontent.com/argoproj/argo-cd/refs/heads/master/manifests/install.yaml",
+		"https://raw.githubusercontent.com/argoproj/argo-cd/"+v.ArgoCD+"/manifests/install.yaml",
 		"argocd/argocd.yaml",
-		"adding argo-cd"); err != nil {
+		"adding argo-cd "+v.ArgoCD); err != nil {
 		return nil, err
 	}
 	if err = s.addNamespace("argocd", "adding argo-cd namespace"); err != nil {
@@ -84,40 +94,28 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string) (*Spoo
 	if err = s.createKustomization("argocd", "adding argo-cd kustomization"); err != nil {
 		return nil, err
 	}
-	l, err := getLatest("https://api.github.com/repos/cert-manager/cert-manager/releases/latest")
-	if err != nil {
-		return nil, err
-	}
 	if err = s.addUrl(
-		"https://github.com/cert-manager/cert-manager/releases/download/"+l+"/cert-manager.yaml",
+		"https://github.com/cert-manager/cert-manager/releases/download/"+v.CertManager+"/cert-manager.yaml",
 		"cert-manager/cert-manager.yaml",
-		"adding cert-manager"); err != nil {
+		"adding cert-manager "+v.CertManager); err != nil {
 		return nil, err
 	}
 	if err = s.createKustomization("cert-manager", "adding cert-manager kustomization"); err != nil {
 		return nil, err
 	}
-	l, err = getLatest("https://api.github.com/repos/hyperspike/valkey-operator/releases/latest")
-	if err != nil {
-		return nil, err
-	}
 	if err = s.addUrl(
-		"https://github.com/hyperspike/valkey-operator/releases/download/"+l+"/install.yaml",
+		"https://github.com/hyperspike/valkey-operator/releases/download/"+v.ValkeyOperator+"/install.yaml",
 		"valkey-operator/valkey-operator.yaml",
-		"adding valkey-operator"); err != nil {
+		"adding valkey-operator "+v.ValkeyOperator); err != nil {
 		return nil, err
 	}
 	if err = s.createKustomization("valkey-operator", "adding valkey kustomization"); err != nil {
 		return nil, err
 	}
-	l, err = getLatest("https://api.github.com/repos/zalando/postgres-operator/releases/latest")
-	if err != nil {
-		return nil, err
-	}
 	if err := s.cloneTag(
 		"https://github.com/zalando/postgres-operator",
 		"postgres-operator",
-		l,
+		v.PostgresOperator,
 	); err != nil {
 		return nil, err
 	}
@@ -130,20 +128,16 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string) (*Spoo
 		},
 		"postgres-operator/postgres-operator.yaml",
 		"---\n",
-		"adding postgres-operator"); err != nil {
+		"adding postgres-operator "+v.PostgresOperator); err != nil {
 		return nil, err
 	}
 	if err = s.createKustomization("postgres-operator", "adding postgres kustomization"); err != nil {
 		return nil, err
 	}
-	l, err = getLatest("https://api.github.com/repos/hyperspike/forge-operator/releases/latest")
-	if err != nil {
-		return nil, err
-	}
 	if err = s.addUrl(
-		"https://github.com/hyperspike/forge-operator/releases/download/"+l+"/install.yaml",
+		"https://github.com/hyperspike/forge-operator/releases/download/"+v.ForgeOperator+"/install.yaml",
 		"forge-operator/forge-operator.yaml",
-		"adding forge-operator"); err != nil {
+		"adding forge-operator "+v.ForgeOperator); err != nil {
 		return nil, err
 	}
 	if err = s.createKustomization("forge-operator", "adding forge-operator kustomization"); err != nil {
@@ -153,13 +147,13 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string) (*Spoo
 }
 
 // Add a README.md file to the repository
-func (s *Spool) readme() error {
+func (s *Spool) readme(v Versions) error {
 	w, err := s.Repo.Worktree()
 	if err != nil {
 		return err
 	}
 	f := filepath.Join(s.Path, "README.md")
-	if err = os.WriteFile(f, []byte("# Pivot GitOps"), 0600); err != nil {
+	if err = os.WriteFile(f, []byte("# Pivot GitOps\n\nBootstrapped by pivot with:\n\n"+v.Markdown()), 0600); err != nil {
 		s.log.Errorw("failed to write README.md", "error", err)
 		return err
 	}
@@ -248,6 +242,39 @@ func (s *Spool) PushBasic(remote, user, pass string) error {
 	return err
 }
 
+// Unpushed lists, newest first, the subjects of the commits on HEAD that
+// remote's main branch doesn't have, as far as the last push or fetch knows.
+func (s *Spool) Unpushed(remote string) ([]string, error) {
+	head, err := s.Repo.Head()
+	if err != nil {
+		return nil, err
+	}
+	var pushed plumbing.Hash
+	ref, err := s.Repo.Reference(plumbing.NewRemoteReferenceName(remote, plumbing.Main.Short()), true)
+	switch {
+	case err == nil:
+		pushed = ref.Hash()
+	case errors.Is(err, plumbing.ErrReferenceNotFound):
+		// Nothing pushed yet: every commit is unpushed.
+	default:
+		return nil, err
+	}
+	iter, err := s.Repo.Log(&git.LogOptions{From: head.Hash()})
+	if err != nil {
+		return nil, err
+	}
+	var subjects []string
+	err = iter.ForEach(func(c *object.Commit) error {
+		if c.Hash == pushed {
+			return storer.ErrStop
+		}
+		subject, _, _ := strings.Cut(c.Message, "\n")
+		subjects = append(subjects, c.Hash.String()[:7]+" "+subject)
+		return nil
+	})
+	return subjects, err
+}
+
 func (s *Spool) AddExisting(path string) error {
 	w, err := s.Repo.Worktree()
 	if err != nil {
@@ -332,6 +359,10 @@ func (s *Spool) addUrl(url, filePath, msg string) error {
 	if err := res.Body.Close(); err != nil {
 		return err
 	}
+	// A wrong version tag is a 404 here; don't commit the error page.
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", url, res.Status)
+	}
 	f := filepath.Join(s.Path, filePath)
 	if strings.Count(f, "/") > 1 {
 		if err := os.MkdirAll(filepath.Dir(f), 0750); err != nil {
@@ -349,33 +380,6 @@ func (s *Spool) addUrl(url, filePath, msg string) error {
 		return err
 	}
 	return nil
-}
-
-type githubRelease struct {
-	TagName string `json:"tag_name"`
-}
-
-func getLatest(url string) (string, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	readBody, err := io.ReadAll(res.Body)
-	if err != nil {
-		return "", err
-	}
-	if err := res.Body.Close(); err != nil {
-		return "", err
-	}
-	latest := githubRelease{}
-	if err := json.Unmarshal(readBody, &latest); err != nil {
-		return "", err
-	}
-	return latest.TagName, nil
 }
 
 func (s *Spool) cloneTag(url, path, tag string) error {

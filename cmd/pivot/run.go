@@ -30,9 +30,15 @@ var runCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		ctx := context.TODO()
 		log := getLogger(cmd)
-		r, err := git.CreateRepo(ctx, log, "infra")
+		if _, err := os.Stat(repoDir); err == nil {
+			log.Fatalf("%s/ already exists. pivot run does not resume or reconcile an earlier run; "+
+				"see \"Re-running pivot\" in TUTORIAL.md to start over", repoDir)
+		} else if !os.IsNotExist(err) {
+			log.Fatalw("failed to check for "+repoDir+"/", "error", err)
+		}
+		r, err := git.CreateRepo(ctx, log, repoDir, versionsFromFlags())
 		if err != nil {
-			return
+			log.Fatalw("failed to create the "+repoDir+" repo; remove "+repoDir+"/ before running again", "error", err)
 		}
 		dryRun := viper.GetBool("PIVOT_DRY_RUN")
 		k8s, err := kubernetes.NewK8s(ctx, log,
@@ -153,7 +159,6 @@ var runCmd = &cobra.Command{
 			log.Fatalw("failed to add remote", "error", err)
 		}
 		if !dryRun {
-			failed := true
 			go func() {
 				forwarder, err := proxy.NewForwarder(ctx, log, viper.GetString("PIVOT_CONTEXT"))
 				if err != nil {
@@ -175,17 +180,8 @@ var runCmd = &cobra.Command{
 				}
 				time.Sleep(3 * time.Second)
 			}
-			for tries := 0; tries < 60; tries++ {
-				if err := r.PushBasic("local", user, pass); err != nil {
-					fmt.Printf("[try %d] push failed: %v\n", tries, err)
-				} else {
-					failed = false
-					break
-				}
-				time.Sleep(3 * time.Second)
-			}
-			if failed {
-				log.Fatal("failed to push to remote")
+			if err := pushWithRetry(log, r, "local", user, pass); err != nil {
+				log.Fatalw("failed to push the infra repo to Gitea", "error", err)
 			}
 		}
 
@@ -202,17 +198,54 @@ var runCmd = &cobra.Command{
 			log.Fatalw("failed to generate kustomize", "error", err)
 		}
 		if !dryRun {
-			for tries := 0; tries < 60; tries++ {
-				if err := r.PushBasic("local", user, pass); err != nil {
-					log.Warnf("push failed: %v", err, zap.Int("try", tries))
-				} else {
-					break
+			// The init Application already exists, so if init/ doesn't
+			// reach Gitea, Argo CD can't sync it and never takes over.
+			if err := pushWithRetry(log, r, "local", user, pass); err != nil {
+				unpushed, uerr := r.Unpushed("local")
+				if uerr != nil {
+					log.Errorw("failed to list unpushed commits", "error", uerr)
 				}
-				time.Sleep(3 * time.Second)
+				log.Fatalw("failed to push the Argo CD handoff to Gitea, so Argo CD can't sync init/. "+
+					"Run `pivot proxy`, then `git -C "+repoDir+" push local main`",
+					"error", err, "unpushed", unpushed)
 			}
 		}
-
 	},
+}
+
+// repoDir is where pivot run creates the infra repo.
+const repoDir = "infra"
+
+// pushRetries and pushInterval bound how long pushWithRetry waits for Gitea.
+const (
+	pushRetries  = 60
+	pushInterval = 3 * time.Second
+)
+
+// pushWithRetry pushes r to remote, retrying while Gitea comes up. It
+// returns the last error if every try fails.
+func pushWithRetry(log *zap.SugaredLogger, r *git.Spool, remote, user, pass string) error {
+	var err error
+	for try := 1; try <= pushRetries; try++ {
+		if err = r.PushBasic(remote, user, pass); err == nil {
+			return nil
+		}
+		log.Warnw("push failed", "error", err, "try", try, "of", pushRetries)
+		time.Sleep(pushInterval)
+	}
+	return err
+}
+
+// versionsFromFlags returns the component versions given on the command
+// line; empty ones fall back to git.DefaultVersions.
+func versionsFromFlags() git.Versions {
+	return git.Versions{
+		ArgoCD:           viper.GetString("PIVOT_ARGOCD_VERSION"),
+		CertManager:      viper.GetString("PIVOT_CERT_MANAGER_VERSION"),
+		ValkeyOperator:   viper.GetString("PIVOT_VALKEY_OPERATOR_VERSION"),
+		PostgresOperator: viper.GetString("PIVOT_POSTGRES_OPERATOR_VERSION"),
+		ForgeOperator:    viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
+	}
 }
 
 // readPassword reads the Gitea admin password from path ("-" for stdin),
@@ -305,5 +338,17 @@ func init() {
 	runCmd.Flags().BoolP("valkey", "k", false, "enable valkey support")
 	if err := viper.BindPFlag("PIVOT_VALKEY", runCmd.Flags().Lookup("valkey")); err != nil {
 		panic(err)
+	}
+	for _, f := range []struct{ flag, env, def string }{
+		{"argocd-version", "PIVOT_ARGOCD_VERSION", git.DefaultVersions.ArgoCD},
+		{"cert-manager-version", "PIVOT_CERT_MANAGER_VERSION", git.DefaultVersions.CertManager},
+		{"valkey-operator-version", "PIVOT_VALKEY_OPERATOR_VERSION", git.DefaultVersions.ValkeyOperator},
+		{"postgres-operator-version", "PIVOT_POSTGRES_OPERATOR_VERSION", git.DefaultVersions.PostgresOperator},
+		{"forge-operator-version", "PIVOT_FORGE_OPERATOR_VERSION", git.DefaultVersions.ForgeOperator},
+	} {
+		runCmd.Flags().String(f.flag, f.def, "release tag to install, or \""+git.Latest+"\" [env "+f.env+"]")
+		if err := viper.BindPFlag(f.env, runCmd.Flags().Lookup(f.flag)); err != nil {
+			panic(err)
+		}
 	}
 }

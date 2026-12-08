@@ -20,7 +20,7 @@ pivot: $(SRC)
 		-trimpath \
 		-installsuffix cgo \
 		-ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(SHA)" \
-		-o $@ ./cmd/
+		-o $@ ./cmd/pivot/
 
 pivot-%: $(SRC)
 	$QGOOS=$(shell echo $@ | cut -d- -f2) GOARCH=$(shell echo $@ | cut -d- -f3) \
@@ -28,7 +28,7 @@ pivot-%: $(SRC)
 		-trimpath \
 		-installsuffix cgo \
 		-ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(SHA)" \
-		-o $@ ./cmd/
+		-o $@ ./cmd/pivot/
 
 cli: pivot-darwin-amd64 pivot-linux-amd64 pivot-darwin-arm64 pivot-linux-arm64
 

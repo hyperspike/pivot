@@ -31,10 +31,10 @@ You can install `pivot` using one of the following methods.
 
 ### Option B: Install via Go
 
-If you have Go installed (1.24+), you can install the latest version directly:
+If you have Go installed (1.27+), you can install the latest version directly:
 
 ```bash
-go install github.com/hyperspike/pivot/cmd@latest
+go install hyperspike.io/pivot/cmd/pivot@latest
 ```
 *Note: Ensure `$GOPATH/bin` is in your system's `PATH`.*
 
@@ -80,6 +80,32 @@ Once installed, you can start the bootstrapping process.
     *   `--password-file string`: Read the Gitea `pivot` user's password from a file, or `-` for stdin (or set `PIVOT_PASSWD`). If not set, one is generated.
     *   `-r, --remote string`: Set the remote repository domain (default "git.local.net").
     *   `-d, --dry-run`: Simulate the process without making changes to the cluster.
+    *   `--argocd-version`, `--cert-manager-version`, `--valkey-operator-version`, `--postgres-operator-version`, `--forge-operator-version`: Install a different release of a component than the one this pivot release pins, or `latest` for its newest GitHub release. See [Component versions](README.md#component-versions).
+
+### Re-running pivot
+
+`pivot run` is a one-shot bootstrap. It doesn't resume a run that failed partway, and it doesn't reconcile a cluster it has already bootstrapped. If `./infra` already exists, it exits with an error before it changes anything.
+
+If a run fails before it creates anything in the cluster (for example, while downloading manifests), delete `infra/` and run it again:
+
+```bash
+rm -rf infra
+pivot run
+```
+
+If a run fails after it has started applying manifests, start over on a fresh cluster. pivot creates objects and leaves alone any that already exist, so a second run against the same cluster would keep the first run's CA, Secrets and Gitea password while `infra/` holds new ones. For a local `kind` cluster:
+
+```bash
+rm -rf infra
+kind delete cluster && kind create cluster
+pivot run
+```
+
+If only the final push fails, the cluster is fine but Argo CD can't sync `init/` until it reaches Gitea. pivot exits non-zero and lists the commits Gitea doesn't have. Push them by hand, with `pivot proxy` running and the password from `pivot password` (see [Steps 3 to 5](#step-3-open-proxy) below):
+
+```bash
+git -C infra push local main
+```
 
 ## 3. Post-Installation: Making Changes
 

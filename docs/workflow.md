@@ -16,7 +16,7 @@
 
 The numbers match the diagram.
 
-1. **Build the local `infra` repo.** pivot runs `git init infra/`, downloads each component's manifests (the ArgoCD install manifest and the latest cert-manager, valkey-operator and forge-operator releases, plus a postgres-operator tag), writes a `kustomization.yaml` per directory, and commits each step.
+1. **Build the local `infra` repo.** pivot runs `git init infra/`, downloads each component's manifests (ArgoCD, cert-manager, valkey-operator, postgres-operator and forge-operator, each at the release pivot pins or the one given with its `--*-version` flag; see [Component versions](../README.md#component-versions)), writes a `kustomization.yaml` per directory, and commits each step.
 2. **Apply cert-manager** to the cluster.
 3. **Create the pivot CA.** pivot creates a self-signed root, a `pivot-ca` CA Certificate in `cert-manager`, and a `pivot-ca` ClusterIssuer, then waits for the CA to be issued. It commits:
    - `cert-manager/pivot-ca.yaml`, the CA objects, so ArgoCD manages them later.
