@@ -2,7 +2,9 @@ package kubernetes
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,6 +39,7 @@ const (
 	PATH       = "path"
 	SPEC       = "spec"
 	GITEA      = "gitea"
+	DATA       = "data"
 
 	// DefaultNamespace is where pivot runs Gitea and keeps its secrets.
 	DefaultNamespace = "pivot"
@@ -77,7 +80,14 @@ type K8s struct {
 	// AppProject only allows those.
 	clusterKinds map[schema.GroupKind]struct{}
 	namespaces   map[string]struct{}
+	// runID is random for each K8s; see runAnnotation.
+	runID string
 }
+
+// runAnnotation marks the objects pivot must create itself (see
+// createNewForge) with the ID of the run that created them, so a retry
+// that finds one can tell an earlier try of its own from a leftover.
+const runAnnotation = "pivot.hyperspike.io/run"
 
 func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace string, dryRun bool) (*K8s, error) {
 	KubeContext = kubeContext
@@ -88,7 +98,12 @@ func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace 
 		namespace = DefaultNamespace
 	}
 	log = log.Named("k8s").With("context", kubeContext)
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, errors.Wrap(err, "generating a run ID")
+	}
 	k := &K8s{
+		runID:        hex.EncodeToString(id[:]),
 		ctx:          ctx,
 		log:          log,
 		namespace:    namespace,
@@ -147,19 +162,59 @@ func (k *K8s) record(obj *unstructured.Unstructured) {
 // create creates obj, treating "already exists" as success. namespace is
 // empty for cluster-scoped objects.
 func (k *K8s) create(gvr schema.GroupVersionResource, obj *unstructured.Unstructured) error {
+	return k.createObject(gvr, obj, true)
+}
+
+// errExists is the error for an object pivot must create itself but that
+// already exists.
+type errExists struct{ kind, namespace, name string }
+
+func (e *errExists) Error() string {
+	return fmt.Sprintf("%s %s/%s already exists, from an earlier pivot run or made by hand, "+
+		"and pivot can't reuse it: it needs the commit signing and branch protection this run "+
+		"sets up. pivot run doesn't reconcile an earlier run; see \"Re-running pivot\" in TUTORIAL.md",
+		e.kind, e.namespace, e.name)
+}
+
+// createObject creates obj. If it already exists, it is left alone, and
+// createObject returns nil if keepExisting is set. If not, it marks obj
+// with this run's ID and returns errExists, unless the object that exists
+// has that ID: then an earlier try made it, its response lost on the way.
+func (k *K8s) createObject(gvr schema.GroupVersionResource, obj *unstructured.Unstructured, keepExisting bool) error {
 	kind, name, namespace := obj.GetKind(), obj.GetName(), obj.GetNamespace()
 	if k.dryRun {
 		k.log.Infow("Dry run: Creating resource", NAMESPACE, namespace, KIND, kind, NAME, name)
 		return nil
 	}
-	k.log.Infow("Creating resource", NAMESPACE, namespace, KIND, kind, NAME, name)
-	var err error
-	if namespace == "" {
-		_, err = k.client.Resource(gvr).Create(k.ctx, obj, metav1.CreateOptions{})
-	} else {
-		_, err = k.client.Resource(gvr).Namespace(namespace).Create(k.ctx, obj, metav1.CreateOptions{})
+	if !keepExisting {
+		// A copy: obj is also what pivot commits, which mustn't carry
+		// the ID.
+		obj = obj.DeepCopy()
+		annotations := obj.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[runAnnotation] = k.runID
+		obj.SetAnnotations(annotations)
 	}
+	k.log.Infow("Creating resource", NAMESPACE, namespace, KIND, kind, NAME, name)
+	var res dynamic.ResourceInterface = k.client.Resource(gvr)
+	if namespace != "" {
+		res = k.client.Resource(gvr).Namespace(namespace)
+	}
+	_, err := res.Create(k.ctx, obj, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
+		if !keepExisting {
+			existing, gerr := res.Get(k.ctx, name, metav1.GetOptions{})
+			if gerr != nil {
+				return errors.Wrapf(gerr, "%s %s/%s already exists; reading it", kind, namespace, name)
+			}
+			if existing.GetAnnotations()[runAnnotation] != k.runID {
+				return &errExists{kind: kind, namespace: namespace, name: name}
+			}
+			k.log.Infow("Resource created by an earlier try", KIND, kind, NAME, name)
+			return nil
+		}
 		k.log.Infow("Resource already exists, ignoring", KIND, kind, NAME, name)
 		return nil
 	}
@@ -174,8 +229,19 @@ func (k *K8s) create(gvr schema.GroupVersionResource, obj *unstructured.Unstruct
 // operator starts: it applies its own CRDs at startup, so they don't exist
 // straight after its install manifest is applied.
 func (k *K8s) createForge(resource string, obj *unstructured.Unstructured) error {
+	return k.createForgeObject(resource, obj, true)
+}
+
+// createNewForge is createForge for an object whose spec pivot depends on,
+// such as the Forge's signing or the Repo's branch protection: one that
+// already exists may lack it, so createNewForge fails with errExists.
+func (k *K8s) createNewForge(resource string, obj *unstructured.Unstructured) error {
+	return k.createForgeObject(resource, obj, false)
+}
+
+func (k *K8s) createForgeObject(resource string, obj *unstructured.Unstructured, keepExisting bool) error {
 	gvr := schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: resource}
-	return k.retry("forge-operator "+resource, func() error { return k.create(gvr, obj) })
+	return k.retry("forge-operator "+resource, func() error { return k.createObject(gvr, obj, keepExisting) })
 }
 
 // retry calls fn until it succeeds or the attempts run out. Errors that
@@ -204,7 +270,9 @@ func (k *K8s) retry(what string, fn func() error) error {
 // Not found (a CRD that isn't installed yet) and server errors (a webhook
 // that is still starting) are left to retry.
 func permanent(err error) bool {
-	return apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) ||
+	var exists *errExists
+	return errors.As(err, &exists) ||
+		apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) ||
 		apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) ||
 		apierrors.IsMethodNotSupported(err)
 }
@@ -301,12 +369,12 @@ func ArgoTLSPatch(host string, ca []byte) ([]byte, error) {
 		// No namespace: the upstream install manifest has none, and the
 		// kustomization's namespace is applied after patches.
 		METADATA: map[string]interface{}{NAME: "argocd-tls-certs-cm"},
-		"data":   map[string]interface{}{host: string(ca)},
+		DATA:     map[string]interface{}{host: string(ca)},
 	})
 }
 
 func secretValue(secret *unstructured.Unstructured, key string) ([]byte, error) {
-	v, found, err := unstructured.NestedString(secret.Object, "data", key)
+	v, found, err := unstructured.NestedString(secret.Object, DATA, key)
 	if err != nil {
 		return nil, errors.Wrap(err, "")
 	}
@@ -317,7 +385,13 @@ func secretValue(secret *unstructured.Unstructured, key string) ([]byte, error) 
 	return b, errors.Wrap(err, "")
 }
 
-func (k *K8s) appProject() *unstructured.Unstructured {
+// appProject returns the pivot AppProject. It allows only what pivot
+// applied, and only commits signed by one of keyIDs.
+func (k *K8s) appProject(keyIDs []string) (*unstructured.Unstructured, error) {
+	integrity, err := k.sourceIntegrity(keyIDs)
+	if err != nil {
+		return nil, err
+	}
 	namespaces := maps.Keys(k.namespaces)
 	sort.Strings(namespaces)
 	destinations := make([]interface{}, 0, len(namespaces))
@@ -339,15 +413,22 @@ func (k *K8s) appProject() *unstructured.Unstructured {
 			"sourceRepos":              []interface{}{k.RepoURL()},
 			"destinations":             destinations,
 			"clusterResourceWhitelist": whitelist,
+			"sourceIntegrity":          integrity,
 		},
-	}}
+	}}, nil
 }
 
 // CreateArgoInit registers the infra repo with ArgoCD using the read-only
 // reader credentials, and creates the pivot AppProject and the Applications
 // that sync the repo. Call it after every ApplyKustomize, CreateCA and
-// CreateGitea, since the AppProject only allows what those applied.
-func (k *K8s) CreateArgoInit(readerPassword string) error {
+// CreateGitea, since the AppProject only allows what those applied. Argo CD
+// syncs only commits signed by one of signingKeyIDs, which must already be
+// in argocd-gpg-keys-cm.
+func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) error {
+	project, err := k.appProject(signingKeyIDs)
+	if err != nil {
+		return err
+	}
 	repo := &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: "v1",
@@ -377,7 +458,6 @@ func (k *K8s) CreateArgoInit(readerPassword string) error {
 		return err
 	}
 
-	project := k.appProject()
 	k.list[ARGOCD] = []*unstructured.Unstructured{project}
 	if err := k.create(schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "appprojects"}, project); err != nil {
 		return err
@@ -574,11 +654,27 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 				"ingress": map[string]interface{}{
 					"host": domain,
 				},
+				// The forge signs the commits it makes, merges above
+				// all, with a key the operator generates. Argo CD
+				// trusts it once pivot has fetched it.
+				"signing": map[string]interface{}{"format": "openpgp"},
+				"config": []interface{}{
+					map[string]interface{}{
+						"section": "repository.signing",
+						// Gitea's default signs a merge only if its
+						// base commit is signed by a key Gitea
+						// trusts, which pivot's bootstrap key isn't.
+						"settings": map[string]interface{}{
+							"MERGES":       "always",
+							"CRUD_ACTIONS": "always",
+						},
+					},
+				},
 			},
 		},
 	}
 	k.list[GITEA] = []*unstructured.Unstructured{gitea}
-	if err := k.createForge("forges", gitea); err != nil {
+	if err := k.createNewForge("forges", gitea); err != nil {
 		return err
 	}
 
@@ -641,7 +737,39 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 		return err
 	}
 
-	repo := &unstructured.Unstructured{
+	// pivot pushes to main while it bootstraps, so the live Repo lets
+	// user push. The committed one doesn't: once Argo CD syncs gitea/,
+	// which it does only after pivot's last push, main changes only
+	// through pull requests.
+	k.list[GITEA] = append(k.list[GITEA], k.infraRepo(nil))
+	return k.createNewForge("repoes", k.infraRepo([]string{user}))
+}
+
+// infraRepo returns the infra Repo, whose main branch only pushers may push
+// to. Argo CD syncs only a signed commit at the head of main, so changes go
+// through pull requests, merged with a merge commit or a squash: the forge
+// makes and signs those. A rebase or a fast-forward would leave the pull
+// request's own, unsigned, commit at the head.
+func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
+	// No requiredApprovals: Gitea doesn't count an author's own approval,
+	// so on a forge with one admin nothing could merge. Anyone who may
+	// merge can therefore change the cluster; see README's Security model.
+	protection := map[string]interface{}{
+		"rule":                   "main",
+		"enablePush":             len(pushers) > 0,
+		"blockOnRejectedReviews": true,
+	}
+	// forge-operator turns on Gitea's push allowlist (enable_push_whitelist)
+	// whenever enablePush is set and the allowlist names anyone, so only
+	// pushers may push, not everyone with write access.
+	if len(pushers) > 0 {
+		users := make([]interface{}, 0, len(pushers))
+		for _, u := range pushers {
+			users = append(users, u)
+		}
+		protection["pushAllowlistUsers"] = users
+	}
+	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: forgeAPIVersion,
 			KIND:       "Repo",
@@ -654,11 +782,19 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 					NAME: "infra",
 				},
 				"private": true,
+				"settings": map[string]interface{}{
+					"hasPullRequests":           true,
+					"allowMergeCommits":         true,
+					"allowSquashMerge":          true,
+					"allowRebase":               false,
+					"allowRebaseExplicit":       false,
+					"allowFastForwardOnlyMerge": false,
+					"defaultMergeStyle":         "merge",
+				},
+				"branchProtections": []interface{}{protection},
 			},
 		},
 	}
-	k.list[GITEA] = append(k.list[GITEA], repo)
-	return k.createForge("repoes", repo)
 }
 
 func (k *K8s) WriteGiteaToFile(path string) error {

@@ -125,7 +125,7 @@ func ArgoOIDCPatch(argoHost, giteaHost string, ca []byte) ([]byte, error) {
 		APIVERSION: "v1",
 		KIND:       "ConfigMap",
 		METADATA:   map[string]interface{}{NAME: "argocd-cm"},
-		"data": map[string]interface{}{
+		DATA: map[string]interface{}{
 			"url":         "https://" + argoHost,
 			"oidc.config": string(cfg),
 		},
@@ -140,7 +140,7 @@ func ArgoRBACPatch() ([]byte, error) {
 		APIVERSION: "v1",
 		KIND:       "ConfigMap",
 		METADATA:   map[string]interface{}{NAME: "argocd-rbac-cm"},
-		"data": map[string]interface{}{
+		DATA: map[string]interface{}{
 			"scopes": "[groups]",
 			"policy.csv": "g, " + infraOrg + ":" + AdminTeam + ", role:admin\n" +
 				"g, " + infraOrg + ":" + ReadersTeam + ", role:readonly\n",

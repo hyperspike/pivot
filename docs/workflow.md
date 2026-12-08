@@ -16,7 +16,7 @@
 
 The numbers match the diagram.
 
-1. **Build the local `infra` repo.** pivot runs `git init infra/`, downloads each component's manifests (ArgoCD, cert-manager, valkey-operator, postgres-operator and forge-operator, each at the release pivot pins or the one given with its `--*-version` flag; see [Component versions](../README.md#component-versions)), writes a `kustomization.yaml` per directory, and commits each step.
+1. **Build the local `infra` repo.** pivot generates a throwaway OpenPGP key, kept only in memory, and signs every commit it makes with it. It runs `git init infra/`, downloads each component's manifests (ArgoCD, cert-manager, valkey-operator, postgres-operator and forge-operator, each at the release pivot pins or the one given with its `--*-version` flag; see [Component versions](../README.md#component-versions)), writes a `kustomization.yaml` per directory, and commits each step.
 2. **Apply cert-manager** to the cluster.
 3. **Create the pivot CA.** pivot creates a self-signed root, a `pivot-ca` CA Certificate in `cert-manager`, and a `pivot-ca` ClusterIssuer, then waits for the CA to be issued. It commits:
    - `cert-manager/pivot-ca.yaml`, the CA objects, so ArgoCD manages them later.
@@ -27,19 +27,21 @@ The numbers match the diagram.
    It also commits two more ArgoCD patches, for SSO through Gitea:
    - `argocd/oidc.yaml`, which sets `url` (`https://<--argocd-host>`) and `oidc.config` in `argocd-cm`. The issuer is Gitea's public address, `https://<--remote>/`, which argocd-server must be able to resolve and reach from inside the cluster (an `/etc/hosts` entry on your workstation is not enough), and `rootCA` is the pivot CA. The client ID and secret are `$argocd-gitea-oauth:…` references, not values.
    - `argocd/rbac.yaml`, which maps the `infra` org's teams to roles in `argocd-rbac-cm`: `infra:admin` to `role:admin` and `infra:readers` to `role:readonly`.
+
+   And `argocd/gpg-keys.yaml`, a patch to `argocd-gpg-keys-cm` that adds the public half of pivot's signing key to ArgoCD's keyring.
 4. **Apply ArgoCD and the operators:** postgres-operator, valkey-operator and forge-operator.
 5. **Create Gitea and its users** in the pivot namespace (`--namespace`, default `pivot`):
    - Password Secrets for the admin user and the `argocd` reader. These are created through the API and never committed.
-   - A `Forge` (forge-operator's Gitea instance) with a certificate from `pivot-ca`.
-   - `User`s, the `infra` `Org` (an `admin` team, and a read-only `readers` team that holds `argocd`), and the `infra` `Repo`.
+   - A `Forge` (forge-operator's Gitea instance) with a certificate from `pivot-ca`. It signs the merges and web edits it makes (`spec.signing`, and `MERGES` and `CRUD_ACTIONS` set to `always` in `[repository.signing]`) with an OpenPGP key forge-operator generates.
+   - `User`s, the `infra` `Org` (an `admin` team, and a read-only `readers` team that holds `argocd`), and the `infra` `Repo`. Pull requests to it merge only with a merge commit or a squash, and branch protection refuses pushes to `main`.
 
-   The custom resources are committed to `gitea/`.
+   The custom resources are committed to `gitea/`. The `Repo` pivot creates lets its own user push to `main`, which it needs for steps 6 and 7. The committed one doesn't, so pushing to `main` stops once ArgoCD syncs `gitea/`.
 
    pivot then creates two `OAuthApp`s in the `argocd` namespace and commits them to `argocd/oauthapps.yaml`: `argocd`, a confidential client for the UI, and `argocd-cli`, a public PKCE client for `argocd login --sso`. forge-operator registers them in Gitea and writes their credentials to the `argocd-gitea-oauth` and `argocd-cli-gitea-oauth` Secrets, labelled so ArgoCD can read them.
-6. **Push to Gitea.** pivot port-forwards `gitea-0:3000`, waits for `/api/healthz`, and pushes to the `local` remote (`https://localhost:3000/infra/infra.git`), checking TLS against the pivot CA. An `origin` remote is also added for `https://<--remote>/infra/infra.git`.
+6. **Push to Gitea.** pivot port-forwards `gitea-0:3000` and waits for `/api/healthz`. It fetches Gitea's public signing key from `/api/v1/signing-key.gpg`, adds it to `argocd/gpg-keys.yaml` and to the live `argocd-gpg-keys-cm`, and pushes to the `local` remote (`https://localhost:3000/infra/infra.git`), checking TLS against the pivot CA. An `origin` remote is also added for `https://<--remote>/infra/infra.git`.
 7. **Register the repo with ArgoCD.** pivot creates these directly:
    - The `infra-repo` repository Secret, with the read-only `argocd` user's credentials.
-   - The `pivot` AppProject.
+   - The `pivot` AppProject, whose `sourceIntegrity` policy has ArgoCD sync only commits at the head of `main` signed by pivot's key or Gitea's (`mode: head`: a pull request's own commits are unsigned ancestors of the signed merge). In a dry run there's no Gitea, so the policy lists only pivot's key.
    - The `init` Application.
 
    It commits `init/init.yaml` (the AppProject, the `init` Application and the `init` ApplicationSet) and pushes again.
@@ -49,20 +51,23 @@ The numbers match the diagram.
 
 - ArgoCD pulls `https://gitea.<namespace>.svc/infra/infra` as `argocd`, which can only read code.
 - Every pivot Application is in the `pivot` AppProject. Its only source repo is `infra`, and it allows only the namespaces and cluster-scoped kinds that pivot applied in steps 2–5.
+- ArgoCD syncs only commits signed by pivot's bootstrap key, whose private half is gone once pivot exits, or by Gitea's key, which never leaves the cluster. `main` changes only through pull requests that Gitea merges and signs.
 - Passwords come from `--password-file`, stdin, or `PIVOT_PASSWD`, never from a flag.
 - People sign in to ArgoCD through Gitea. Members of the `infra` org's `admin` team are ArgoCD admins, `readers` are read-only, and anyone else who signs in gets no access. ArgoCD's local `admin` account stays enabled as a break-glass login.
 
 ## Making changes after bootstrap
 
-Changes go through git. ArgoCD applies them.
+Changes go through pull requests in Gitea. ArgoCD applies them once they're merged.
 
 ```bash
 cd infra
+git switch -c update-configuration
 # edit, then
 git commit -am "Update configuration"
 pivot proxy &          # tunnels localhost:3000 to gitea-0
 pivot password         # the admin password, if it was generated
-git push local main
+git push local update-configuration
+# open a pull request at https://localhost:3000/infra/infra and merge it
 ```
 
 See [Making Changes](../README.md#making-changes) for details.
