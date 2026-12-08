@@ -45,14 +45,16 @@ jobs:
           pivot-darwin-arm64
           pivot-linux-amd64
           pivot-linux-arm64
-    - name: Upload dist/install.yaml to release
-      uses: svenstaro/upload-release-action@29e53e917877a24fad85510ded594ab3c9ca12de # 2.11.5
-      with:
-        repo_token: ${{ secrets.GITHUB_TOKEN }}
-        file: pivot-*
-        file_glob: true
-        tag: ${{ github.ref }}
-        overwrite: true
+    # Immutable releases can't take assets once published, so the release
+    # is created here with the binaries attached: gh drafts it, uploads,
+    # then publishes in one step.
+    - name: Create release with CLI binaries
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ github.ref_name }}
+      run: |
+        gh release create "$TAG" pivot-darwin-amd64 pivot-darwin-arm64 pivot-linux-amd64 pivot-linux-arm64 \
+          --title "Release $TAG" --generate-notes --verify-tag -R "$GITHUB_REPOSITORY"
 
   build-and-push-image:
     runs-on: ubuntu-latest
