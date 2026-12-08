@@ -1,0 +1,139 @@
+package git
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Latest, given as a component version, resolves to the component's newest
+// GitHub release when pivot runs. It makes the result depend on the day it
+// runs, so it is opt-in.
+const Latest = "latest"
+
+// Versions are the release tags of the components CreateRepo installs.
+type Versions struct {
+	ArgoCD           string
+	CertManager      string
+	ValkeyOperator   string
+	PostgresOperator string
+	ForgeOperator    string
+}
+
+// DefaultVersions are the releases this version of pivot installs and was
+// tested with. Bump them together, in their own commit.
+var DefaultVersions = Versions{
+	ArgoCD:           "v3.6.4",
+	CertManager:      "v1.21.3",
+	ValkeyOperator:   "v0.2.0",
+	PostgresOperator: "v2.0.3",
+	ForgeOperator:    "v0.5.3",
+}
+
+// component is one entry of Versions, with the GitHub repo it is released from.
+type component struct {
+	name    string
+	repo    string
+	version *string
+}
+
+func (v *Versions) components() []component {
+	return []component{
+		{"Argo CD", "argoproj/argo-cd", &v.ArgoCD},
+		{"cert-manager", "cert-manager/cert-manager", &v.CertManager},
+		{"valkey-operator", "hyperspike/valkey-operator", &v.ValkeyOperator},
+		{"postgres-operator", "zalando/postgres-operator", &v.PostgresOperator},
+		{"forge-operator", "hyperspike/forge-operator", &v.ForgeOperator},
+	}
+}
+
+// Resolve fills in empty versions from DefaultVersions and replaces Latest
+// with the newest GitHub release. It returns the resolved copy.
+func (v Versions) Resolve() (Versions, error) {
+	defaults := DefaultVersions.components()
+	for i, c := range v.components() {
+		switch *c.version {
+		case "":
+			*c.version = *defaults[i].version
+		case Latest:
+			tag, err := getLatest(githubAPI + "/repos/" + c.repo + "/releases/latest")
+			if err != nil {
+				return v, fmt.Errorf("resolving the latest %s release: %w", c.name, err)
+			}
+			*c.version = tag
+		}
+		if !validTag(*c.version) {
+			return v, fmt.Errorf("invalid %s version %q: want a release tag such as v1.2.3", c.name, *c.version)
+		}
+	}
+	return v, nil
+}
+
+// tagRE matches the characters a release tag may use. Tags go into
+// download URLs, so anything that could change a URL's path, query or
+// fragment is refused.
+var tagRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+
+// validTag reports whether tag is safe to put in a download URL.
+func validTag(tag string) bool {
+	return tagRE.MatchString(tag) && !strings.Contains(tag, "..")
+}
+
+// Markdown lists the versions as a table, for the infra repo's README.
+func (v Versions) Markdown() string {
+	var b strings.Builder
+	b.WriteString("| Component | Version |\n|---|---|\n")
+	for _, c := range v.components() {
+		fmt.Fprintf(&b, "| [%s](https://github.com/%s) | [%s](https://github.com/%s/releases/tag/%s) |\n",
+			c.name, c.repo, *c.version, c.repo, *c.version)
+	}
+	return b.String()
+}
+
+type githubRelease struct {
+	TagName string `json:"tag_name"`
+}
+
+var githubClient = &http.Client{Timeout: 30 * time.Second}
+
+// githubAPI is the GitHub API base URL; tests point it at a fake.
+var githubAPI = "https://api.github.com"
+
+// getLatest returns the tag of the latest release at url, a GitHub
+// releases/latest API URL. It authenticates with GITHUB_TOKEN when that is
+// set, since anonymous calls are limited to 60 an hour per IP.
+func getLatest(url string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := githubClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GET %s: %s: %s", url, res.Status, strings.TrimSpace(string(body)))
+	}
+	latest := githubRelease{}
+	if err := json.Unmarshal(body, &latest); err != nil {
+		return "", err
+	}
+	if latest.TagName == "" {
+		return "", fmt.Errorf("GET %s: no tag_name in response", url)
+	}
+	return latest.TagName, nil
+}
