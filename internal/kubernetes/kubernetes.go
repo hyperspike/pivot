@@ -37,6 +37,7 @@ const (
 	PATH       = "path"
 	SPEC       = "spec"
 	GITEA      = "gitea"
+	DATA       = "data"
 
 	// DefaultNamespace is where pivot runs Gitea and keeps its secrets.
 	DefaultNamespace = "pivot"
@@ -301,12 +302,12 @@ func ArgoTLSPatch(host string, ca []byte) ([]byte, error) {
 		// No namespace: the upstream install manifest has none, and the
 		// kustomization's namespace is applied after patches.
 		METADATA: map[string]interface{}{NAME: "argocd-tls-certs-cm"},
-		"data":   map[string]interface{}{host: string(ca)},
+		DATA:     map[string]interface{}{host: string(ca)},
 	})
 }
 
 func secretValue(secret *unstructured.Unstructured, key string) ([]byte, error) {
-	v, found, err := unstructured.NestedString(secret.Object, "data", key)
+	v, found, err := unstructured.NestedString(secret.Object, DATA, key)
 	if err != nil {
 		return nil, errors.Wrap(err, "")
 	}
@@ -317,7 +318,13 @@ func secretValue(secret *unstructured.Unstructured, key string) ([]byte, error) 
 	return b, errors.Wrap(err, "")
 }
 
-func (k *K8s) appProject() *unstructured.Unstructured {
+// appProject returns the pivot AppProject. It allows only what pivot
+// applied, and only commits signed by one of keyIDs.
+func (k *K8s) appProject(keyIDs []string) (*unstructured.Unstructured, error) {
+	integrity, err := k.sourceIntegrity(keyIDs)
+	if err != nil {
+		return nil, err
+	}
 	namespaces := maps.Keys(k.namespaces)
 	sort.Strings(namespaces)
 	destinations := make([]interface{}, 0, len(namespaces))
@@ -339,15 +346,22 @@ func (k *K8s) appProject() *unstructured.Unstructured {
 			"sourceRepos":              []interface{}{k.RepoURL()},
 			"destinations":             destinations,
 			"clusterResourceWhitelist": whitelist,
+			"sourceIntegrity":          integrity,
 		},
-	}}
+	}}, nil
 }
 
 // CreateArgoInit registers the infra repo with ArgoCD using the read-only
 // reader credentials, and creates the pivot AppProject and the Applications
 // that sync the repo. Call it after every ApplyKustomize, CreateCA and
-// CreateGitea, since the AppProject only allows what those applied.
-func (k *K8s) CreateArgoInit(readerPassword string) error {
+// CreateGitea, since the AppProject only allows what those applied. Argo CD
+// syncs only commits signed by one of signingKeyIDs, which must already be
+// in argocd-gpg-keys-cm.
+func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) error {
+	project, err := k.appProject(signingKeyIDs)
+	if err != nil {
+		return err
+	}
 	repo := &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: "v1",
@@ -377,7 +391,6 @@ func (k *K8s) CreateArgoInit(readerPassword string) error {
 		return err
 	}
 
-	project := k.appProject()
 	k.list[ARGOCD] = []*unstructured.Unstructured{project}
 	if err := k.create(schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "appprojects"}, project); err != nil {
 		return err
@@ -574,6 +587,22 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 				"ingress": map[string]interface{}{
 					"host": domain,
 				},
+				// The forge signs the commits it makes, merges above
+				// all, with a key the operator generates. Argo CD
+				// trusts it once pivot has fetched it.
+				"signing": map[string]interface{}{"format": "openpgp"},
+				"config": []interface{}{
+					map[string]interface{}{
+						"section": "repository.signing",
+						// Gitea's default signs a merge only if its
+						// base commit is signed by a key Gitea
+						// trusts, which pivot's bootstrap key isn't.
+						"settings": map[string]interface{}{
+							"MERGES":       "always",
+							"CRUD_ACTIONS": "always",
+						},
+					},
+				},
 			},
 		},
 	}
@@ -641,7 +670,32 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 		return err
 	}
 
-	repo := &unstructured.Unstructured{
+	// pivot pushes to main while it bootstraps, so the live Repo lets
+	// user push. The committed one doesn't: once Argo CD syncs gitea/,
+	// which it does only after pivot's last push, main changes only
+	// through pull requests.
+	k.list[GITEA] = append(k.list[GITEA], k.infraRepo(nil))
+	return k.createForge("repoes", k.infraRepo([]string{user}))
+}
+
+// infraRepo returns the infra Repo, whose main branch only pushers may push
+// to. Argo CD syncs only a signed commit at the head of main, so changes go
+// through pull requests, merged with a merge commit or a squash: the forge
+// makes and signs those. A rebase or a fast-forward would leave the pull
+// request's own, unsigned, commit at the head.
+func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
+	protection := map[string]interface{}{
+		"rule":       "main",
+		"enablePush": len(pushers) > 0,
+	}
+	if len(pushers) > 0 {
+		users := make([]interface{}, 0, len(pushers))
+		for _, u := range pushers {
+			users = append(users, u)
+		}
+		protection["pushAllowlistUsers"] = users
+	}
+	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: forgeAPIVersion,
 			KIND:       "Repo",
@@ -654,11 +708,19 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 					NAME: "infra",
 				},
 				"private": true,
+				"settings": map[string]interface{}{
+					"hasPullRequests":           true,
+					"allowMergeCommits":         true,
+					"allowSquashMerge":          true,
+					"allowRebase":               false,
+					"allowRebaseExplicit":       false,
+					"allowFastForwardOnlyMerge": false,
+					"defaultMergeStyle":         "merge",
+				},
+				"branchProtections": []interface{}{protection},
 			},
 		},
 	}
-	k.list[GITEA] = append(k.list[GITEA], repo)
-	return k.createForge("repoes", repo)
 }
 
 func (k *K8s) WriteGiteaToFile(path string) error {

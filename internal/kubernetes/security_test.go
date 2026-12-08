@@ -171,7 +171,7 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 		APIVERSION: "v1", KIND: "ConfigMap",
 		METADATA: map[string]interface{}{NAME: "x", NAMESPACE: "cert-manager"},
 	}})
-	if err := k.CreateArgoInit("r"); err != nil {
+	if err := k.CreateArgoInit("r", []string{"AAAABBBBCCCCDDDD"}); err != nil {
 		t.Fatal(err)
 	}
 	project := k.list[ARGOCD][0]

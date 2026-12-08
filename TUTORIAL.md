@@ -109,6 +109,8 @@ If only the final push fails, the cluster is fine but Argo CD can't sync `init/`
 git -C infra push local main
 ```
 
+This works even though `main` is protected: pivot's user may push to it until Argo CD first syncs `gitea/`, and pivot signed those commits when it made them.
+
 ## 3. Post-Installation: Making Changes
 
 After `pivot run` completes, your cluster's state is defined by the `infra` git repository. To make changes (like adding applications or modifying configurations), you must follow a GitOps workflow.
@@ -123,9 +125,10 @@ vim gitea/gitea.yaml
 ```
 
 ### Step 2: Commit Changes
-Commit your changes to the local git repository.
+Commit your changes to a new branch of the local git repository.
 
 ```bash
+git switch -c update-gitea
 git add .
 git commit -m "Update Gitea configuration"
 ```
@@ -148,15 +151,41 @@ pivot password    # add -u <user> / -n <namespace> if you changed them
 *Copy the output password.*
 
 ### Step 5: Push Changes
-Push your committed changes to the `local` remote (which is tunneled to your cluster via the proxy).
+Push your branch to the `local` remote (which is tunneled to your cluster via the proxy).
 
 ```bash
-git push local main
+git push local update-gitea
 ```
 *   **Username**: `pivot` (or the user you specified with `-u`)
 *   **Password**: The password from Step 4.
 
-Once pushed, ArgoCD will automatically detect the changes in the repository and sync them to your cluster.
+### Step 6: Merge a Pull Request
+Open `https://localhost:3000/infra/infra` in a browser, sign in with the same user and password, and open a pull request from your branch into `main`. Merge it with **Create merge commit** or **Squash**; Gitea doesn't offer rebase or fast-forward merges for this repo.
+
+Gitea signs the commit it makes when it merges, and ArgoCD syncs it to your cluster.
+
+Why a pull request? `main` doesn't accept pushes, and ArgoCD only syncs a commit at the head of `main` if it's signed by a key it trusts: pivot's bootstrap key, which only signed the commits `pivot run` made, and Gitea's. Your own commits on the branch don't need to be signed, since ArgoCD only checks the merge commit. Edits made in Gitea's web editor are signed by Gitea too.
+
+### Trusting your own signing key
+
+To have ArgoCD sync commits you sign yourself, for example to push to `main` in an emergency, trust your key and allow yourself to push. Make the change through a pull request, as above:
+
+1.  Export your public key and note its 16-digit key ID:
+    ```bash
+    gpg --list-keys --keyid-format long you@example.com   # the ID follows "ed25519/" or "rsa4096/"
+    gpg --armor --export <KEY_ID>
+    ```
+2.  Add it to `argocd/gpg-keys.yaml`, under `data`, keyed by its ID:
+    ```yaml
+    data:
+      <KEY_ID>: |
+        -----BEGIN PGP PUBLIC KEY BLOCK-----
+        ...
+    ```
+3.  Add the ID to the `keys` of the `pivot` AppProject's `sourceIntegrity` policy in `init/init.yaml`.
+4.  To push to `main` directly, edit the `infra` `Repo` in `gitea/gitea.yaml`: under `branchProtections`, set `enablePush: true` and list your Gitea user in `pushAllowlistUsers`.
+
+Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits pushed to `main` unsigned, or signed with a key ArgoCD doesn't trust, aren't synced.
 
 ## Troubleshooting
 
@@ -168,6 +197,14 @@ Once pushed, ArgoCD will automatically detect the changes in the repository and 
 *   **Check Pods**: If something fails, check the status of the pods in the `pivot` namespace.
     ```bash
     kubectl -n pivot get pods
+    ```
+*   **An Application shows a `ComparisonError` about a signature**: the commit at the head of `main` isn't signed by a key ArgoCD trusts, so ArgoCD won't sync it. Merge through a pull request (see [Step 6](#step-6-merge-a-pull-request)), or [trust your key](#trusting-your-own-signing-key). To see who signed the head commit:
+    ```bash
+    git -C infra fetch local && git -C infra log --show-signature -1 local/main
+    ```
+*   **`pivot run` can't fetch Gitea's signing key**: check the Forge's `SigningReady` condition.
+    ```bash
+    kubectl -n pivot get forge gitea -o jsonpath='{.status.conditions[?(@.type=="SigningReady")]}'
     ```
 *   **Logs**: View logs of specific pods for debugging.
     ```bash

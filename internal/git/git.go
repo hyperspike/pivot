@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -29,8 +30,10 @@ type Spool struct {
 	// CABundle is the PEM CA bundle used to verify the remote's TLS
 	// certificate when pushing. When empty the system roots are used.
 	CABundle []byte
-	ctx      context.Context
-	log      *zap.SugaredLogger
+	// signKey signs every commit; see newSigningKey.
+	signKey *openpgp.Entity
+	ctx     context.Context
+	log     *zap.SugaredLogger
 }
 
 var (
@@ -72,11 +75,16 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 		log.Errorw("failed to create git repo", "error", err)
 		return nil, err
 	}
+	key, err := newSigningKey()
+	if err != nil {
+		return nil, err
+	}
 	s := &Spool{
-		Path: path,
-		Repo: repo,
-		ctx:  ctx,
-		log:  log,
+		Path:    path,
+		Repo:    repo,
+		signKey: key,
+		ctx:     ctx,
+		log:     log,
 	}
 	if err = s.readme(v); err != nil {
 		return nil, err
@@ -188,6 +196,7 @@ func (s *Spool) commit(msg string) error {
 			Email: Email,
 			When:  time.Now(),
 		},
+		SignKey: s.signKey,
 	}); err != nil {
 		s.log.Errorw("failed to commit", "error", err)
 		return err

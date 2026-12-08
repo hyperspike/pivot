@@ -108,6 +108,17 @@ var runCmd = &cobra.Command{
 		if err := r.AddToKustomization("argocd", "rbac.yaml", "patches", rbac); err != nil {
 			log.Fatalw("failed to add argocd rbac patch", "error", err)
 		}
+		// Argo CD syncs only signed commits. Trust the key pivot signs
+		// its commits with before Argo CD is installed; the forge's
+		// key is added once Gitea is up.
+		pivotKey := kubernetes.GPGKey{}
+		if pivotKey.ID, pivotKey.Public, err = r.SigningKey(); err != nil {
+			log.Fatalw("failed to read the commit signing key", "error", err)
+		}
+		signingKeys := []kubernetes.GPGKey{pivotKey}
+		if err := addGPGKeys(r, signingKeys); err != nil {
+			log.Fatalw("failed to add argocd gpg keys patch", "error", err)
+		}
 		if err := k8s.ApplyKustomize("infra/argocd"); err != nil {
 			log.Fatalw("failed to apply argocd", "error", err)
 		}
@@ -179,12 +190,33 @@ var runCmd = &cobra.Command{
 				log.Fatalw("Gitea never became healthy; check the Forge in namespace "+k8s.Namespace(),
 					"error", err)
 			}
+			forgeKey, err := fetchSigningKey(client, "https://localhost:3000/api/v1/signing-key.gpg")
+			if err != nil {
+				log.Fatalw("failed to fetch Gitea's commit signing key; check the Forge's SigningReady "+
+					"condition in namespace "+k8s.Namespace(), "error", err)
+			}
+			log.Infow("trusting commit signing keys", "pivot", pivotKey.ID, "forge", forgeKey.ID)
+			signingKeys = append(signingKeys, forgeKey)
+			if err := addGPGKeys(r, signingKeys); err != nil {
+				log.Fatalw("failed to add Gitea's signing key to argocd gpg keys patch", "error", err)
+			}
+			if err := k8s.TrustGPGKeys(signingKeys); err != nil {
+				log.Fatalw("failed to add the commit signing keys to Argo CD", "error", err)
+			}
 			if err := pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) }); err != nil {
 				log.Fatalw("failed to push the infra repo to Gitea", "error", err)
 			}
 		}
 
-		if err := k8s.CreateArgoInit(readerPass); err != nil {
+		if dryRun {
+			log.Infow("dry run: no Gitea to fetch its signing key from, so the pivot AppProject "+
+				"only trusts pivot's bootstrap key", "pivot", pivotKey.ID)
+		}
+		signingKeyIDs := make([]string, 0, len(signingKeys))
+		for _, key := range signingKeys {
+			signingKeyIDs = append(signingKeyIDs, key.ID)
+		}
+		if err := k8s.CreateArgoInit(readerPass, signingKeyIDs); err != nil {
 			log.Fatalw("failed to create argo init", "error", err)
 		}
 		if err := k8s.WriteArgoToFile("infra/init/init.yaml"); err != nil {
@@ -253,6 +285,51 @@ func waitHealthy(client *http.Client, url string) error {
 		}
 	}
 	return err
+}
+
+// addGPGKeys commits keys as the argocd-gpg-keys-cm patch in argocd/.
+func addGPGKeys(r *git.Spool, keys []kubernetes.GPGKey) error {
+	patch, err := kubernetes.ArgoGPGKeysPatch(keys)
+	if err != nil {
+		return err
+	}
+	return r.AddToKustomization("argocd", "gpg-keys.yaml", "patches", patch)
+}
+
+// fetchSigningKey fetches the forge's OpenPGP public key from url, Gitea's
+// signing-key.gpg API, for up to retries tries. It can lag the health
+// check while the forge imports its key.
+func fetchSigningKey(client *http.Client, url string) (kubernetes.GPGKey, error) {
+	var err error
+	for try := 1; try <= retries; try++ {
+		var key kubernetes.GPGKey
+		if key.Public, err = get(client, url); err == nil {
+			if key.ID, err = git.KeyID(key.Public); err == nil {
+				return key, nil
+			}
+		}
+		if try < retries {
+			time.Sleep(retryInterval)
+		}
+	}
+	return kubernetes.GPGKey{}, err
+}
+
+// get returns the body of a successful GET of url.
+func get(client *http.Client, url string) ([]byte, error) {
+	res, err := client.Get(url)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %s", url, res.Status)
+	}
+	return body, nil
 }
 
 // pushWithRetry calls push, retrying while Gitea comes up. It returns at

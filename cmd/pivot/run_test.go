@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"go.uber.org/zap"
@@ -81,6 +85,54 @@ func TestWaitHealthy(t *testing.T) {
 	defer down.Close()
 	if err := waitHealthy(down.Client(), down.URL); err == nil {
 		t.Error("waitHealthy() on a server that never comes up: want error")
+	}
+}
+
+func TestFetchSigningKey(t *testing.T) {
+	fastRetries(t)
+	e, err := openpgp.NewEntity("Gitea", "", "noreply@gitea.pivot.svc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var public bytes.Buffer
+	w, err := armor.Encode(&public, openpgp.PublicKeyType, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Serialize(w); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch calls {
+		case 1:
+			w.WriteHeader(http.StatusNotFound)
+		case 2:
+			// Up, but the key isn't imported yet.
+		default:
+			_, _ = w.Write(public.Bytes())
+		}
+	}))
+	defer srv.Close()
+	key, err := fetchSigningKey(srv.Client(), srv.URL)
+	if err != nil || calls != 3 {
+		t.Fatalf("fetchSigningKey() = %v after %d calls, want nil after 3", err, calls)
+	}
+	if want := fmt.Sprintf("%016X", e.PrimaryKey.KeyId); key.ID != want {
+		t.Errorf("ID = %s, want %s", key.ID, want)
+	}
+	if !bytes.Equal(key.Public, public.Bytes()) {
+		t.Error("public key differs from what the forge served")
+	}
+
+	never := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer never.Close()
+	if _, err := fetchSigningKey(never.Client(), never.URL); err == nil {
+		t.Error("fetchSigningKey() from a forge that never serves a key: want error")
 	}
 }
 
