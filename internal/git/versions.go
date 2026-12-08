@@ -32,7 +32,7 @@ var DefaultVersions = Versions{
 	CertManager:      "v1.21.3",
 	ValkeyOperator:   "v0.2.0",
 	PostgresOperator: "v2.0.3",
-	ForgeOperator:    "v0.5.3",
+	ForgeOperator:    "v0.6.0",
 }
 
 // component is one entry of Versions, with the GitHub repo it is released from.

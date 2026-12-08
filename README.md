@@ -36,7 +36,7 @@ Flags:
       --argocd-version string              release tag to install, or "latest" [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
       --cert-manager-version string        release tag to install, or "latest" [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
   -d, --dry-run                            dry run
-      --forge-operator-version string      release tag to install, or "latest" [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.5.3")
+      --forge-operator-version string      release tag to install, or "latest" [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.6.0")
   -h, --help                               help for run
   -n, --namespace string                   namespace for Gitea and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
       --password-file string               file holding the Gitea admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
@@ -143,7 +143,7 @@ Each pivot release installs fixed, tested versions of its components:
 | [cert-manager](https://github.com/cert-manager/cert-manager) | `v1.21.3` | `--cert-manager-version` |
 | [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.2.0` | `--valkey-operator-version` |
 | [postgres-operator](https://github.com/zalando/postgres-operator) | `v2.0.3` | `--postgres-operator-version` |
-| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.5.3` | `--forge-operator-version` |
+| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.6.0` | `--forge-operator-version` |
 
 So two runs of the same pivot release produce the same stack. To install another release, pass its tag (for example `--cert-manager-version v1.20.0`). Pass `latest` to use whatever that component's newest GitHub release is when pivot runs. pivot looks it up with the GitHub API, which allows 60 anonymous requests an hour per IP. If `GITHUB_TOKEN` is set, pivot sends it, which raises the limit on shared CI runners.
 
