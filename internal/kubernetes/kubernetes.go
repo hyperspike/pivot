@@ -19,15 +19,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/runtime/serializer/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
-
-	"sigs.k8s.io/kustomize/api/krusty"
-	"sigs.k8s.io/kustomize/api/resource"
-	"sigs.k8s.io/kustomize/kyaml/filesys"
 )
 
 const (
@@ -69,6 +64,9 @@ var (
 type K8s struct {
 	// Kubernetes client
 	client dynamic.Interface
+	// mapper maps kinds to API resources from discovery. It is nil in a
+	// dry run.
+	mapper *restMapper
 	list   map[string][]*unstructured.Unstructured
 	dryRun bool
 	ctx    context.Context
@@ -115,26 +113,12 @@ func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace 
 		return nil, errors.Wrap(err, "")
 	}
 	k.client = client
+	if k.mapper, err = newRESTMapper(config); err != nil {
+		k.log.Errorw("failed to create discovery client", "error", err)
+		return nil, err
+	}
 
 	return k, nil
-}
-
-func (k *K8s) ApplyKustomize(path string) error {
-	kustomize := krusty.MakeKustomizer(krusty.MakeDefaultOptions())
-	fsys := filesys.MakeFsOnDisk()
-	m, err := kustomize.Run(fsys, path)
-	if err != nil {
-		k.log.Errorw("failed to run kustomize", "error", err)
-		return errors.Wrap(err, "")
-	}
-	for _, r := range m.Resources() {
-		if err := k.ApplyResource(r); err != nil {
-			k.log.Errorw("failed to apply resource", "error", err)
-			return errors.Wrap(err, "")
-		}
-	}
-
-	return nil
 }
 
 func (k *K8s) CreateNamespace(namespace string) error {
@@ -148,60 +132,6 @@ func (k *K8s) CreateNamespace(namespace string) error {
 		},
 	}
 	return k.create(schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}, ns)
-}
-
-func (k *K8s) ApplyResource(res *resource.Resource) error {
-	decoder := yaml.NewDecodingSerializer(unstructured.UnstructuredJSONScheme)
-	y, err := res.AsYAML()
-	if err != nil {
-		k.log.Errorw("failed to convert resource to yaml", "error", err)
-		return errors.Wrap(err, "")
-	}
-	obj := &unstructured.Unstructured{}
-	_, _, err = decoder.Decode(y, nil, obj)
-	if err != nil {
-		k.log.Errorw("failed to decode resource", "error", err)
-		return errors.Wrap(err, "")
-	}
-	namespace := res.GetNamespace()
-	resource := strings.ToLower(res.GetGvk().Kind)
-	if strings.HasSuffix(resource, "y") {
-		resource = strings.TrimSuffix(resource, "y") + "ie"
-	}
-	resource = resource + "s"
-
-	gvr := schema.GroupVersionResource{
-		Group:    obj.GroupVersionKind().Group,
-		Version:  obj.GroupVersionKind().Version,
-		Resource: resource,
-	}
-	kind := obj.GetKind()
-	k.record(obj)
-	if k.dryRun {
-		k.log.Infow("Dry run: Creating resource", NAMESPACE, namespace, KIND, kind, NAME, obj.GetName())
-		return nil
-	}
-	k.log.Infow("Creating resource", NAMESPACE, namespace, KIND, kind, NAME, obj.GetName())
-	if kind == "Namespace" || kind == "CustomResourceDefinition" || kind == "ClusterRole" || kind == "ClusterRoleBinding" {
-		_, err := k.client.Resource(gvr).Create(k.ctx, obj, metav1.CreateOptions{})
-		// ignore error if already exists
-		if err != nil && strings.Contains(err.Error(), "already exists") {
-			return nil
-		} else if err != nil {
-			k.log.Errorw("failed to create resource", "error", err)
-			return errors.Wrap(err, "")
-		}
-		return nil
-	}
-	_, err = k.client.Resource(gvr).Namespace(namespace).Create(k.ctx, obj, metav1.CreateOptions{})
-	if err != nil && strings.Contains(err.Error(), "already exists") {
-		return nil
-	} else if err != nil {
-		k.log.Errorw("failed to create resource", "error", err, NAMESPACE, namespace, KIND, kind)
-		return errors.Wrap(err, "")
-	}
-
-	return nil
 }
 
 // record notes the namespace or, for cluster-scoped objects, the kind of an
