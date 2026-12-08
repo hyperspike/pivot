@@ -16,10 +16,15 @@ Usage:
 Available Commands:
   completion  Generate the autocompletion script for the specified shell
   help        Help about any command
+  password    fetch the generated pivot password
+  proxy       proxy a service
   run         start pivoting
+  version     print the version of the application
 
 Flags:
-  -h, --help   help for pivot
+  -c, --context string      use an explicit Kubernetes context [env PIVOT_CONTEXT]
+  -f, --format string       output format (default "text")
+  -h, --help[=true|false]   help for pivot
 
 Use "pivot [command] --help" for more information about a command.
 ```
@@ -35,21 +40,23 @@ Flags:
       --argocd-host string                 host Argo CD is served at, for SSO through Gitea [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
       --argocd-version string              release tag to install, or "latest" [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
       --cert-manager-version string        release tag to install, or "latest" [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
-  -d, --dry-run                            dry run
+  -d, --dry-run[=true|false]               dry run
       --forge-operator-version string      release tag to install, or "latest" [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.5.3")
-  -h, --help                               help for run
+  -h, --help[=true|false]                  help for run
   -n, --namespace string                   namespace for Gitea and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
       --password-file string               file holding the Gitea admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
       --postgres-operator-version string   release tag to install, or "latest" [env PIVOT_POSTGRES_OPERATOR_VERSION] (default "v2.0.3")
   -r, --remote string                      remote repository [env PIVOT_REMOTE] (default "git.local.net")
   -u, --user string                        remote user [env PIVOT_USER] (default "pivot")
-  -k, --valkey                             enable valkey support
+  -k, --valkey[=true|false]                enable valkey support
       --valkey-operator-version string     release tag to install, or "latest" [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.2.0")
 
 Global Flags:
   -c, --context string   use an explicit Kubernetes context [env PIVOT_CONTEXT]
   -f, --format string    output format (default "text")
 ```
+
+`-k`/`--valkey` sets `spec.valkey` on the `Forge` pivot creates, so forge-operator gives this Gitea instance a [Valkey](https://github.com/hyperspike/valkey-operator) cache. It is off by default, which leaves Gitea with its built-in in-memory cache; turn it on when you want the cache in a dedicated Valkey instance rather than inside the Gitea pod. The valkey-operator itself is installed either way, so the flag only switches the cache on.
 
 ## How it works
 
