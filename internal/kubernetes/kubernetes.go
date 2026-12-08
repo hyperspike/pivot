@@ -148,6 +148,23 @@ func (k *K8s) record(obj *unstructured.Unstructured) {
 // create creates obj, treating "already exists" as success. namespace is
 // empty for cluster-scoped objects.
 func (k *K8s) create(gvr schema.GroupVersionResource, obj *unstructured.Unstructured) error {
+	return k.createObject(gvr, obj, true)
+}
+
+// errExists is the error for an object pivot must create itself but that
+// already exists.
+type errExists struct{ kind, namespace, name string }
+
+func (e *errExists) Error() string {
+	return fmt.Sprintf("%s %s/%s already exists, from an earlier pivot run or made by hand, "+
+		"and pivot can't reuse it: it needs the commit signing and branch protection this run "+
+		"sets up. pivot run doesn't reconcile an earlier run; see \"Re-running pivot\" in TUTORIAL.md",
+		e.kind, e.namespace, e.name)
+}
+
+// createObject creates obj. If it already exists, it is left alone, and
+// createObject returns nil if keepExisting is set and errExists if not.
+func (k *K8s) createObject(gvr schema.GroupVersionResource, obj *unstructured.Unstructured, keepExisting bool) error {
 	kind, name, namespace := obj.GetKind(), obj.GetName(), obj.GetNamespace()
 	if k.dryRun {
 		k.log.Infow("Dry run: Creating resource", NAMESPACE, namespace, KIND, kind, NAME, name)
@@ -161,6 +178,9 @@ func (k *K8s) create(gvr schema.GroupVersionResource, obj *unstructured.Unstruct
 		_, err = k.client.Resource(gvr).Namespace(namespace).Create(k.ctx, obj, metav1.CreateOptions{})
 	}
 	if apierrors.IsAlreadyExists(err) {
+		if !keepExisting {
+			return &errExists{kind: kind, namespace: namespace, name: name}
+		}
 		k.log.Infow("Resource already exists, ignoring", KIND, kind, NAME, name)
 		return nil
 	}
@@ -175,8 +195,19 @@ func (k *K8s) create(gvr schema.GroupVersionResource, obj *unstructured.Unstruct
 // operator starts: it applies its own CRDs at startup, so they don't exist
 // straight after its install manifest is applied.
 func (k *K8s) createForge(resource string, obj *unstructured.Unstructured) error {
+	return k.createForgeObject(resource, obj, true)
+}
+
+// createNewForge is createForge for an object whose spec pivot depends on,
+// such as the Forge's signing or the Repo's branch protection: one that
+// already exists may lack it, so createNewForge fails with errExists.
+func (k *K8s) createNewForge(resource string, obj *unstructured.Unstructured) error {
+	return k.createForgeObject(resource, obj, false)
+}
+
+func (k *K8s) createForgeObject(resource string, obj *unstructured.Unstructured, keepExisting bool) error {
 	gvr := schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: resource}
-	return k.retry("forge-operator "+resource, func() error { return k.create(gvr, obj) })
+	return k.retry("forge-operator "+resource, func() error { return k.createObject(gvr, obj, keepExisting) })
 }
 
 // retry calls fn until it succeeds or the attempts run out. Errors that
@@ -205,7 +236,9 @@ func (k *K8s) retry(what string, fn func() error) error {
 // Not found (a CRD that isn't installed yet) and server errors (a webhook
 // that is still starting) are left to retry.
 func permanent(err error) bool {
-	return apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) ||
+	var exists *errExists
+	return errors.As(err, &exists) ||
+		apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) ||
 		apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) ||
 		apierrors.IsMethodNotSupported(err)
 }
@@ -607,7 +640,7 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 		},
 	}
 	k.list[GITEA] = []*unstructured.Unstructured{gitea}
-	if err := k.createForge("forges", gitea); err != nil {
+	if err := k.createNewForge("forges", gitea); err != nil {
 		return err
 	}
 
@@ -675,7 +708,7 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 	// which it does only after pivot's last push, main changes only
 	// through pull requests.
 	k.list[GITEA] = append(k.list[GITEA], k.infraRepo(nil))
-	return k.createForge("repoes", k.infraRepo([]string{user}))
+	return k.createNewForge("repoes", k.infraRepo([]string{user}))
 }
 
 // infraRepo returns the infra Repo, whose main branch only pushers may push
@@ -684,10 +717,17 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 // makes and signs those. A rebase or a fast-forward would leave the pull
 // request's own, unsigned, commit at the head.
 func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
+	// No requiredApprovals: Gitea doesn't count an author's own approval,
+	// so on a forge with one admin nothing could merge. Anyone who may
+	// merge can therefore change the cluster; see README's Security model.
 	protection := map[string]interface{}{
-		"rule":       "main",
-		"enablePush": len(pushers) > 0,
+		"rule":                   "main",
+		"enablePush":             len(pushers) > 0,
+		"blockOnRejectedReviews": true,
 	}
+	// forge-operator turns on Gitea's push allowlist (enable_push_whitelist)
+	// whenever enablePush is set and the allowlist names anyone, so only
+	// pushers may push, not everyone with write access.
 	if len(pushers) > 0 {
 		users := make([]interface{}, 0, len(pushers))
 		for _, u := range pushers {

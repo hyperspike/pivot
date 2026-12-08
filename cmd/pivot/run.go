@@ -111,8 +111,12 @@ var runCmd = &cobra.Command{
 		// Argo CD syncs only signed commits. Trust the key pivot signs
 		// its commits with before Argo CD is installed; the forge's
 		// key is added once Gitea is up.
-		pivotKey := kubernetes.GPGKey{}
-		if pivotKey.ID, pivotKey.Public, err = r.SigningKey(); err != nil {
+		_, pivotPublic, err := r.SigningKey()
+		if err != nil {
+			log.Fatalw("failed to read the commit signing key", "error", err)
+		}
+		pivotKey, err := gpgKey(pivotPublic)
+		if err != nil {
 			log.Fatalw("failed to read the commit signing key", "error", err)
 		}
 		signingKeys := []kubernetes.GPGKey{pivotKey}
@@ -200,6 +204,13 @@ var runCmd = &cobra.Command{
 			if err := addGPGKeys(r, signingKeys); err != nil {
 				log.Fatalw("failed to add Gitea's signing key to argocd gpg keys patch", "error", err)
 			}
+			// repo-server sees the patch only once the kubelet refreshes
+			// its mounted ConfigMap, a minute or so later. That needn't
+			// hold up the handoff: every commit pivot pushes is signed by
+			// its own key, which Argo CD has trusted since it was
+			// installed. Only the first merge needs Gitea's key, and a
+			// comparison that fails before it loads passes on the next
+			// refresh.
 			if err := k8s.TrustGPGKeys(signingKeys); err != nil {
 				log.Fatalw("failed to add the commit signing keys to Argo CD", "error", err)
 			}
@@ -212,9 +223,9 @@ var runCmd = &cobra.Command{
 			log.Infow("dry run: no Gitea to fetch its signing key from, so the pivot AppProject "+
 				"only trusts pivot's bootstrap key", "pivot", pivotKey.ID)
 		}
-		signingKeyIDs := make([]string, 0, len(signingKeys))
+		var signingKeyIDs []string
 		for _, key := range signingKeys {
-			signingKeyIDs = append(signingKeyIDs, key.ID)
+			signingKeyIDs = append(signingKeyIDs, key.SignerIDs...)
 		}
 		if err := k8s.CreateArgoInit(readerPass, signingKeyIDs); err != nil {
 			log.Fatalw("failed to create argo init", "error", err)
@@ -296,23 +307,71 @@ func addGPGKeys(r *git.Spool, keys []kubernetes.GPGKey) error {
 	return r.AddToKustomization("argocd", "gpg-keys.yaml", "patches", patch)
 }
 
+// gpgKey reads public, an armored OpenPGP public key, into a GPGKey.
+func gpgKey(public []byte) (kubernetes.GPGKey, error) {
+	id, signers, err := git.KeyIDs(public)
+	if err != nil {
+		return kubernetes.GPGKey{}, err
+	}
+	return kubernetes.GPGKey{ID: id, SignerIDs: signers, Public: public}, nil
+}
+
 // fetchSigningKey fetches the forge's OpenPGP public key from url, Gitea's
 // signing-key.gpg API, for up to retries tries. It can lag the health
-// check while the forge imports its key.
+// check while the forge imports its key: until then Gitea serves a 404 or
+// an empty body. It returns at once on errors a retry can't fix, such as
+// an untrusted certificate, a refused request or a body that isn't a key.
 func fetchSigningKey(client *http.Client, url string) (kubernetes.GPGKey, error) {
 	var err error
 	for try := 1; try <= retries; try++ {
-		var key kubernetes.GPGKey
-		if key.Public, err = get(client, url); err == nil {
-			if key.ID, err = git.KeyID(key.Public); err == nil {
+		var body []byte
+		if body, err = get(client, url); err == nil {
+			var key kubernetes.GPGKey
+			if key, err = gpgKey(body); err == nil {
 				return key, nil
 			}
+			if !errors.Is(err, git.ErrNoKey) {
+				return kubernetes.GPGKey{}, err
+			}
+		} else if !retryableGet(err) {
+			return kubernetes.GPGKey{}, err
 		}
 		if try < retries {
 			time.Sleep(retryInterval)
 		}
 	}
 	return kubernetes.GPGKey{}, err
+}
+
+// statusError is get's error for a response that isn't 200 OK.
+type statusError struct {
+	url    string
+	status string
+	code   int
+}
+
+func (e *statusError) Error() string { return fmt.Sprintf("GET %s: %s", e.url, e.status) }
+
+// retryableGet reports whether a GET that failed with err may succeed if
+// tried again: a connection error, or a status the forge serves while it
+// starts. TLS verification failures and other statuses won't change.
+func retryableGet(err error) bool {
+	var status *statusError
+	if errors.As(err, &status) {
+		switch status.code {
+		case http.StatusNotFound, http.StatusRequestTimeout, http.StatusTooManyRequests:
+			return true
+		}
+		return status.code >= 500
+	}
+	var (
+		unknownAuthority x509.UnknownAuthorityError
+		hostname         x509.HostnameError
+		invalid          x509.CertificateInvalidError
+		verification     *tls.CertificateVerificationError
+	)
+	return !errors.As(err, &unknownAuthority) && !errors.As(err, &hostname) &&
+		!errors.As(err, &invalid) && !errors.As(err, &verification)
 }
 
 // get returns the body of a successful GET of url.
@@ -327,7 +386,7 @@ func get(client *http.Client, url string) ([]byte, error) {
 		return nil, err
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: %s", url, res.Status)
+		return nil, &statusError{url: url, status: res.Status, code: res.StatusCode}
 	}
 	return body, nil
 }

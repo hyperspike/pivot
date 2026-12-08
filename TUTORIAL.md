@@ -95,7 +95,7 @@ rm -rf infra
 pivot run
 ```
 
-If a run fails after it has started applying manifests, start over on a fresh cluster. pivot creates objects and leaves alone any that already exist, so a second run against the same cluster would keep the first run's CA, Secrets and Gitea password while `infra/` holds new ones. For a local `kind` cluster:
+If a run fails after it has started applying manifests, start over on a fresh cluster. pivot creates objects and leaves alone most that already exist, so a second run against the same cluster would keep the first run's CA, Secrets and Gitea password while `infra/` holds new ones. The exceptions are the `Forge` and the `infra` `Repo`: an existing one may lack the commit signing or branch protection the run depends on, so pivot stops with an error that names it. For a local `kind` cluster:
 
 ```bash
 rm -rf infra
@@ -182,7 +182,7 @@ To have ArgoCD sync commits you sign yourself, for example to push to `main` in 
         -----BEGIN PGP PUBLIC KEY BLOCK-----
         ...
     ```
-3.  Add the ID to the `keys` of the `pivot` AppProject's `sourceIntegrity` policy in `init/init.yaml`.
+3.  Add the ID to the `keys` of the `pivot` AppProject's `sourceIntegrity` policy in `init/init.yaml`. If your key has a signing subkey (`gpg --list-keys --keyid-format long` shows a `sub` line marked `[S]`), git signs with that subkey, so add its ID too.
 4.  To push to `main` directly, edit the `infra` `Repo` in `gitea/gitea.yaml`: under `branchProtections`, set `enablePush: true` and list your Gitea user in `pushAllowlistUsers`.
 
 Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits pushed to `main` unsigned, or signed with a key ArgoCD doesn't trust, aren't synced.
@@ -202,7 +202,8 @@ Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits
     ```bash
     git -C infra fetch local && git -C infra log --show-signature -1 local/main
     ```
-*   **`pivot run` can't fetch Gitea's signing key**: check the Forge's `SigningReady` condition.
+    If you merged within a minute or two of `pivot run` finishing, ArgoCD may not have loaded Gitea's key yet; the error clears on the next refresh (at most 3 minutes, or **Refresh** in the UI).
+*   **`pivot run` can't fetch Gitea's signing key**: check the Forge's `SigningReady` condition. pivot gives up at once if Gitea refuses the request or serves something that isn't a key, and otherwise keeps trying for about 3 minutes.
     ```bash
     kubectl -n pivot get forge gitea -o jsonpath='{.status.conditions[?(@.type=="SigningReady")]}'
     ```

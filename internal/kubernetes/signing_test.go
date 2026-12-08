@@ -2,14 +2,19 @@ package kubernetes
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	goyaml "gopkg.in/yaml.v2"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 )
@@ -195,5 +200,51 @@ func TestInfraRepoMergeStylesAndProtection(t *testing.T) {
 	if p := protection(live); p["enablePush"] != true ||
 		!reflect.DeepEqual(p["pushAllowlistUsers"], []interface{}{"pivot"}) {
 		t.Errorf("live protection = %v, want only pivot to push", p)
+	}
+	for name, repo := range map[string]*unstructured.Unstructured{"committed": committed, "live": live} {
+		if p := protection(repo); p["blockOnRejectedReviews"] != true {
+			t.Errorf("%s: blockOnRejectedReviews = %v, want true", name, p["blockOnRejectedReviews"])
+		}
+	}
+}
+
+// TestCreateNewForgeRefusesExisting checks that pivot doesn't carry on
+// with a Forge or Repo an earlier run left, which may lack the signing
+// and branch protection this run depends on, while other objects that
+// already exist are still left alone.
+func TestCreateNewForgeRefusesExisting(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		status := apierrors.NewAlreadyExists(schema.GroupResource{Group: "hyperspike.io", Resource: "repoes"}, "infra").ErrStatus
+		status.TypeMeta = metav1.TypeMeta{Kind: reflect.TypeOf(status).Name(), APIVersion: "v1"}
+		_ = json.NewEncoder(w).Encode(status)
+	}))
+	defer srv.Close()
+	client, err := dynamic.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := dryK8s(t)
+	k.dryRun = false
+	k.client = client
+	repo := k.infraRepo([]string{"pivot"})
+
+	if err := k.createForge("repoes", repo); err != nil {
+		t.Errorf("createForge of an existing Repo = %v, want nil", err)
+	}
+	calls = 0
+	err = k.createNewForge("repoes", repo)
+	var exists *errExists
+	if !errors.As(err, &exists) {
+		t.Fatalf("createNewForge of an existing Repo = %v, want errExists", err)
+	}
+	if calls != 1 {
+		t.Errorf("createNewForge tried %d times, want 1: retrying can't help", calls)
+	}
+	if !strings.Contains(err.Error(), "Repo pivot/infra already exists") {
+		t.Errorf("error %q doesn't name the Repo", err)
 	}
 }

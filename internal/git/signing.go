@@ -2,8 +2,9 @@ package git
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
-	"strings"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
@@ -47,22 +48,53 @@ func (s *Spool) SigningKey() (id string, public []byte, err error) {
 	return keyID(s.signKey), buf.Bytes(), nil
 }
 
-// KeyID returns the ID of the one key in public, an armored OpenPGP public
-// key, in the form Argo CD names keys by: 16 upper-case hex digits.
-func KeyID(public []byte) (string, error) {
+// ErrNoKey is KeyIDs' error for an empty key, as Gitea serves before it
+// has imported its signing key.
+var ErrNoKey = errors.New("no OpenPGP public key")
+
+// KeyIDs reads the one key in public, an armored OpenPGP public key, and
+// returns its IDs in the form Argo CD names keys by: 16 upper-case hex
+// digits. id is the primary key's, which argocd-gpg-keys-cm is keyed by.
+// signers are the IDs of every key in it that can make a signature: the
+// primary key and its signing subkeys. Argo CD's sourceIntegrity policy
+// matches the ID of the key that made a signature, and gpg signs with the
+// newest signing subkey when there is one, so the policy lists them all.
+func KeyIDs(public []byte) (id string, signers []string, err error) {
+	if len(bytes.TrimSpace(public)) == 0 {
+		return "", nil, ErrNoKey
+	}
 	keys, err := openpgp.ReadArmoredKeyRing(bytes.NewReader(public))
 	if err != nil {
-		return "", fmt.Errorf("reading OpenPGP public key: %w", err)
+		return "", nil, fmt.Errorf("reading OpenPGP public key: %w", err)
 	}
 	if len(keys) != 1 {
-		return "", fmt.Errorf("want one OpenPGP public key, got %d", len(keys))
+		return "", nil, fmt.Errorf("want one OpenPGP public key, got %d", len(keys))
 	}
 	if keys[0].PrivateKey != nil {
-		return "", fmt.Errorf("got an OpenPGP private key, want a public key")
+		return "", nil, fmt.Errorf("got an OpenPGP private key, want a public key")
 	}
-	return keyID(keys[0]), nil
+	return keyID(keys[0]), signerIDs(keys[0]), nil
+}
+
+// signerIDs returns the IDs of e's primary key and of its subkeys that may
+// sign and aren't revoked.
+func signerIDs(e *openpgp.Entity) []string {
+	ids := []string{keyID(e)}
+	now := time.Now()
+	for i := range e.Subkeys {
+		sub := &e.Subkeys[i]
+		if sub.Sig == nil || !sub.Sig.FlagsValid || !sub.Sig.FlagSign || sub.Revoked(now) {
+			continue
+		}
+		ids = append(ids, hexKeyID(sub.PublicKey.KeyId))
+	}
+	return ids
 }
 
 func keyID(e *openpgp.Entity) string {
-	return strings.ToUpper(fmt.Sprintf("%016x", e.PrimaryKey.KeyId))
+	return hexKeyID(e.PrimaryKey.KeyId)
+}
+
+func hexKeyID(id uint64) string {
+	return fmt.Sprintf("%016X", id)
 }

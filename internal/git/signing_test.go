@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,8 +51,8 @@ func TestCommitsVerifyAgainstSigningKey(t *testing.T) {
 	if len(id) != 16 || strings.ToUpper(id) != id {
 		t.Errorf("key ID %q: want 16 upper-case hex digits", id)
 	}
-	if got, err := KeyID(public); err != nil || got != id {
-		t.Errorf("KeyID(public) = %q, %v; want %q", got, err, id)
+	if got, signers, err := KeyIDs(public); err != nil || got != id || len(signers) != 1 || signers[0] != id {
+		t.Errorf("KeyIDs(public) = %q, %v, %v; want %q, [%[3]q]", got, signers, err, id)
 	}
 	if !bytes.Contains(public, []byte("BEGIN PGP PUBLIC KEY BLOCK")) {
 		t.Errorf("public key is not armored:\n%s", public)
@@ -135,8 +136,48 @@ func TestKeyIDRejects(t *testing.T) {
 		"two keys":    both.Bytes(),
 		"private key": private.Bytes(),
 	} {
-		if id, err := KeyID(in); err == nil {
-			t.Errorf("%s: KeyID = %q, want an error", name, id)
+		if id, _, err := KeyIDs(in); err == nil {
+			t.Errorf("%s: KeyIDs = %q, want an error", name, id)
 		}
+	}
+	if _, _, err := KeyIDs([]byte(" \n")); !errors.Is(err, ErrNoKey) {
+		t.Errorf("KeyIDs(blank) = %v, want ErrNoKey", err)
+	}
+}
+
+// TestKeyIDsListsSigningSubkeys checks KeyIDs on a key laid out as gpg
+// lays out a key with a separate signing subkey: the signature on a commit
+// is the subkey's, so Argo CD's policy must list its ID.
+func TestKeyIDsListsSigningSubkeys(t *testing.T) {
+	e, err := openpgp.NewEntity("Gitea", "", "noreply@gitea.pivot.svc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AddSigningSubkey(nil); err != nil {
+		t.Fatal(err)
+	}
+	var public bytes.Buffer
+	w, err := armor.Encode(&public, openpgp.PublicKeyType, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Serialize(w); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	id, signers, err := KeyIDs(public.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != keyID(e) {
+		t.Errorf("id = %s, want the primary key's, %s", id, keyID(e))
+	}
+	// NewEntity adds an encryption subkey, which can't sign; then the
+	// signing subkey.
+	want := []string{keyID(e), hexKeyID(e.Subkeys[1].PublicKey.KeyId)}
+	if strings.Join(signers, ",") != strings.Join(want, ",") {
+		t.Errorf("signers = %v, want %v", signers, want)
 	}
 }

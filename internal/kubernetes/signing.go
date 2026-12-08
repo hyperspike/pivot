@@ -20,8 +20,13 @@ var configMapsGVR = schema.GroupVersionResource{Version: "v1", Resource: "config
 
 // GPGKey is an OpenPGP public key Argo CD trusts to sign the infra repo.
 type GPGKey struct {
-	// ID is the key's 16 hex digit ID.
+	// ID is the primary key's 16 hex digit ID, which argocd-gpg-keys-cm
+	// is keyed by.
 	ID string
+	// SignerIDs are the IDs of the key and its signing subkeys: a
+	// signature is made by one of them, and the AppProject's
+	// sourceIntegrity policy matches the one that made it.
+	SignerIDs []string
 	// Public is the ASCII-armored public key.
 	Public []byte
 }

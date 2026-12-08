@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -133,6 +135,60 @@ func TestFetchSigningKey(t *testing.T) {
 	defer never.Close()
 	if _, err := fetchSigningKey(never.Client(), never.URL); err == nil {
 		t.Error("fetchSigningKey() from a forge that never serves a key: want error")
+	}
+}
+
+// TestFetchSigningKeyGivesUp checks that fetchSigningKey returns at once
+// on errors a retry can't fix.
+func TestFetchSigningKeyGivesUp(t *testing.T) {
+	fastRetries(t)
+	for name, handler := range map[string]http.HandlerFunc{
+		"unauthorized": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) },
+		"forbidden":    func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) },
+		"not a key":    func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>sign in</html>")) },
+	} {
+		calls := 0
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			handler(w, r)
+		}))
+		if _, err := fetchSigningKey(srv.Client(), srv.URL); err == nil || calls != 1 {
+			t.Errorf("%s: fetchSigningKey() = %v after %d calls, want an error after 1", name, err, calls)
+		}
+		srv.Close()
+	}
+
+	// A client that doesn't trust the server's certificate.
+	var conns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.StartTLS()
+	defer srv.Close()
+	_, err := fetchSigningKey(&http.Client{}, srv.URL)
+	if err == nil {
+		t.Error("untrusted certificate: fetchSigningKey() = nil, want an error")
+	}
+	srv.Close() // waits for the server to see every connection
+	if n := conns.Load(); n != 1 {
+		t.Errorf("untrusted certificate: %d connections, want 1", n)
+	}
+}
+
+func TestRetryableGet(t *testing.T) {
+	for code, want := range map[int]bool{
+		http.StatusNotFound: true, http.StatusServiceUnavailable: true, http.StatusTooManyRequests: true,
+		http.StatusUnauthorized: false, http.StatusForbidden: false, http.StatusBadRequest: false,
+	} {
+		if got := retryableGet(&statusError{code: code}); got != want {
+			t.Errorf("retryableGet(%d) = %v, want %v", code, got, want)
+		}
+	}
+	if !retryableGet(errors.New("connection refused")) {
+		t.Error("retryableGet(connection refused) = false, want true")
 	}
 }
 
