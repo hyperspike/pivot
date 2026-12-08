@@ -2,7 +2,9 @@ package kubernetes
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -78,7 +80,14 @@ type K8s struct {
 	// AppProject only allows those.
 	clusterKinds map[schema.GroupKind]struct{}
 	namespaces   map[string]struct{}
+	// runID is random for each K8s; see runAnnotation.
+	runID string
 }
+
+// runAnnotation marks the objects pivot must create itself (see
+// createNewForge) with the ID of the run that created them, so a retry
+// that finds one can tell an earlier try of its own from a leftover.
+const runAnnotation = "pivot.hyperspike.io/run"
 
 func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace string, dryRun bool) (*K8s, error) {
 	KubeContext = kubeContext
@@ -89,7 +98,12 @@ func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace 
 		namespace = DefaultNamespace
 	}
 	log = log.Named("k8s").With("context", kubeContext)
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, errors.Wrap(err, "generating a run ID")
+	}
 	k := &K8s{
+		runID:        hex.EncodeToString(id[:]),
 		ctx:          ctx,
 		log:          log,
 		namespace:    namespace,
@@ -163,23 +177,43 @@ func (e *errExists) Error() string {
 }
 
 // createObject creates obj. If it already exists, it is left alone, and
-// createObject returns nil if keepExisting is set and errExists if not.
+// createObject returns nil if keepExisting is set. If not, it marks obj
+// with this run's ID and returns errExists, unless the object that exists
+// has that ID: then an earlier try made it, its response lost on the way.
 func (k *K8s) createObject(gvr schema.GroupVersionResource, obj *unstructured.Unstructured, keepExisting bool) error {
 	kind, name, namespace := obj.GetKind(), obj.GetName(), obj.GetNamespace()
 	if k.dryRun {
 		k.log.Infow("Dry run: Creating resource", NAMESPACE, namespace, KIND, kind, NAME, name)
 		return nil
 	}
-	k.log.Infow("Creating resource", NAMESPACE, namespace, KIND, kind, NAME, name)
-	var err error
-	if namespace == "" {
-		_, err = k.client.Resource(gvr).Create(k.ctx, obj, metav1.CreateOptions{})
-	} else {
-		_, err = k.client.Resource(gvr).Namespace(namespace).Create(k.ctx, obj, metav1.CreateOptions{})
+	if !keepExisting {
+		// A copy: obj is also what pivot commits, which mustn't carry
+		// the ID.
+		obj = obj.DeepCopy()
+		annotations := obj.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[runAnnotation] = k.runID
+		obj.SetAnnotations(annotations)
 	}
+	k.log.Infow("Creating resource", NAMESPACE, namespace, KIND, kind, NAME, name)
+	var res dynamic.ResourceInterface = k.client.Resource(gvr)
+	if namespace != "" {
+		res = k.client.Resource(gvr).Namespace(namespace)
+	}
+	_, err := res.Create(k.ctx, obj, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		if !keepExisting {
-			return &errExists{kind: kind, namespace: namespace, name: name}
+			existing, gerr := res.Get(k.ctx, name, metav1.GetOptions{})
+			if gerr != nil {
+				return errors.Wrapf(gerr, "%s %s/%s already exists; reading it", kind, namespace, name)
+			}
+			if existing.GetAnnotations()[runAnnotation] != k.runID {
+				return &errExists{kind: kind, namespace: namespace, name: name}
+			}
+			k.log.Infow("Resource created by an earlier try", KIND, kind, NAME, name)
+			return nil
 		}
 		k.log.Infow("Resource already exists, ignoring", KIND, kind, NAME, name)
 		return nil

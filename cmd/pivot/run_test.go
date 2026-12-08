@@ -115,14 +115,17 @@ func TestFetchSigningKey(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		case 2:
 			// Up, but the key isn't imported yet.
+		case 3:
+			// A page served while the forge starts.
+			_, _ = w.Write([]byte("<html>starting</html>"))
 		default:
 			_, _ = w.Write(public.Bytes())
 		}
 	}))
 	defer srv.Close()
 	key, err := fetchSigningKey(srv.Client(), srv.URL)
-	if err != nil || calls != 3 {
-		t.Fatalf("fetchSigningKey() = %v after %d calls, want nil after 3", err, calls)
+	if err != nil || calls != 4 {
+		t.Fatalf("fetchSigningKey() = %v after %d calls, want nil after 4", err, calls)
 	}
 	if want := fmt.Sprintf("%016X", e.PrimaryKey.KeyId); key.ID != want {
 		t.Errorf("ID = %s, want %s", key.ID, want)
@@ -145,7 +148,9 @@ func TestFetchSigningKeyGivesUp(t *testing.T) {
 	for name, handler := range map[string]http.HandlerFunc{
 		"unauthorized": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) },
 		"forbidden":    func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) },
-		"not a key":    func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>sign in</html>")) },
+		"bad key": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(armoredPublicKey + "\n\nnot base64\n-----END PGP PUBLIC KEY BLOCK-----\n"))
+		},
 	} {
 		calls := 0
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -319,8 +320,10 @@ func gpgKey(public []byte) (kubernetes.GPGKey, error) {
 // fetchSigningKey fetches the forge's OpenPGP public key from url, Gitea's
 // signing-key.gpg API, for up to retries tries. It can lag the health
 // check while the forge imports its key: until then Gitea serves a 404 or
-// an empty body. It returns at once on errors a retry can't fix, such as
-// an untrusted certificate, a refused request or a body that isn't a key.
+// an empty body, and a proxy in front of it or Gitea itself may serve a
+// page while it starts. It returns at once on errors a retry can't fix,
+// such as an untrusted certificate, a refused request or an armored key
+// that doesn't parse.
 func fetchSigningKey(client *http.Client, url string) (kubernetes.GPGKey, error) {
 	var err error
 	for try := 1; try <= retries; try++ {
@@ -330,7 +333,7 @@ func fetchSigningKey(client *http.Client, url string) (kubernetes.GPGKey, error)
 			if key, err = gpgKey(body); err == nil {
 				return key, nil
 			}
-			if !errors.Is(err, git.ErrNoKey) {
+			if !errors.Is(err, git.ErrNoKey) && bytes.Contains(body, []byte(armoredPublicKey)) {
 				return kubernetes.GPGKey{}, err
 			}
 		} else if !retryableGet(err) {
@@ -342,6 +345,9 @@ func fetchSigningKey(client *http.Client, url string) (kubernetes.GPGKey, error)
 	}
 	return kubernetes.GPGKey{}, err
 }
+
+// armoredPublicKey starts an armored OpenPGP public key.
+const armoredPublicKey = "-----BEGIN PGP PUBLIC KEY BLOCK-----"
 
 // statusError is get's error for a response that isn't 200 OK.
 type statusError struct {

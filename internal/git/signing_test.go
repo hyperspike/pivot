@@ -6,11 +6,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"go.uber.org/zap"
@@ -179,5 +182,33 @@ func TestKeyIDsListsSigningSubkeys(t *testing.T) {
 	want := []string{keyID(e), hexKeyID(e.Subkeys[1].PublicKey.KeyId)}
 	if strings.Join(signers, ",") != strings.Join(want, ",") {
 		t.Errorf("signers = %v, want %v", signers, want)
+	}
+}
+
+// TestSignerIDsSkipsKeysThatCantSign checks that a certify-only primary
+// key and an expired signing subkey aren't trusted as signers.
+func TestSignerIDsSkipsKeysThatCantSign(t *testing.T) {
+	e, err := openpgp.NewEntity("Gitea", "", "noreply@gitea.pivot.svc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AddSigningSubkey(&packet.Config{KeyLifetimeSecs: 3600}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AddSigningSubkey(nil); err != nil {
+		t.Fatal(err)
+	}
+	expiring, current := hexKeyID(e.Subkeys[1].PublicKey.KeyId), hexKeyID(e.Subkeys[2].PublicKey.KeyId)
+	now := time.Now()
+
+	if got, want := signerIDs(e, now), []string{keyID(e), expiring, current}; !slices.Equal(got, want) {
+		t.Errorf("signers = %v, want %v", got, want)
+	}
+	if got, want := signerIDs(e, now.Add(2*time.Hour)), []string{keyID(e), current}; !slices.Equal(got, want) {
+		t.Errorf("signers once a subkey expired = %v, want %v", got, want)
+	}
+	e.PrimaryIdentity().SelfSignature.FlagSign = false
+	if got, want := signerIDs(e, now), []string{expiring, current}; !slices.Equal(got, want) {
+		t.Errorf("signers with a certify-only primary key = %v, want %v", got, want)
 	}
 }

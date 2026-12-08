@@ -73,22 +73,38 @@ func KeyIDs(public []byte) (id string, signers []string, err error) {
 	if keys[0].PrivateKey != nil {
 		return "", nil, fmt.Errorf("got an OpenPGP private key, want a public key")
 	}
-	return keyID(keys[0]), signerIDs(keys[0]), nil
+	signers = signerIDs(keys[0], time.Now())
+	if len(signers) == 0 {
+		return "", nil, fmt.Errorf("OpenPGP key %s has no key that can sign", keyID(keys[0]))
+	}
+	return keyID(keys[0]), signers, nil
 }
 
-// signerIDs returns the IDs of e's primary key and of its subkeys that may
-// sign and aren't revoked.
-func signerIDs(e *openpgp.Entity) []string {
-	ids := []string{keyID(e)}
-	now := time.Now()
+// signerIDs returns the IDs of e's keys that may sign at now: the primary
+// key unless its self-signature's flags rule signing out, as gpg's
+// certify-only primary keys do, and its subkeys flagged for signing that
+// are neither revoked nor expired.
+func signerIDs(e *openpgp.Entity, now time.Time) []string {
+	var ids []string
+	if self := primarySelfSignature(e); self == nil || !self.FlagsValid || self.FlagSign {
+		ids = append(ids, keyID(e))
+	}
 	for i := range e.Subkeys {
 		sub := &e.Subkeys[i]
-		if sub.Sig == nil || !sub.Sig.FlagsValid || !sub.Sig.FlagSign || sub.Revoked(now) {
+		if sub.Sig == nil || !sub.Sig.FlagsValid || !sub.Sig.FlagSign ||
+			sub.Revoked(now) || sub.PublicKey.KeyExpired(sub.Sig, now) {
 			continue
 		}
 		ids = append(ids, hexKeyID(sub.PublicKey.KeyId))
 	}
 	return ids
+}
+
+func primarySelfSignature(e *openpgp.Entity) *packet.Signature {
+	if id := e.PrimaryIdentity(); id != nil {
+		return id.SelfSignature
+	}
+	return nil
 }
 
 func keyID(e *openpgp.Entity) string {

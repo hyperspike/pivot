@@ -213,38 +213,72 @@ func TestInfraRepoMergeStylesAndProtection(t *testing.T) {
 // and branch protection this run depends on, while other objects that
 // already exist are still left alone.
 func TestCreateNewForgeRefusesExisting(t *testing.T) {
-	calls := 0
+	// existing is the Repo the server has; creates counts POSTs. The
+	// first POST is stored, but its response is an error.
+	var existing map[string]interface{}
+	creates := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(existing)
+			return
+		}
+		creates++
+		if existing == nil {
+			_ = json.NewDecoder(r.Body).Decode(&existing)
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(apiStatus(apierrors.NewInternalError(errors.New("lost")).ErrStatus))
+			return
+		}
 		w.WriteHeader(http.StatusConflict)
-		status := apierrors.NewAlreadyExists(schema.GroupResource{Group: "hyperspike.io", Resource: "repoes"}, "infra").ErrStatus
-		status.TypeMeta = metav1.TypeMeta{Kind: reflect.TypeOf(status).Name(), APIVersion: "v1"}
-		_ = json.NewEncoder(w).Encode(status)
+		_ = json.NewEncoder(w).Encode(apiStatus(apierrors.NewAlreadyExists(
+			schema.GroupResource{Group: "hyperspike.io", Resource: "repoes"}, "infra").ErrStatus))
 	}))
 	defer srv.Close()
 	client, err := dynamic.NewForConfig(&rest.Config{Host: srv.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
+	fastRetry(t)
 	k := dryK8s(t)
 	k.dryRun = false
 	k.client = client
 	repo := k.infraRepo([]string{"pivot"})
 
-	if err := k.createForge("repoes", repo); err != nil {
+	// A create stored despite its error: the retry finds this run's Repo.
+	if err := k.createNewForge("repoes", repo); err != nil {
+		t.Fatalf("createNewForge after a lost response = %v, want nil", err)
+	}
+	if creates != 2 {
+		t.Errorf("createNewForge made %d creates, want 2", creates)
+	}
+	if _, found := repo.GetAnnotations()[runAnnotation]; found {
+		t.Error("createNewForge marked the committed Repo with the run ID")
+	}
+
+	// A later run finds a Repo it didn't make.
+	other := dryK8s(t)
+	other.dryRun = false
+	other.client = client
+	if err := other.createForge("repoes", repo); err != nil {
 		t.Errorf("createForge of an existing Repo = %v, want nil", err)
 	}
-	calls = 0
-	err = k.createNewForge("repoes", repo)
+	creates = 0
+	err = other.createNewForge("repoes", repo)
 	var exists *errExists
 	if !errors.As(err, &exists) {
-		t.Fatalf("createNewForge of an existing Repo = %v, want errExists", err)
+		t.Fatalf("createNewForge of an earlier run's Repo = %v, want errExists", err)
 	}
-	if calls != 1 {
-		t.Errorf("createNewForge tried %d times, want 1: retrying can't help", calls)
+	if creates != 1 {
+		t.Errorf("createNewForge tried %d times, want 1: retrying can't help", creates)
 	}
 	if !strings.Contains(err.Error(), "Repo pivot/infra already exists") {
 		t.Errorf("error %q doesn't name the Repo", err)
 	}
+}
+
+// apiStatus returns s as the API server encodes it.
+func apiStatus(s metav1.Status) metav1.Status {
+	s.TypeMeta = metav1.TypeMeta{Kind: reflect.TypeOf(s).Name(), APIVersion: "v1"}
+	return s
 }

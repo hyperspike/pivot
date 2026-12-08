@@ -203,11 +203,32 @@ Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits
     git -C infra fetch local && git -C infra log --show-signature -1 local/main
     ```
     If you merged within a minute or two of `pivot run` finishing, ArgoCD may not have loaded Gitea's key yet; the error clears on the next refresh (at most 3 minutes, or **Refresh** in the UI).
-*   **`pivot run` can't fetch Gitea's signing key**: check the Forge's `SigningReady` condition. pivot gives up at once if Gitea refuses the request or serves something that isn't a key, and otherwise keeps trying for about 3 minutes.
+*   **`pivot run` can't fetch Gitea's signing key**: check the Forge's `SigningReady` condition. pivot gives up at once if Gitea refuses the request or serves a key it can't read, and otherwise keeps trying for about 3 minutes.
     ```bash
     kubectl -n pivot get forge gitea -o jsonpath='{.status.conditions[?(@.type=="SigningReady")]}'
     ```
+*   **Every merge shows a signature `ComparisonError` after Gitea's signing key changed**: see [If Gitea's signing key changes](#if-giteas-signing-key-changes).
 *   **Logs**: View logs of specific pods for debugging.
     ```bash
     kubectl logs <pod-name>
     ```
+
+### If Gitea's signing key changes
+
+If forge-operator generates a new signing key, for example because the Forge was recreated or its signing Secret was deleted, ArgoCD won't trust anything Gitea signs from then on. A pull request can't fix that, because Gitea signs its merge with the new key, and pivot's bootstrap key can't sign anything once `pivot run` has exited. Trust the new key in the cluster by hand, then commit the same change so ArgoCD doesn't revert it:
+
+1.  With `pivot proxy` running, fetch Gitea's public key and note its IDs:
+    ```bash
+    kubectl -n cert-manager get secret pivot-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > pivot-ca.crt
+    curl --cacert pivot-ca.crt -o gitea.asc https://localhost:3000/api/v1/signing-key.gpg
+    gpg --show-keys --keyid-format long gitea.asc
+    ```
+    The key's ID follows `ed25519/` (or `rsa4096/`) on the `pub` line; a signing subkey's follows it on a `sub` line marked `[S]`.
+2.  Add the key to ArgoCD's keyring, keyed by the `pub` ID, and add each ID (the `pub` one, and any `[S]` subkey's) to the `pivot` AppProject:
+    ```bash
+    kubectl -n argocd patch configmap argocd-gpg-keys-cm --type merge \
+      -p "$(jq -n --rawfile key gitea.asc '{data: {"<PUB_ID>": $key}}')"
+    kubectl -n argocd patch appproject pivot --type json \
+      -p '[{"op": "add", "path": "/spec/sourceIntegrity/git/policies/0/gpg/keys/-", "value": "<ID>"}]'
+    ```
+3.  Make the same change in the repo through a pull request: the key in `argocd/gpg-keys.yaml` and the IDs in `init/init.yaml`, as in [Trusting your own signing key](#trusting-your-own-signing-key). You can drop the old key's entries in the same pull request. Gitea signs the merge with the new key, which ArgoCD now trusts.
