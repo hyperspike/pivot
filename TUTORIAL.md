@@ -80,7 +80,10 @@ Once installed, you can start the bootstrapping process.
     **Useful Flags:**
     *   `-n, --namespace string`: Namespace for Gitea and pivot's secrets (default "pivot").
     *   `--password-file string`: Read the Gitea `pivot` user's password from a file, or `-` for stdin (or set `PIVOT_PASSWD`). If not set, one is generated.
+    *   `-u, --user string`: Remote user the `infra` repository is pushed as (default "pivot"). `pivot password` takes the same flag.
     *   `-r, --remote string`: Set the remote repository domain (default "git.local.net").
+    *   `--argocd-host string`: Host Argo CD is served at, for SSO through Gitea (default "argocd.local.net").
+    *   `-c, --context string`: Use an explicit Kubernetes context (env `PIVOT_CONTEXT`) instead of the current one. A global flag: `pivot proxy` and `pivot password` honor it too.
     *   `-d, --dry-run`: Simulate the process without making changes to the cluster.
     *   `--argocd-version`, `--cert-manager-version`, `--valkey-operator-version`, `--postgres-operator-version`, `--forge-operator-version`: Install a different release of a component than the one this pivot release pins, or `latest` for its newest GitHub release. See [Component versions](README.md#component-versions).
 
@@ -210,7 +213,7 @@ Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits
 *   **Every merge shows a signature `ComparisonError` after Gitea's signing key changed**: see [If Gitea's signing key changes](#if-giteas-signing-key-changes).
 *   **Logs**: View logs of specific pods for debugging.
     ```bash
-    kubectl logs <pod-name>
+    kubectl logs <pod-name> -n pivot
     ```
 
 ### If Gitea's signing key changes
