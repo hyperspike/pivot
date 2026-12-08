@@ -1,4 +1,4 @@
-FROM alpine:3.24.4 AS ca
+FROM alpine:3.25.0 AS ca
 
 RUN apk upgrade --no-cache \
 	&& apk add --no-cache ca-certificates=20261020-r0 zip=3.0-r13 tzdata=2026f-r0 \
