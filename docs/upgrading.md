@@ -6,6 +6,7 @@
 - [From gitea-operator to forge-operator](#from-gitea-operator-to-forge-operator) ([#214](https://github.com/hyperspike/pivot/issues/214))
 - [Adding ArgoCD SSO through Gitea](#adding-argocd-sso-through-gitea) ([#213](https://github.com/hyperspike/pivot/issues/213))
 - [From Zalando postgres-operator to CloudNativePG](#from-zalando-postgres-operator-to-cloudnativepg) ([#249](https://github.com/hyperspike/pivot/issues/249))
+- [Syncing with server-side apply](#syncing-with-server-side-apply), needed before upgrading Argo CD or CloudNativePG through git
 
 A `pivot upgrade` command that refreshes the vendored manifests and applies migrations like these for you is proposed in [#235](https://github.com/hyperspike/pivot/issues/235). Renovate pull requests are another option discussed in #229.
 
@@ -14,6 +15,8 @@ A `pivot upgrade` command that refreshes the vendored manifests and applies migr
 Each component's release manifest is vendored into its own directory of `infra`, at the version pivot pinned ([#224](https://github.com/hyperspike/pivot/issues/224)). `infra/README.md` records which. To upgrade one, replace that file on a branch and merge it through a pull request. Argo CD then applies it like any other change.
 
 Read the component's release notes first, and upgrade one component per pull request, so a failed sync points at one change.
+
+On a repo bootstrapped before server-side apply was turned on, do [Syncing with server-side apply](#syncing-with-server-side-apply) first, or upgrades of Argo CD and CloudNativePG fail to sync.
 
 ```bash
 cd infra
@@ -155,4 +158,25 @@ Moving an existing Forge to CloudNativePG means moving its data, and forge-opera
 5. Once Gitea works, remove the Zalando `postgresql` and then postgres-operator (see [Teardown](teardown.md) for the order).
 
 **This path hasn't been tried yet.** Back up first: `gitea dump`, or a `pg_dump` of the Zalando database. Until it's documented and tested, staying on Zalando is the safe choice for an existing install.
+
+## Syncing with server-side apply
+
+New bootstraps sync every Application with `ServerSideApply=true`. Without it, Argo CD applies client-side, which stores a copy of each object in its `kubectl.kubernetes.io/last-applied-configuration` annotation. Annotations are capped at 256 KiB, and some CRDs are bigger than that: Argo CD's own `applicationsets.argoproj.io`, and CloudNativePG's `poolers` and `clusters`. A sync that changes them fails with `metadata.annotations: Too long`. `pivot run` applies everything server-side, so a bootstrap never hits this. The first upgrade through git does.
+
+On an older repo, add the option on a branch, in both places in `init/init.yaml`: the `init` Application's `spec.syncPolicy`, and the `init` ApplicationSet's `spec.template.spec.syncPolicy`:
+
+```yaml
+syncPolicy:
+  automated: {}
+  syncOptions:
+    - ServerSideApply=true
+```
+
+Merge it through a pull request. The `init` Application syncs `init/` itself, so it picks the change up and regenerates the other Applications with it. Check that each one has it:
+
+```bash
+kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,OPTIONS:.spec.syncPolicy.syncOptions
+```
+
+Argo CD applies server-side with `--force-conflicts`, so it takes over the fields that `pivot run` set, under its own field manager. Objects keep any `last-applied-configuration` annotation from earlier client-side syncs. It's harmless and is left in place.
 
