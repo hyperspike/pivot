@@ -9,7 +9,7 @@
 - **An ingress controller.** pivot doesn't install one. The `Forge` gets an Ingress for `--remote` (default `git.local.net`). For SSO, Argo CD must also be reachable at `https://<--argocd-host>` (default `argocd.local.net`). pivot doesn't create an Ingress for Argo CD, so you expose `argocd-server` yourself.
 - **DNS that resolves from inside the cluster.** argocd-server checks SSO tokens against Gitea's public address, `https://<--remote>/`, so that name must resolve and be reachable from pods. An `/etc/hosts` entry on your workstation isn't enough. Public certificates and external-dns are proposed in [#236](https://github.com/hyperspike/pivot/issues/236).
 - **Outbound internet access** while `pivot run` runs and while the components start:
-  - `github.com` and GitHub's release download hosts, for the release manifests and the postgres-operator clone
+  - `github.com` and GitHub's release download hosts, for the release manifests
   - `raw.githubusercontent.com`, for Argo CD's `install.yaml`
   - `api.github.com`, only if a `--*-version` flag is `latest`
   - the container registries the component images come from

@@ -37,24 +37,26 @@ Usage:
   pivot run [flags]
 
 Flags:
-      --argocd-host string                 host Argo CD is served at, for SSO through Gitea [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
-      --argocd-version string              release tag to install, or "latest" [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
-      --cert-manager-version string        release tag to install, or "latest" [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
-  -d, --dry-run[=true|false]               dry run
-      --forge-operator-version string      release tag to install, or "latest" [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.6.0")
-  -h, --help[=true|false]                  help for run
-  -n, --namespace string                   namespace for Gitea and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
-      --password-file string               file holding the Gitea admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
-      --postgres-operator-version string   release tag to install, or "latest" [env PIVOT_POSTGRES_OPERATOR_VERSION] (default "v2.0.3")
-  -r, --remote string                      remote repository [env PIVOT_REMOTE] (default "git.local.net")
-  -u, --user string                        remote user [env PIVOT_USER] (default "pivot")
-  -k, --valkey[=true|false]                enable valkey support
-      --valkey-operator-version string     release tag to install, or "latest" [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.2.0")
+      --argocd-host string               host Argo CD is served at, for SSO through Gitea [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
+      --argocd-version string            release tag to install, or "latest" [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
+      --cert-manager-version string      release tag to install, or "latest" [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
+      --cnpg-version string              release tag to install, or "latest" [env PIVOT_CNPG_VERSION] (default "v1.30.2")
+  -d, --dry-run[=true|false]             dry run
+      --forge-operator-version string    release tag to install, or "latest" [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.6.0")
+  -h, --help[=true|false]                help for run
+  -n, --namespace string                 namespace for Gitea and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
+      --password-file string             file holding the Gitea admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
+  -r, --remote string                    remote repository [env PIVOT_REMOTE] (default "git.local.net")
+  -u, --user string                      remote user [env PIVOT_USER] (default "pivot")
+  -k, --valkey[=true|false]              enable valkey support
+      --valkey-operator-version string   release tag to install, or "latest" [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.2.0")
 
 Global Flags:
   -c, --context string   use an explicit Kubernetes context [env PIVOT_CONTEXT]
   -f, --format string    output format (default "text")
 ```
+
+Gitea's database runs on [CloudNativePG](https://cloudnative-pg.io/): pivot sets `spec.postgres.provider: cnpg` on the `Forge`. Before [#249](https://github.com/hyperspike/pivot/issues/249) it used Zalando's postgres-operator, and `--postgres-operator-version` is now `--cnpg-version`. Existing installs keep working as they are; see [docs/upgrading.md](docs/upgrading.md#from-zalando-postgres-operator-to-cloudnativepg).
 
 `-k`/`--valkey` sets `spec.valkey` on the `Forge` pivot creates, so forge-operator gives this Gitea instance a [Valkey](https://github.com/hyperspike/valkey-operator) cache. It is off by default, which leaves Gitea with its built-in in-memory cache; turn it on when you want the cache in a dedicated Valkey instance rather than inside the Gitea pod. The valkey-operator itself is installed either way, so the flag only switches the cache on.
 
@@ -88,6 +90,9 @@ infra/
 │   ├── cert-manager.yaml
 │   ├── kustomization.yaml
 │   └── pivot-ca.yaml
+├── cloudnative-pg
+│   ├── cloudnative-pg.yaml
+│   └── kustomization.yaml
 ├── forge-operator
 │   ├── forge-operator.yaml
 │   └── kustomization.yaml
@@ -97,9 +102,6 @@ infra/
 ├── init
 │   ├── init.yaml
 │   └── kustomization.yaml
-├── postgres-operator
-│   ├── kustomization.yaml
-│   └── postgres-operator.yaml
 ├── README.md
 └── valkey-operator
     ├── kustomization.yaml
@@ -164,7 +166,7 @@ Each pivot release installs fixed, tested versions of its components:
 | [Argo CD](https://github.com/argoproj/argo-cd) | `v3.6.4` | `--argocd-version` |
 | [cert-manager](https://github.com/cert-manager/cert-manager) | `v1.21.3` | `--cert-manager-version` |
 | [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.2.0` | `--valkey-operator-version` |
-| [postgres-operator](https://github.com/zalando/postgres-operator) | `v2.0.3` | `--postgres-operator-version` |
+| [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.30.2` | `--cnpg-version` |
 | [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.6.0` | `--forge-operator-version` |
 
 So two runs of the same pivot release produce the same stack. To install another release, pass its tag (for example `--cert-manager-version v1.20.0`). Pass `latest` to use whatever that component's newest GitHub release is when pivot runs. pivot looks it up with the GitHub API, which allows 60 anonymous requests an hour per IP. If `GITHUB_TOKEN` is set, pivot sends it, which raises the limit on shared CI runners.

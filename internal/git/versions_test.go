@@ -81,6 +81,13 @@ func TestMarkdown(t *testing.T) {
 	}
 }
 
+func TestCNPGManifestURL(t *testing.T) {
+	want := "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/cnpg-1.30.2.yaml"
+	if got := CNPGManifestURL("v1.30.2"); got != want {
+		t.Errorf("CNPGManifestURL() = %q, want %q", got, want)
+	}
+}
+
 func TestUnpushed(t *testing.T) {
 	dir := t.TempDir()
 	repo, err := git.PlainInitWithOptions(dir, &git.PlainInitOptions{

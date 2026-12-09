@@ -54,6 +54,9 @@ const (
 	CertManagerNamespace = "cert-manager"
 	selfSignedIssuer     = "pivot-selfsigned"
 	inClusterServer      = "https://kubernetes.default.svc"
+	// PostgresProvider is the forge-operator Postgres provider the Forge
+	// uses: CloudNativePG.
+	PostgresProvider = "cnpg"
 )
 
 var (
@@ -528,7 +531,7 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) erro
 									PATH: "cert-manager",
 								},
 								{
-									PATH: "postgres-operator",
+									PATH: "cloudnative-pg",
 								},
 								{
 									PATH: "valkey-operator",
@@ -647,8 +650,11 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 				NAMESPACE: k.namespace,
 			},
 			SPEC: map[string]interface{}{
-				"tls":            true,
-				"valkey":         valkey,
+				"tls":    true,
+				"valkey": valkey,
+				// CloudNativePG, which pivot installs, runs the
+				// database rather than Zalando's postgres-operator.
+				"postgres":       map[string]interface{}{"provider": PostgresProvider},
 				"certIssuer":     CAName,
 				"certIssuerType": "ClusterIssuer",
 				"ingress": map[string]interface{}{

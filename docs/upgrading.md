@@ -5,6 +5,7 @@
 - [Upgrading a component](#upgrading-a-component): a newer Argo CD, cert-manager or operator ([#229](https://github.com/hyperspike/pivot/issues/229))
 - [From gitea-operator to forge-operator](#from-gitea-operator-to-forge-operator) ([#214](https://github.com/hyperspike/pivot/issues/214))
 - [Adding ArgoCD SSO through Gitea](#adding-argocd-sso-through-gitea) ([#213](https://github.com/hyperspike/pivot/issues/213))
+- [From Zalando postgres-operator to CloudNativePG](#from-zalando-postgres-operator-to-cloudnativepg) ([#249](https://github.com/hyperspike/pivot/issues/249))
 
 A `pivot upgrade` command that refreshes the vendored manifests and applies migrations like these for you is proposed in [#235](https://github.com/hyperspike/pivot/issues/235). Renovate pull requests are another option discussed in #229.
 
@@ -28,9 +29,9 @@ Then fetch the new manifest. Each line uses the same URL that `pivot run` does:
 | cert-manager | `curl -fsSL -o cert-manager/cert-manager.yaml https://github.com/cert-manager/cert-manager/releases/download/$tag/cert-manager.yaml` |
 | valkey-operator | `curl -fsSL -o valkey-operator/valkey-operator.yaml https://github.com/hyperspike/valkey-operator/releases/download/$tag/install.yaml` |
 | forge-operator | `curl -fsSL -o forge-operator/forge-operator.yaml https://github.com/hyperspike/forge-operator/releases/download/$tag/install.yaml` |
-| postgres-operator | see below |
+| CloudNativePG | `curl -fsSL -o cloudnative-pg/cloudnative-pg.yaml https://github.com/cloudnative-pg/cloudnative-pg/releases/download/$tag/cnpg-${tag#v}.yaml` |
 
-postgres-operator has no single release manifest. pivot concatenates four files from the tagged source:
+Repos bootstrapped before [#249](https://github.com/hyperspike/pivot/issues/249) have `postgres-operator/` instead of `cloudnative-pg/`. pivot assembled its manifest from four files of the tagged source:
 
 ```bash
 git clone --depth 1 --branch "$tag" https://github.com/zalando/postgres-operator /tmp/pgo
@@ -38,6 +39,8 @@ for f in configmap operator-service-account-rbac postgres-operator api-service; 
   cat /tmp/pgo/manifests/$f.yaml; echo ---
 done > postgres-operator/postgres-operator.yaml
 ```
+
+CloudNativePG keeps patch releases on more than one minor line, so read its [supported releases](https://cloudnative-pg.io/documentation/current/supported_releases/) before moving to a new minor version.
 
 Update the version in `infra/README.md`, then commit, push the branch and merge it:
 
@@ -138,3 +141,18 @@ kubectl -n cert-manager get secret pivot-ca -o jsonpath='{.data.ca\.crt}' | base
 ```
 
 Then commit and push.
+
+## From Zalando postgres-operator to CloudNativePG
+
+New bootstraps run Gitea's database on [CloudNativePG](https://cloudnative-pg.io/) ([#249](https://github.com/hyperspike/pivot/issues/249)). An `infra` repo bootstrapped before that keeps working unchanged: its `Forge` has no `spec.postgres.provider`, which forge-operator reads as `zalando`, and its `postgres-operator/` directory still installs Zalando's operator. Nothing has to move.
+
+Moving an existing Forge to CloudNativePG means moving its data, and forge-operator doesn't do that. Changing `provider` to `cnpg` on a live Forge would point Gitea at a new, empty database. A migration would have to:
+
+1. Install CloudNativePG alongside postgres-operator: add a `cloudnative-pg/` directory as a new bootstrap generates it, list it in the `init` ApplicationSet, and allow `cnpg-system` and its cluster-scoped kinds in the `pivot` AppProject (see [Adding an app](day-2.md#adding-an-app)).
+2. Stop Gitea, so nothing writes to the database.
+3. Create a CloudNativePG `Cluster` that imports the Gitea database from the Zalando one ([`bootstrap.initdb.import`](https://cloudnative-pg.io/documentation/current/database_import/)), named as forge-operator expects: `<forge>-db`, with database and owner `<forge>`.
+4. Set `spec.postgres.provider: cnpg` on the `Forge` in `gitea/gitea.yaml`, and start Gitea again.
+5. Once Gitea works, remove the Zalando `postgresql` and then postgres-operator (see [Teardown](teardown.md) for the order).
+
+**This path hasn't been tried yet.** Back up first: `gitea dump`, or a `pg_dump` of the Zalando database. Until it's documented and tested, staying on Zalando is the safe choice for an existing install.
+
