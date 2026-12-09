@@ -12,9 +12,11 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/clearsign"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/content/memory"
@@ -78,10 +80,18 @@ func tgzOf(t *testing.T, files map[string]string) []byte {
 // provenance writes a .prov the way helm package --sign does.
 func provenance(t *testing.T, key *openpgp.Entity, name, version string, archive []byte) []byte {
 	t.Helper()
-	msg := fmt.Sprintf("apiVersion: v2\nname: %s\nversion: %s\n\n...\nfiles:\n  %s-%s.tgz: %s\n",
+	return clearsigned(t, key, nil, provenanceMessage(name, version, archive))
+}
+
+func provenanceMessage(name, version string, archive []byte) string {
+	return fmt.Sprintf("apiVersion: v2\nname: %s\nversion: %s\n\n...\nfiles:\n  %s-%s.tgz: %s\n",
 		name, version, name, version, digest.FromBytes(archive))
+}
+
+func clearsigned(t *testing.T, key *openpgp.Entity, cfg *packet.Config, msg string) []byte {
+	t.Helper()
 	var buf bytes.Buffer
-	w, err := clearsign.Encode(&buf, key.PrivateKey, nil)
+	w, err := clearsign.Encode(&buf, key.PrivateKey, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,6 +358,32 @@ func subchartOnly(t *testing.T) []byte {
 	return tgzOf(t, map[string]string{demo + "/charts/sub/Chart.yaml": "name: demo\nversion: 1.2.3\n"})
 }
 
+func TestVerifyProvenance(t *testing.T) {
+	key := newKey(t)
+	tgz := archive(t, "1.2.3")
+
+	t.Run("a section after the files section is ignored, as Helm ignores it", func(t *testing.T) {
+		prov := clearsigned(t, key, nil, provenanceMessage(demo, "1.2.3", tgz)+"\n...\nextra: section\n")
+		if _, err := verifyProvenance(prov, demo, "1.2.3", tgz, openpgp.EntityList{key}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("expired key", func(t *testing.T) {
+		then := time.Now().AddDate(-2, 0, 0)
+		cfg := &packet.Config{Time: func() time.Time { return then }, KeyLifetimeSecs: 24 * 60 * 60}
+		old, err := openpgp.NewEntity("old", "", "old@example.invalid", cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prov := clearsigned(t, old, cfg, provenanceMessage(demo, "1.2.3", tgz))
+		_, err = verifyProvenance(prov, demo, "1.2.3", tgz, openpgp.EntityList{old})
+		if err == nil || !strings.Contains(err.Error(), "signing key has expired") {
+			t.Fatalf("got %v, want an expired key error", err)
+		}
+	})
+}
+
 func TestPullPinned(t *testing.T) {
 	key := newKey(t)
 	tgz := archive(t, "1.2.3")
@@ -387,11 +423,19 @@ func TestDefaultPins(t *testing.T) {
 		"valkey-operator": v.ValkeyOperator,
 		"forge-operator":  v.ForgeOperator,
 	}
-	if len(Sources) != len(apps) || len(DefaultPins) != len(apps) {
-		t.Errorf("%d sources and %d pins for %d components", len(Sources), len(DefaultPins), len(apps))
+	sources, err := Sources()
+	if err != nil {
+		t.Fatal(err)
 	}
+	if len(sources) != len(apps) || len(DefaultPins) != len(apps) {
+		t.Errorf("%d sources and %d pins for %d components", len(sources), len(DefaultPins), len(apps))
+	}
+	// A key that expires stops verifying every chart it signed, so this
+	// fails a year ahead, while there's time to get the publisher's new
+	// key.
+	soon := time.Now().AddDate(1, 0, 0)
 	for name, app := range apps {
-		src, ok := Sources[name]
+		src, ok := sources[name]
 		if !ok {
 			t.Errorf("%s: no source", name)
 			continue
@@ -401,6 +445,11 @@ func TestDefaultPins(t *testing.T) {
 		}
 		if len(src.Signers) == 0 {
 			t.Errorf("%s: no signing key", name)
+		}
+		for _, e := range src.Signers {
+			if _, ok := e.SigningKey(soon); !ok {
+				t.Errorf("%s: signing key %s has no signing key valid on %s; replace it in keys/", name, fingerprint(e), soon.Format(time.DateOnly))
+			}
 		}
 		p, ok := DefaultPins[name]
 		if !ok {
@@ -424,10 +473,14 @@ func TestDefaultPinsUpstream(t *testing.T) {
 	if os.Getenv("PIVOT_TEST_UPSTREAM") == "" {
 		t.Skip("set PIVOT_TEST_UPSTREAM=1 to pull the pinned charts from upstream")
 	}
+	sources, err := Sources()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, p := range DefaultPins {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			c, err := PullPinned(context.Background(), Sources[name], p)
+			c, err := PullPinned(context.Background(), sources[name], p)
 			if err != nil {
 				t.Fatal(err)
 			}

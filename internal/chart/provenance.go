@@ -10,6 +10,7 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/clearsign"
+	pgperrors "github.com/ProtonMail/go-crypto/openpgp/errors"
 	"sigs.k8s.io/yaml"
 )
 
@@ -34,13 +35,25 @@ func verifyProvenance(prov []byte, name, version string, archive []byte, signers
 	if len(bytes.TrimSpace(rest)) > 0 {
 		return "", errors.New("the provenance file has data after its signature")
 	}
+	// Like helm verify, this checks the key and signature haven't expired
+	// as of now, not as of signing, so a retired key's old signatures
+	// stop verifying. An expired key gets its own error, since the fix is
+	// a new key in keys/, not a different chart.
 	signer, err := block.VerifySignature(signers, nil)
-	if err != nil {
+	switch {
+	case errors.Is(err, pgperrors.ErrKeyExpired):
+		return "", fmt.Errorf("the provenance file's signing key has expired; the publisher's current key belongs in internal/chart/keys: %w", err)
+	case errors.Is(err, pgperrors.ErrSignatureExpired):
+		return "", fmt.Errorf("the provenance file's signature has expired: %w", err)
+	case err != nil:
 		return "", fmt.Errorf("the provenance file's signature: %w", err)
 	}
 
+	// The same split helm verify makes: Chart.yaml, then the files
+	// section. Anything after that is signed too, and ignored, as Helm
+	// ignores it.
 	parts := bytes.Split(block.Plaintext, []byte("\n...\n"))
-	if len(parts) != 2 {
+	if len(parts) < 2 {
 		return "", errors.New("the provenance file doesn't have a chart and a files section")
 	}
 	var meta struct {

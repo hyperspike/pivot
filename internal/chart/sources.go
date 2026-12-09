@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
+	"sync"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 )
@@ -14,35 +15,44 @@ import (
 //go:embed keys/*.asc
 var keys embed.FS
 
+// source is a Source before its keys are loaded.
+type source struct {
+	chart, repository, keyFile string
+	fingerprints               []string
+}
+
 // The components' charts, by the name pivot calls the component. Each is
 // pushed with helm push, so its .prov is a layer of the OCI artifact.
-var Sources = map[string]Source{
-	"argo-cd": {
-		Chart:      "argo-cd",
-		Repository: "ghcr.io/argoproj/argo-helm/argo-cd",
-		Signers:    mustSigners("argo-helm.asc", "2B8F22F57260EFA67BE1C5824B11F800CD9D2252"),
-	},
-	"cert-manager": {
-		Chart:      "cert-manager",
-		Repository: "quay.io/jetstack/charts/cert-manager",
-		Signers:    mustSigners("cert-manager.asc", "1020CF3C033D4F35BAE1C19E1226061C665DF13E"),
-	},
-	"cloudnative-pg": {
-		Chart:      "cloudnative-pg",
-		Repository: "ghcr.io/cloudnative-pg/charts/cloudnative-pg",
-		Signers:    mustSigners("cloudnative-pg.asc", "699875E68BBFC9800CBD86AEE3C68F93B50C5EC0"),
-	},
-	"valkey-operator": {
-		Chart:      "valkey-operator",
-		Repository: "ghcr.io/hyperspike/charts/valkey-operator",
-		Signers:    mustSigners("hyperspike.asc", "55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"),
-	},
-	"forge-operator": {
-		Chart:      "forge-operator",
-		Repository: "ghcr.io/hyperspike/charts/forge-operator",
-		Signers:    mustSigners("hyperspike.asc", "55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"),
-	},
+var sources = map[string]source{
+	"argo-cd": {"argo-cd", "ghcr.io/argoproj/argo-helm/argo-cd",
+		"argo-helm.asc", []string{"2B8F22F57260EFA67BE1C5824B11F800CD9D2252"}},
+	"cert-manager": {"cert-manager", "quay.io/jetstack/charts/cert-manager",
+		"cert-manager.asc", []string{"1020CF3C033D4F35BAE1C19E1226061C665DF13E"}},
+	"cloudnative-pg": {"cloudnative-pg", "ghcr.io/cloudnative-pg/charts/cloudnative-pg",
+		"cloudnative-pg.asc", []string{"699875E68BBFC9800CBD86AEE3C68F93B50C5EC0"}},
+	"valkey-operator": {"valkey-operator", "ghcr.io/hyperspike/charts/valkey-operator",
+		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
+	"forge-operator": {"forge-operator", "ghcr.io/hyperspike/charts/forge-operator",
+		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
 }
+
+// Sources returns the components' charts, by the name pivot calls the
+// component, with their signing keys. The keys are loaded the first time
+// it's called, so a bad key fails the commands that pull charts, not
+// every command.
+func Sources() (map[string]Source, error) { return loadSources() }
+
+var loadSources = sync.OnceValues(func() (map[string]Source, error) {
+	out := make(map[string]Source, len(sources))
+	for name, s := range sources {
+		signers, err := loadSigners(s.keyFile, s.fingerprints...)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = Source{Chart: s.chart, Repository: s.repository, Signers: signers}
+	}
+	return out, nil
+})
 
 // DefaultPins are the charts of the releases in git.DefaultVersions: the
 // ones this pivot release installs and was tested with. Bump them with
@@ -77,17 +87,17 @@ var DefaultPins = map[string]Pin{
 	},
 }
 
-// mustSigners returns the keys in keys/file with the given fingerprints.
+// loadSigners returns the keys in keys/file with the given fingerprints.
 // A file can hold more keys than a chart may be signed with, so only the
 // ones named are trusted, and a fingerprint that isn't there is a bug.
-func mustSigners(file string, fingerprints ...string) openpgp.EntityList {
+func loadSigners(file string, fingerprints ...string) (openpgp.EntityList, error) {
 	b, err := keys.ReadFile("keys/" + file)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 	all, err := openpgp.ReadArmoredKeyRing(bytes.NewReader(b))
 	if err != nil {
-		panic(fmt.Sprintf("chart signing keys %s: %v", file, err))
+		return nil, fmt.Errorf("chart signing keys %s: %w", file, err)
 	}
 	var out openpgp.EntityList
 	for _, fp := range fingerprints {
@@ -100,8 +110,8 @@ func mustSigners(file string, fingerprints ...string) openpgp.EntityList {
 			}
 		}
 		if !found {
-			panic(fmt.Sprintf("chart signing keys %s: no key %s", file, fp))
+			return nil, fmt.Errorf("chart signing keys %s: no key %s", file, fp)
 		}
 	}
-	return out
+	return out, nil
 }
