@@ -18,21 +18,21 @@ const Latest = "latest"
 
 // Versions are the release tags of the components CreateRepo installs.
 type Versions struct {
-	ArgoCD           string
-	CertManager      string
-	ValkeyOperator   string
-	PostgresOperator string
-	ForgeOperator    string
+	ArgoCD         string
+	CertManager    string
+	ValkeyOperator string
+	CNPG           string
+	ForgeOperator  string
 }
 
 // DefaultVersions are the releases this version of pivot installs and was
 // tested with. Bump them together, in their own commit.
 var DefaultVersions = Versions{
-	ArgoCD:           "v3.6.4",
-	CertManager:      "v1.21.3",
-	ValkeyOperator:   "v0.2.0",
-	PostgresOperator: "v2.0.3",
-	ForgeOperator:    "v0.6.0",
+	ArgoCD:         "v3.6.4",
+	CertManager:    "v1.21.3",
+	ValkeyOperator: "v0.2.0",
+	CNPG:           "v1.30.2",
+	ForgeOperator:  "v0.6.0",
 }
 
 // component is one entry of Versions, with the GitHub repo it is released from.
@@ -47,7 +47,7 @@ func (v *Versions) components() []component {
 		{"Argo CD", "argoproj/argo-cd", &v.ArgoCD},
 		{"cert-manager", "cert-manager/cert-manager", &v.CertManager},
 		{"valkey-operator", "hyperspike/valkey-operator", &v.ValkeyOperator},
-		{"postgres-operator", "zalando/postgres-operator", &v.PostgresOperator},
+		{"cloudnative-pg", "cloudnative-pg/cloudnative-pg", &v.CNPG},
 		{"forge-operator", "hyperspike/forge-operator", &v.ForgeOperator},
 	}
 }

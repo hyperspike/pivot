@@ -152,6 +152,9 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 	if issuer, _, _ := unstructured.NestedString(gitea.Object, SPEC, "certIssuer"); issuer != CAName {
 		t.Errorf("certIssuer = %q", issuer)
 	}
+	if provider, _, _ := unstructured.NestedString(gitea.Object, SPEC, "postgres", "provider"); provider != PostgresProvider {
+		t.Errorf("postgres.provider = %q, want %q", provider, PostgresProvider)
+	}
 	y, err := goyaml.Marshal(k.list[GITEA][len(k.list[GITEA])-2].Object) // Org
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +202,20 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 		if strings.Contains(string(y), "project: default") || !strings.Contains(string(y), "project: pivot") {
 			t.Errorf("%s does not use the pivot project:\n%s", obj.GetKind(), y)
 		}
+	}
+	for _, obj := range k.list[ARGOCD][1:] {
+		policy, _, _ := unstructured.NestedMap(obj.Object, SPEC, "syncPolicy")
+		if policy == nil {
+			policy, _, _ = unstructured.NestedMap(obj.Object, SPEC, "template", SPEC, "syncPolicy")
+		}
+		opts, _, _ := unstructured.NestedStringSlice(policy, "syncOptions")
+		if len(opts) != 1 || opts[0] != "ServerSideApply=true" {
+			t.Errorf("%s/%s syncOptions = %v, want [ServerSideApply=true]", obj.GetKind(), obj.GetName(), opts)
+		}
+	}
+	appset, _ := goyaml.Marshal(k.list[ARGOCD][2].Object)
+	if !strings.Contains(string(appset), "path: cloudnative-pg") || strings.Contains(string(appset), "postgres-operator") {
+		t.Errorf("ApplicationSet doesn't deploy cloudnative-pg in place of postgres-operator:\n%s", appset)
 	}
 }
 

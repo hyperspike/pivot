@@ -63,7 +63,7 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 		return nil, err
 	}
 	log.Infow("component versions", "argocd", v.ArgoCD, "cert-manager", v.CertManager,
-		"valkey-operator", v.ValkeyOperator, "postgres-operator", v.PostgresOperator,
+		"valkey-operator", v.ValkeyOperator, "cloudnative-pg", v.CNPG,
 		"forge-operator", v.ForgeOperator)
 	repo, err := git.PlainInitWithOptions(path, &git.PlainInitOptions{
 		Bare: false,
@@ -120,33 +120,15 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 	if err = s.createKustomization("valkey-operator", "adding valkey kustomization"); err != nil {
 		return nil, err
 	}
-	// A fresh clone every run, so the manifests always match the tag that
-	// the README and the commit message record.
-	pgo, err := os.MkdirTemp("", "pivot-postgres-operator-")
-	if err != nil {
+	// CloudNativePG runs Gitea's database. Its release manifest creates
+	// and uses the cnpg-system namespace, so the kustomization keeps it
+	// there rather than moving it to one named after the directory.
+	if err = s.addUrl(CNPGManifestURL(v.CNPG), CNPGDir+"/"+CNPGDir+".yaml",
+		"adding cloudnative-pg "+v.CNPG); err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(pgo) }()
-	if err := cloneTag(
-		"https://github.com/zalando/postgres-operator",
-		pgo,
-		v.PostgresOperator,
-	); err != nil {
-		return nil, fmt.Errorf("cloning postgres-operator %s: %w", v.PostgresOperator, err)
-	}
-	if err = s.concatFiles(
-		[]string{
-			filepath.Join(pgo, "manifests", "configmap.yaml"),
-			filepath.Join(pgo, "manifests", "operator-service-account-rbac.yaml"),
-			filepath.Join(pgo, "manifests", "postgres-operator.yaml"),
-			filepath.Join(pgo, "manifests", "api-service.yaml"),
-		},
-		"postgres-operator/postgres-operator.yaml",
-		"---\n",
-		"adding postgres-operator "+v.PostgresOperator); err != nil {
-		return nil, err
-	}
-	if err = s.createKustomization("postgres-operator", "adding postgres kustomization"); err != nil {
+	if err = s.createKustomizationWithNamespace(CNPGDir, CNPGNamespace,
+		"adding cloudnative-pg kustomization"); err != nil {
 		return nil, err
 	}
 	if err = s.addUrl(
@@ -159,6 +141,22 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 		return nil, err
 	}
 	return s, nil
+}
+
+const (
+	// CNPGDir is the infra directory, and the Argo CD Application, that
+	// installs CloudNativePG.
+	CNPGDir = "cloudnative-pg"
+	// CNPGNamespace is where CloudNativePG's release manifest installs the
+	// operator.
+	CNPGNamespace = "cnpg-system"
+)
+
+// CNPGManifestURL is the release manifest of CloudNativePG version, a tag
+// such as v1.30.2. Its file name has the version without the "v".
+func CNPGManifestURL(version string) string {
+	return "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/" +
+		version + "/cnpg-" + strings.TrimPrefix(version, "v") + ".yaml"
 }
 
 // Add a README.md file to the repository
@@ -310,56 +308,6 @@ func (s *Spool) AddExisting(path string) error {
 	return nil
 }
 
-func (s *Spool) concatFiles(files []string, filePath, separator, msg string) error {
-	w, err := s.Repo.Worktree()
-	if err != nil {
-		return err
-	}
-	f := filepath.Join(s.Path, filepath.Clean(filePath))
-	if strings.Count(f, "/") > 1 {
-		if err := os.MkdirAll(filepath.Dir(f), 0750); err != nil {
-			return err
-		}
-	}
-	if !strings.HasPrefix(f, s.Path) {
-		return fmt.Errorf("invalid file path %s", f)
-	}
-	fh, err := os.OpenFile(filepath.Clean(f), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
-	defer func() {
-		if err := fh.Close(); err != nil {
-			s.log.Errorw("error closing file", "error", err)
-		}
-	}()
-	if err != nil {
-		if err := fh.Sync(); err != nil {
-			s.log.Errorw("error syncing file", "error", err)
-		}
-		return err
-	}
-	for _, file := range files {
-		readBody, err := os.ReadFile(filepath.Clean(file))
-		if err != nil {
-			return err
-		}
-		if _, err := fh.Write([]byte(separator)); err != nil {
-			return err
-		}
-		if _, err := fh.Write(readBody); err != nil {
-			return err
-		}
-	}
-	if _, err = w.Add(filePath); err != nil {
-		return err
-	}
-	if err = s.commit(msg); err != nil {
-		return err
-	}
-	if err := fh.Sync(); err != nil {
-		return err
-	}
-	return nil
-}
-
 func (s *Spool) addUrl(url, filePath, msg string) error {
 	w, err := s.Repo.Worktree()
 	if err != nil {
@@ -401,17 +349,6 @@ func (s *Spool) addUrl(url, filePath, msg string) error {
 		return err
 	}
 	return nil
-}
-
-// cloneTag shallow-clones tag of url into path, which must be empty.
-func cloneTag(url, path, tag string) error {
-	_, err := git.PlainClone(path, false, &git.CloneOptions{
-		URL:           url,
-		Depth:         1,
-		ReferenceName: plumbing.NewTagReferenceName(tag),
-		SingleBranch:  true,
-	})
-	return err
 }
 
 func (s *Spool) addNamespace(path, msg string) error {

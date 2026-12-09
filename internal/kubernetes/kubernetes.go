@@ -54,6 +54,9 @@ const (
 	CertManagerNamespace = "cert-manager"
 	selfSignedIssuer     = "pivot-selfsigned"
 	inClusterServer      = "https://kubernetes.default.svc"
+	// PostgresProvider is the forge-operator Postgres provider the Forge
+	// uses: CloudNativePG.
+	PostgresProvider = "cnpg"
 )
 
 var (
@@ -489,9 +492,7 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) erro
 					"repoURL":        k.RepoURL(),
 					"targetRevision": "HEAD",
 				},
-				"syncPolicy": map[string]interface{}{
-					"automated": map[string]interface{}{},
-				},
+				"syncPolicy": syncPolicy(),
 			},
 		},
 	}
@@ -528,7 +529,7 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) erro
 									PATH: "cert-manager",
 								},
 								{
-									PATH: "postgres-operator",
+									PATH: "cloudnative-pg",
 								},
 								{
 									PATH: "valkey-operator",
@@ -562,9 +563,7 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) erro
 							"repoURL":        k.RepoURL(),
 							"targetRevision": "HEAD",
 						},
-						"syncPolicy": map[string]interface{}{
-							"automated": map[string]interface{}{},
-						},
+						"syncPolicy": syncPolicy(),
 					},
 				},
 			},
@@ -572,6 +571,20 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) erro
 	}
 	k.list[ARGOCD] = append(k.list[ARGOCD], apps)
 	return nil
+}
+
+// syncPolicy is the sync policy of every Application pivot creates:
+// automated sync, without prune or self-heal (#223), applied server-side.
+// Client-side apply stores the whole object in the
+// kubectl.kubernetes.io/last-applied-configuration annotation, which is
+// capped at 256 KiB, so large CRDs (Argo CD's ApplicationSet, CloudNativePG's
+// Cluster and Pooler) can't be synced without ServerSideApply. pivot itself
+// applies everything server-side, so this also keeps one apply mode.
+func syncPolicy() map[string]interface{} {
+	return map[string]interface{}{
+		"automated":   map[string]interface{}{},
+		"syncOptions": []interface{}{"ServerSideApply=true"},
+	}
 }
 
 // GetPivotPassword returns the password of the Gitea user created by
@@ -647,8 +660,11 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 				NAMESPACE: k.namespace,
 			},
 			SPEC: map[string]interface{}{
-				"tls":            true,
-				"valkey":         valkey,
+				"tls":    true,
+				"valkey": valkey,
+				// CloudNativePG, which pivot installs, runs the
+				// database rather than Zalando's postgres-operator.
+				"postgres":       map[string]interface{}{"provider": PostgresProvider},
 				"certIssuer":     CAName,
 				"certIssuerType": "ClusterIssuer",
 				"ingress": map[string]interface{}{

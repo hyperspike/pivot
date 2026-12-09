@@ -12,7 +12,7 @@ Before you run it, check the [prerequisites](prerequisites.md). For what comes a
 
 The numbers match the diagram.
 
-1. **Build the local `infra` repo.** pivot generates a throwaway OpenPGP key, kept only in memory, and signs every commit it makes with it ([#243](https://github.com/hyperspike/pivot/issues/243)). It runs `git init infra/`, downloads each component's manifests (ArgoCD, cert-manager, valkey-operator, postgres-operator and forge-operator, each at the release pivot pins or the one given with its `--*-version` flag; see [Component versions](../README.md#component-versions) and [#224](https://github.com/hyperspike/pivot/issues/224)), writes a `kustomization.yaml` per directory, and commits each step.
+1. **Build the local `infra` repo.** pivot generates a throwaway OpenPGP key, kept only in memory, and signs every commit it makes with it ([#243](https://github.com/hyperspike/pivot/issues/243)). It runs `git init infra/`, downloads each component's manifests (ArgoCD, cert-manager, valkey-operator, CloudNativePG and forge-operator, each at the release pivot pins or the one given with its `--*-version` flag; see [Component versions](../README.md#component-versions) and [#224](https://github.com/hyperspike/pivot/issues/224)), writes a `kustomization.yaml` per directory, and commits each step.
 2. **Apply cert-manager** to the cluster.
 3. **Create the pivot CA.** pivot creates a self-signed root, a `pivot-ca` CA Certificate in `cert-manager`, and a `pivot-ca` ClusterIssuer, then waits for the CA to be issued. It commits:
    - `cert-manager/pivot-ca.yaml`, the CA objects, so ArgoCD manages them later.
@@ -25,10 +25,10 @@ The numbers match the diagram.
    - `argocd/rbac.yaml`, which maps the `infra` org's teams to roles in `argocd-rbac-cm`: `infra:admin` to `role:admin` and `infra:readers` to `role:readonly`.
 
    And `argocd/gpg-keys.yaml`, a patch to `argocd-gpg-keys-cm` that adds the public half of pivot's signing key to ArgoCD's keyring.
-4. **Apply ArgoCD and the operators:** postgres-operator, valkey-operator and forge-operator.
+4. **Apply ArgoCD and the operators:** [CloudNativePG](https://cloudnative-pg.io/) (in `cnpg-system`, [#249](https://github.com/hyperspike/pivot/issues/249)), valkey-operator and forge-operator.
 5. **Create Gitea and its users** in the pivot namespace (`--namespace`, default `pivot`, from [#210](https://github.com/hyperspike/pivot/issues/210)):
    - Password Secrets for the admin user and the `argocd` reader. These are created through the API and never committed.
-   - A `Forge` (forge-operator's Gitea instance, [#214](https://github.com/hyperspike/pivot/issues/214)) with a certificate from `pivot-ca`. It signs the merges and web edits it makes (`spec.signing`, and `MERGES` and `CRUD_ACTIONS` set to `always` in `[repository.signing]`) with an OpenPGP key forge-operator generates.
+   - A `Forge` (forge-operator's Gitea instance, with its database on CloudNativePG (`spec.postgres.provider: cnpg`), [#214](https://github.com/hyperspike/pivot/issues/214)) with a certificate from `pivot-ca`. It signs the merges and web edits it makes (`spec.signing`, and `MERGES` and `CRUD_ACTIONS` set to `always` in `[repository.signing]`) with an OpenPGP key forge-operator generates.
    - `User`s, the `infra` `Org` (an `admin` team, and a read-only `readers` team that holds `argocd`), and the `infra` `Repo`. Pull requests to it merge only with a merge commit or a squash, and branch protection refuses pushes to `main`.
 
    The custom resources are committed to `gitea/`. The `Repo` pivot creates lets its own user push to `main`, which it needs for steps 6 and 7. The committed one doesn't, so pushing to `main` stops once ArgoCD syncs `gitea/`.
@@ -41,7 +41,7 @@ The numbers match the diagram.
    - The `init` Application.
 
    It commits `init/init.yaml` (the AppProject, the `init` Application and the `init` ApplicationSet) and pushes again.
-8. **pivot exits.** ArgoCD syncs `init/`, which creates the `init` ApplicationSet. That generates one Application per directory in its list: `init`, `gitea`, `argocd`, `cert-manager`, `postgres-operator`, `valkey-operator` and `forge-operator`. From here on, git is the source of truth. The Applications sync automatically, but without prune or self-heal ([#223](https://github.com/hyperspike/pivot/issues/223)); see [Sync policy](day-2.md#sync-policy).
+8. **pivot exits.** ArgoCD syncs `init/`, which creates the `init` ApplicationSet. That generates one Application per directory in its list: `init`, `gitea`, `argocd`, `cert-manager`, `cloudnative-pg`, `valkey-operator` and `forge-operator`. From here on, git is the source of truth. The Applications sync automatically, but without prune or self-heal ([#223](https://github.com/hyperspike/pivot/issues/223)); see [Sync policy](day-2.md#sync-policy).
 
    If a push fails, pivot exits non-zero and lists the commits Gitea doesn't have ([#221](https://github.com/hyperspike/pivot/issues/221)). pivot doesn't resume a failed run ([#220](https://github.com/hyperspike/pivot/issues/220)); see [Re-running pivot](../TUTORIAL.md#re-running-pivot).
 

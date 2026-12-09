@@ -127,11 +127,8 @@ var runCmd = &cobra.Command{
 		if err := k8s.ApplyKustomize("infra/argocd"); err != nil {
 			log.Fatalw("failed to apply argocd", "error", err)
 		}
-		if err := k8s.CreateNamespace("postgres-operator"); err != nil {
-			log.Fatalw("failed to create postgres-operator namespace", "error", err)
-		}
-		if err := k8s.ApplyKustomize("infra/postgres-operator"); err != nil {
-			log.Fatalw("failed to apply postgres-operator", "error", err)
+		if err := k8s.ApplyKustomize("infra/" + git.CNPGDir); err != nil {
+			log.Fatalw("failed to apply cloudnative-pg", "error", err)
 		}
 		if err := k8s.ApplyKustomize("infra/valkey-operator"); err != nil {
 			log.Fatalw("failed to apply valkey-operator", "error", err)
@@ -432,11 +429,11 @@ func pushWithRetry(log *zap.SugaredLogger, push func() error) error {
 // line; empty ones fall back to git.DefaultVersions.
 func versionsFromFlags() git.Versions {
 	return git.Versions{
-		ArgoCD:           viper.GetString("PIVOT_ARGOCD_VERSION"),
-		CertManager:      viper.GetString("PIVOT_CERT_MANAGER_VERSION"),
-		ValkeyOperator:   viper.GetString("PIVOT_VALKEY_OPERATOR_VERSION"),
-		PostgresOperator: viper.GetString("PIVOT_POSTGRES_OPERATOR_VERSION"),
-		ForgeOperator:    viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
+		ArgoCD:         viper.GetString("PIVOT_ARGOCD_VERSION"),
+		CertManager:    viper.GetString("PIVOT_CERT_MANAGER_VERSION"),
+		ValkeyOperator: viper.GetString("PIVOT_VALKEY_OPERATOR_VERSION"),
+		CNPG:           viper.GetString("PIVOT_CNPG_VERSION"),
+		ForgeOperator:  viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
 	}
 }
 
@@ -535,7 +532,7 @@ func init() {
 		{"argocd-version", "PIVOT_ARGOCD_VERSION", git.DefaultVersions.ArgoCD},
 		{"cert-manager-version", "PIVOT_CERT_MANAGER_VERSION", git.DefaultVersions.CertManager},
 		{"valkey-operator-version", "PIVOT_VALKEY_OPERATOR_VERSION", git.DefaultVersions.ValkeyOperator},
-		{"postgres-operator-version", "PIVOT_POSTGRES_OPERATOR_VERSION", git.DefaultVersions.PostgresOperator},
+		{"cnpg-version", "PIVOT_CNPG_VERSION", git.DefaultVersions.CNPG},
 		{"forge-operator-version", "PIVOT_FORGE_OPERATOR_VERSION", git.DefaultVersions.ForgeOperator},
 	} {
 		runCmd.Flags().String(f.flag, f.def, "release tag to install, or \""+git.Latest+"\" [env "+f.env+"]")

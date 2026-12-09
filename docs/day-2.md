@@ -37,11 +37,21 @@ pivot doesn't set up a webhook from Gitea to Argo CD ([#230](https://github.com/
 
 ## Sync policy
 
-Every Application pivot creates, `init` and the ones the `init` ApplicationSet generates, uses `syncPolicy.automated: {}` ([#223](https://github.com/hyperspike/pivot/issues/223)). That means:
+Every Application pivot creates, `init` and the ones the `init` ApplicationSet generates, uses the same sync policy ([#223](https://github.com/hyperspike/pivot/issues/223)):
+
+```yaml
+syncPolicy:
+  automated: {}
+  syncOptions:
+    - ServerSideApply=true
+```
+
+That means:
 
 - **Automated sync.** A new signed commit on `main` is applied without a manual sync.
 - **No prune.** If you delete a file or object from `infra`, its object stays in the cluster. Delete it with `kubectl` too, or from the Argo CD UI, where it shows as needing pruning.
 - **No self-heal.** Changes made with `kubectl` aren't reverted. The Application shows as `OutOfSync` until the next commit is synced or you sync it by hand.
+- **Server-side apply.** Argo CD applies with server-side apply, like `pivot run` does, so objects carry no `last-applied-configuration` annotation and CRDs over its 256 KiB limit still sync. Repos bootstrapped before this was turned on need it added by hand: see [Syncing with server-side apply](upgrading.md#syncing-with-server-side-apply).
 - **Removing an ApplicationSet element deletes its Application, but not its objects.** pivot's Applications have no `resources-finalizer`, so the objects stay in the cluster.
 
 Whether to turn on `selfHeal` or `prune` by default is still open in #223. Prune is risky when Argo CD manages itself and Gitea. To turn either on yourself, set it in the ApplicationSet template's `syncPolicy.automated` in `init/init.yaml`. To protect a single object from pruning, annotate it with `argocd.argoproj.io/sync-options: Prune=false`.

@@ -63,7 +63,7 @@ There's no `pivot run --recover` yet (#222). A rebuild is a fresh bootstrap, fol
 
 4. **Recreate the Secrets** you made by hand, and any Gitea users, teams or settings you added outside git.
 
-Pull request history, reviews and issues aren't recovered. Backing up Gitea's database (postgres-operator logical backups, or `gitea dump`) is listed as a possible task in #222.
+Pull request history, reviews and issues aren't recovered. Backing up Gitea's database is listed as a possible task in #222. CloudNativePG, which runs it since [#249](https://github.com/hyperspike/pivot/issues/249), has declarative [backups](https://cloudnative-pg.io/documentation/current/backup/) (`Backup`, `ScheduledBackup`) that pivot doesn't configure yet. Until then, use `gitea dump`.
 
 ## Related
 

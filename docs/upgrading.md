@@ -5,6 +5,8 @@
 - [Upgrading a component](#upgrading-a-component): a newer Argo CD, cert-manager or operator ([#229](https://github.com/hyperspike/pivot/issues/229))
 - [From gitea-operator to forge-operator](#from-gitea-operator-to-forge-operator) ([#214](https://github.com/hyperspike/pivot/issues/214))
 - [Adding ArgoCD SSO through Gitea](#adding-argocd-sso-through-gitea) ([#213](https://github.com/hyperspike/pivot/issues/213))
+- [From Zalando postgres-operator to CloudNativePG](#from-zalando-postgres-operator-to-cloudnativepg) ([#249](https://github.com/hyperspike/pivot/issues/249))
+- [Syncing with server-side apply](#syncing-with-server-side-apply), needed before upgrading Argo CD or CloudNativePG through git
 
 A `pivot upgrade` command that refreshes the vendored manifests and applies migrations like these for you is proposed in [#235](https://github.com/hyperspike/pivot/issues/235). Renovate pull requests are another option discussed in #229.
 
@@ -13,6 +15,8 @@ A `pivot upgrade` command that refreshes the vendored manifests and applies migr
 Each component's release manifest is vendored into its own directory of `infra`, at the version pivot pinned ([#224](https://github.com/hyperspike/pivot/issues/224)). `infra/README.md` records which. To upgrade one, replace that file on a branch and merge it through a pull request. Argo CD then applies it like any other change.
 
 Read the component's release notes first, and upgrade one component per pull request, so a failed sync points at one change.
+
+On a repo bootstrapped before server-side apply was turned on, do [Syncing with server-side apply](#syncing-with-server-side-apply) first, or upgrades of Argo CD and CloudNativePG fail to sync.
 
 ```bash
 cd infra
@@ -28,9 +32,9 @@ Then fetch the new manifest. Each line uses the same URL that `pivot run` does:
 | cert-manager | `curl -fsSL -o cert-manager/cert-manager.yaml https://github.com/cert-manager/cert-manager/releases/download/$tag/cert-manager.yaml` |
 | valkey-operator | `curl -fsSL -o valkey-operator/valkey-operator.yaml https://github.com/hyperspike/valkey-operator/releases/download/$tag/install.yaml` |
 | forge-operator | `curl -fsSL -o forge-operator/forge-operator.yaml https://github.com/hyperspike/forge-operator/releases/download/$tag/install.yaml` |
-| postgres-operator | see below |
+| CloudNativePG | `curl -fsSL -o cloudnative-pg/cloudnative-pg.yaml https://github.com/cloudnative-pg/cloudnative-pg/releases/download/$tag/cnpg-${tag#v}.yaml` |
 
-postgres-operator has no single release manifest. pivot concatenates four files from the tagged source:
+Repos bootstrapped before [#249](https://github.com/hyperspike/pivot/issues/249) have `postgres-operator/` instead of `cloudnative-pg/`. pivot assembled its manifest from four files of the tagged source:
 
 ```bash
 git clone --depth 1 --branch "$tag" https://github.com/zalando/postgres-operator /tmp/pgo
@@ -38,6 +42,8 @@ for f in configmap operator-service-account-rbac postgres-operator api-service; 
   cat /tmp/pgo/manifests/$f.yaml; echo ---
 done > postgres-operator/postgres-operator.yaml
 ```
+
+CloudNativePG keeps patch releases on more than one minor line, so read its [supported releases](https://cloudnative-pg.io/documentation/current/supported_releases/) before moving to a new minor version.
 
 Update the version in `infra/README.md`, then commit, push the branch and merge it:
 
@@ -138,3 +144,39 @@ kubectl -n cert-manager get secret pivot-ca -o jsonpath='{.data.ca\.crt}' | base
 ```
 
 Then commit and push.
+
+## From Zalando postgres-operator to CloudNativePG
+
+New bootstraps run Gitea's database on [CloudNativePG](https://cloudnative-pg.io/) ([#249](https://github.com/hyperspike/pivot/issues/249)). An `infra` repo bootstrapped before that keeps working unchanged: its `Forge` has no `spec.postgres.provider`, which forge-operator reads as `zalando`, and its `postgres-operator/` directory still installs Zalando's operator. Nothing has to move.
+
+Moving an existing Forge to CloudNativePG means moving its data, and forge-operator doesn't do that. Changing `provider` to `cnpg` on a live Forge would point Gitea at a new, empty database. A migration would have to:
+
+1. Install CloudNativePG alongside postgres-operator: add a `cloudnative-pg/` directory as a new bootstrap generates it, list it in the `init` ApplicationSet, and allow `cnpg-system` and its cluster-scoped kinds in the `pivot` AppProject (see [Adding an app](day-2.md#adding-an-app)).
+2. Stop Gitea, so nothing writes to the database.
+3. Create a CloudNativePG `Cluster` that imports the Gitea database from the Zalando one ([`bootstrap.initdb.import`](https://cloudnative-pg.io/documentation/current/database_import/)), named as forge-operator expects: `<forge>-db`, with database and owner `<forge>`.
+4. Set `spec.postgres.provider: cnpg` on the `Forge` in `gitea/gitea.yaml`, and start Gitea again.
+5. Once Gitea works, remove the Zalando `postgresql` and then postgres-operator (see [Teardown](teardown.md) for the order).
+
+**This path hasn't been tried yet.** Back up first: `gitea dump`, or a `pg_dump` of the Zalando database. Until it's documented and tested, staying on Zalando is the safe choice for an existing install.
+
+## Syncing with server-side apply
+
+New bootstraps sync every Application with `ServerSideApply=true`. Without it, Argo CD applies client-side, which stores a copy of each object in its `kubectl.kubernetes.io/last-applied-configuration` annotation. Annotations are capped at 256 KiB, and some CRDs are bigger than that: Argo CD's own `applicationsets.argoproj.io`, and CloudNativePG's `poolers` and `clusters`. A sync that changes them fails with `metadata.annotations: Too long`. `pivot run` applies everything server-side, so a bootstrap never hits this. The first upgrade through git does.
+
+On an older repo, add the option on a branch, in both places in `init/init.yaml`: the `init` Application's `spec.syncPolicy`, and the `init` ApplicationSet's `spec.template.spec.syncPolicy`:
+
+```yaml
+syncPolicy:
+  automated: {}
+  syncOptions:
+    - ServerSideApply=true
+```
+
+Merge it through a pull request. The `init` Application syncs `init/` itself, so it picks the change up and regenerates the other Applications with it. Check that each one has it:
+
+```bash
+kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,OPTIONS:.spec.syncPolicy.syncOptions
+```
+
+Argo CD applies server-side with `--force-conflicts`, so it takes over the fields that `pivot run` set, under its own field manager. Objects keep any `last-applied-configuration` annotation from earlier client-side syncs. It's harmless and is left in place.
+
