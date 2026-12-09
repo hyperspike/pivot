@@ -1,0 +1,71 @@
+# Disaster recovery
+
+**Gitea is the source of truth, and it runs inside the cluster it manages** ([#222](https://github.com/hyperspike/pivot/issues/222)). If you lose the cluster, you lose Gitea with it. pivot doesn't back up Gitea, its Postgres database or its volumes. There is no recovery command yet.
+
+## What you lose with the cluster
+
+| Lost | Where it lived | Can it be rebuilt? |
+|---|---|---|
+| The `infra` repo on Gitea | Gitea's volume | Yes, if you have a clone (see below) |
+| Pull requests, reviews, issues, users other than pivot's | Gitea's Postgres database | No, without a database backup |
+| Gitea's signing key | A Secret forge-operator created | No. A new Forge generates a new key, which Argo CD has to be told to trust. |
+| The pivot CA's private key | `pivot-ca` Secret in `cert-manager` | No. A new run issues a new CA. |
+| Passwords | Secrets in the pivot namespace | They're regenerated, or you pass them again with `--password-file` |
+| Secrets you created by hand | Wherever you created them | Only if you kept them elsewhere (see [Secrets](day-2.md#secrets)) |
+
+## Keep a copy of `infra` outside the cluster
+
+The local `infra/` directory that `pivot run` created is a full clone. Keep it, and pull after every merge:
+
+```bash
+pivot proxy &
+git -C infra switch main
+git -C infra pull --ff-only local main
+```
+
+The `origin` remote that pivot adds, `https://<--remote>/infra/infra.git`, is the **same** in-cluster Gitea through its ingress, so it isn't a backup. To keep a copy somewhere else, add your own remote, for example a private GitHub repo, and push `main` to it after merging:
+
+```bash
+git -C infra remote add backup git@github.com:<you>/infra-backup.git
+git -C infra push backup main
+```
+
+The repo holds no Secrets: pivot never commits passwords or keys, only public keys and certificates. It does describe your whole platform, so keep the copy private.
+
+Having Gitea push-mirror `infra` to an outside remote on every push is proposed in [#237](https://github.com/hyperspike/pivot/issues/237).
+
+## Rebuilding on a new cluster
+
+There's no `pivot run --recover` yet (#222). A rebuild is a fresh bootstrap, followed by your own changes carried over through a pull request:
+
+1. **Bootstrap the new cluster** from an empty directory, with the same flags as before (`--namespace`, `--remote`, `--argocd-host`, `--user`, the `--*-version` flags):
+
+   ```bash
+   mkdir rebuild && cd rebuild
+   pivot run --namespace pivot --remote git.example.com --argocd-host argocd.example.com
+   ```
+
+   This makes a new CA, new signing keys and a new `infra` repo.
+
+2. **Find your changes** in the old clone: everything since pivot's last bootstrap commit. pivot commits as `Pivot GitOps <pivot@hyperspike.io>`:
+
+   ```bash
+   last=$(git -C old/infra log --author='pivot@hyperspike.io' -1 --format=%H)
+   git -C old/infra diff --stat "$last" main
+   ```
+
+3. **Carry them over on a branch** of the new `infra`, and merge it through a pull request, as in [Day 2](day-2.md#making-a-change). Copy your own directories and edits. **Don't copy the files tied to the old cluster's keys**, or Argo CD won't trust or reach the new Gitea:
+   - `argocd/tls-certs.yaml` (the old CA)
+   - `argocd/gpg-keys.yaml`, and the key IDs in `init/init.yaml` (the old signing keys)
+   - `argocd/oidc.yaml` (its `rootCA` is the old CA)
+
+   Re-apply anything else in those files by hand, such as extra ApplicationSet elements, AppProject destinations, or your own trusted keys.
+
+4. **Recreate the Secrets** you made by hand, and any Gitea users, teams or settings you added outside git.
+
+Pull request history, reviews and issues aren't recovered. Backing up Gitea's database (postgres-operator logical backups, or `gitea dump`) is listed as a possible task in #222.
+
+## Related
+
+- [Teardown](teardown.md), to remove pivot from a cluster on purpose
+- [#209](https://github.com/hyperspike/pivot/issues/209), whose planned hub/spoke design keeps the hub small and managed, so that the source of truth is not on a workload cluster

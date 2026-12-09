@@ -1,0 +1,123 @@
+# Day 2: changing the cluster after bootstrap
+
+After `pivot run`, git is the source of truth. Every change goes through a pull request in the in-cluster Gitea, and Argo CD applies it once it's merged.
+
+![changing the cluster after bootstrap](changes.png)
+
+> Source: [`changes.drawio`](changes.drawio). See [Diagrams](README.md#diagrams) to re-export it.
+
+## Making a change
+
+```bash
+cd infra
+git switch -c my-change
+# edit, then
+git commit -am "My change"
+pivot proxy &          # tunnels localhost:3000 to gitea-0
+pivot password         # the admin password, if it was generated
+git push local my-change
+# open a pull request at https://localhost:3000/infra/infra and merge it
+```
+
+Merge with **Create merge commit** or **Squash**. Gitea signs the commit it makes, and Argo CD only syncs signed commits ([#243](https://github.com/hyperspike/pivot/issues/243)). The [tutorial](../TUTORIAL.md#3-post-installation-making-changes) has the same steps in more detail.
+
+After merging, keep your clone current, so it stays a usable copy (see [Disaster recovery](disaster-recovery.md)):
+
+```bash
+git switch main && git pull --ff-only local main
+```
+
+## When changes are applied
+
+pivot doesn't set up a webhook from Gitea to Argo CD ([#230](https://github.com/hyperspike/pivot/issues/230)). Argo CD finds a new commit only when it next polls, about every 3 minutes. To apply a merge sooner:
+
+- In the Argo CD UI, open the Application and click **Refresh**.
+- With the CLI: `argocd app get <app> --refresh`
+- With kubectl: `kubectl -n argocd annotate application <app> argocd.argoproj.io/refresh=normal --overwrite`
+
+## Sync policy
+
+Every Application pivot creates, `init` and the ones the `init` ApplicationSet generates, uses `syncPolicy.automated: {}` ([#223](https://github.com/hyperspike/pivot/issues/223)). That means:
+
+- **Automated sync.** A new signed commit on `main` is applied without a manual sync.
+- **No prune.** If you delete a file or object from `infra`, its object stays in the cluster. Delete it with `kubectl` too, or from the Argo CD UI, where it shows as needing pruning.
+- **No self-heal.** Changes made with `kubectl` aren't reverted. The Application shows as `OutOfSync` until the next commit is synced or you sync it by hand.
+- **Removing an ApplicationSet element deletes its Application, but not its objects.** pivot's Applications have no `resources-finalizer`, so the objects stay in the cluster.
+
+Whether to turn on `selfHeal` or `prune` by default is still open in #223. Prune is risky when Argo CD manages itself and Gitea. To turn either on yourself, set it in the ApplicationSet template's `syncPolicy.automated` in `init/init.yaml`. To protect a single object from pruning, annotate it with `argocd.argoproj.io/sync-options: Prune=false`.
+
+## Adding an app
+
+The `init` ApplicationSet uses a **list** of directories, not a scan of the repo ([#233](https://github.com/hyperspike/pivot/issues/233)). A new top-level directory does nothing until you add it to that list. The `pivot` AppProject also only allows the namespaces and cluster-scoped kinds that `pivot run` applied. To add an app called `myapp`, in one pull request:
+
+1. **Add the directory**, with a `kustomization.yaml` that sets the namespace:
+
+   ```text
+   infra/myapp/
+   ├── kustomization.yaml
+   ├── namespace.yaml
+   └── deployment.yaml
+   ```
+
+   ```yaml
+   # infra/myapp/kustomization.yaml
+   namespace: myapp
+   resources:
+   - namespace.yaml
+   - deployment.yaml
+   ```
+
+   Every Application's destination namespace is `argocd`, so set `namespace:` in the kustomization. Otherwise objects without a namespace end up in `argocd`.
+
+2. **Add it to the ApplicationSet** in `init/init.yaml`:
+
+   ```yaml
+   kind: ApplicationSet
+   spec:
+     generators:
+     - list:
+         elements:
+         # ...the existing elements
+         - path: myapp
+   ```
+
+3. **Allow its namespace in the `pivot` AppProject**, in the same file:
+
+   ```yaml
+   kind: AppProject
+   spec:
+     destinations:
+     # ...the existing destinations
+     - namespace: myapp
+       server: https://kubernetes.default.svc
+   ```
+
+   If the app has cluster-scoped objects other than its Namespace, such as CRDs or ClusterRoles of kinds pivot didn't install, add each kind to `clusterResourceWhitelist` as well.
+
+Once Argo CD has synced `init/`, the ApplicationSet creates a `myapp` Application.
+
+Everything in `pivot` shares one AppProject, so an app gets the same rights as the platform. Options under discussion in #233 include a separate, narrower AppProject for workloads, and a `pivot app add` scaffold. If you add your own AppProject, copy the `sourceIntegrity` block from the `pivot` one. Without it, Argo CD syncs that project's apps from unsigned commits.
+
+For building and deploying your own images from the in-cluster Gitea, see [#239](https://github.com/hyperspike/pivot/issues/239) (Gitea Actions and a sample app) and [#241](https://github.com/hyperspike/pivot/issues/241) (argocd-image-updater).
+
+## Secrets
+
+pivot doesn't install a secrets solution yet ([#228](https://github.com/hyperspike/pivot/issues/228)). **Don't commit plaintext Secrets to `infra`.** Anyone who can read the repo can read them, including the `argocd` reader, and they stay in git history.
+
+Until there is one, the options are:
+
+| Approach | How | Trade-offs |
+|---|---|---|
+| Create Secrets by hand | `kubectl create secret ...` outside git | Simple. Argo CD neither manages nor reverts them (no prune, no self-heal), but they aren't in git, so a rebuild has to recreate them. |
+| [Sealed Secrets](https://github.com/bitnami-labs/sealed-secrets) | Add the controller as a component directory (see [Adding an app](#adding-an-app)), and commit `SealedSecret`s | Fits pivot's model best: the encrypted objects live in git. The controller's key is a new secret to back up. |
+| [SOPS](https://github.com/getsops/sops) with KSOPS | Commit encrypted files that a kustomize plugin decrypts | Needs a plugin in Argo CD's repo-server, which changes `argocd/`. |
+| [External Secrets Operator](https://external-secrets.io/) | Commit `ExternalSecret`s that point at an outside store | Needs an outside secret store (Vault, a cloud KMS, and so on). |
+
+An optional component that pivot installs and commits like the operators is proposed in #228.
+
+## Other day-2 tasks
+
+- [Upgrading components](upgrading.md#upgrading-a-component) ([#229](https://github.com/hyperspike/pivot/issues/229))
+- [Disaster recovery](disaster-recovery.md) ([#222](https://github.com/hyperspike/pivot/issues/222))
+- [Teardown](teardown.md) ([#231](https://github.com/hyperspike/pivot/issues/231))
+- Trusting a new Gitea signing key: [If Gitea's signing key changes](../TUTORIAL.md#if-giteas-signing-key-changes)
