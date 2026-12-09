@@ -30,9 +30,9 @@ type Versions struct {
 var DefaultVersions = Versions{
 	ArgoCD:         "v3.6.4",
 	CertManager:    "v1.21.3",
-	ValkeyOperator: "v0.2.0",
+	ValkeyOperator: "v0.3.1",
 	CNPG:           "v1.30.2",
-	ForgeOperator:  "v0.6.0",
+	ForgeOperator:  "v0.7.0",
 }
 
 // component is one entry of Versions, with the GitHub repo it is released from.
