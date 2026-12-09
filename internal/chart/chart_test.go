@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 
@@ -33,18 +34,37 @@ func newKey(t *testing.T) *openpgp.Entity {
 // demo is the name of the test chart.
 const demo = "demo"
 
+// appVersion is the test chart's appVersion.
+const appVersion = "v1.2.3"
+
+// archive is the demo chart's .tgz at version.
 func archive(t *testing.T, version string) []byte {
 	t.Helper()
-	name := demo
+	return tgzOf(t, map[string]string{
+		demo + "/Chart.yaml":               fmt.Sprintf("apiVersion: v2\nname: %s\nversion: %s\nappVersion: %s\n", demo, version, appVersion),
+		demo + "/charts/sub/Chart.yaml":    "apiVersion: v2\nname: sub\nversion: 0.0.1\n",
+		demo + "/templates/configmap.yaml": "kind: ConfigMap\n",
+	})
+}
+
+// tgzOf is a .tgz of files, in name order.
+func tgzOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	body := []byte(fmt.Sprintf("apiVersion: v2\nname: %s\nversion: %s\n", name, version))
-	if err := tw.WriteHeader(&tar.Header{Name: name + "/Chart.yaml", Mode: 0o644, Size: int64(len(body))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(body); err != nil {
-		t.Fatal(err)
+	for _, n := range names {
+		if err := tw.WriteHeader(&tar.Header{Name: n, Mode: 0o644, Size: int64(len(files[n])), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(files[n])); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
@@ -123,12 +143,12 @@ func TestPull(t *testing.T) {
 
 	t.Run("signed and pinned", func(t *testing.T) {
 		r := newRegistry(t)
-		r.push("1.2.3", config("1.2.3", "v1.2.3"), r.blob(ChartMediaType, tgz), r.blob(ProvenanceMediaType, signed))
+		r.push("1.2.3", config("1.2.3", appVersion), r.blob(ChartMediaType, tgz), r.blob(ProvenanceMediaType, signed))
 		c, err := pull(ctx, r, src, "1.2.3", digest.FromBytes(tgz))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.Name != demo || c.Version != "1.2.3" || c.AppVersion != "v1.2.3" || c.Digest != digest.FromBytes(tgz) {
+		if c.Name != demo || c.Version != "1.2.3" || c.AppVersion != appVersion || c.Digest != digest.FromBytes(tgz) {
 			t.Errorf("got %s %s (app %s) %s", c.Name, c.Version, c.AppVersion, c.Digest)
 		}
 		if !bytes.Equal(c.Archive, tgz) || !bytes.Equal(c.Provenance, signed) {
@@ -142,7 +162,7 @@ func TestPull(t *testing.T) {
 	t.Run("a + in the version is _ in the tag", func(t *testing.T) {
 		tgz := archive(t, "1.2.3+build")
 		r := newRegistry(t)
-		r.push("1.2.3_build", config("1.2.3+build", "v1"), r.blob(ChartMediaType, tgz),
+		r.push("1.2.3_build", config("1.2.3+build", appVersion), r.blob(ChartMediaType, tgz),
 			r.blob(ProvenanceMediaType, provenance(t, key, demo, "1.2.3+build", tgz)))
 		if _, err := pull(ctx, r, src, "1.2.3+build", ""); err != nil {
 			t.Fatal(err)
@@ -151,7 +171,7 @@ func TestPull(t *testing.T) {
 
 	t.Run("pinned and unsigned, with no signers", func(t *testing.T) {
 		r := newRegistry(t)
-		r.push("1.2.3", config("1.2.3", "v1.2.3"), r.blob(ChartMediaType, tgz))
+		r.push("1.2.3", config("1.2.3", appVersion), r.blob(ChartMediaType, tgz))
 		c, err := pull(ctx, r, Source{Chart: demo}, "1.2.3", digest.FromBytes(tgz))
 		if err != nil {
 			t.Fatal(err)
@@ -247,8 +267,39 @@ func TestPull(t *testing.T) {
 		},
 		{
 			name:    "registry config names another version",
-			config:  config("1.2.4", "v1"),
-			wantErr: "config is for demo 1.2.4",
+			config:  config("1.2.4", appVersion),
+			wantErr: "doesn't match the archive's Chart.yaml",
+		},
+		{
+			// The config isn't covered by the pin or the signature.
+			name:    "registry config gives another appVersion",
+			config:  config("1.2.3", "v9.9.9"),
+			wantErr: "doesn't match the archive's Chart.yaml",
+		},
+		{
+			name: "pinned archive of another version",
+			src:  Source{Chart: demo},
+			want: digest.FromBytes(archive(t, "1.2.2")),
+			layers: func(r *registry) []ocispec.Descriptor {
+				return []ocispec.Descriptor{r.blob(ChartMediaType, archive(t, "1.2.2"))}
+			},
+			wantErr: "the archive is demo 1.2.2",
+		},
+		{
+			name: "archive with only a subchart's Chart.yaml",
+			src:  Source{Chart: demo},
+			want: digest.FromBytes(subchartOnly(t)),
+			layers: func(r *registry) []ocispec.Descriptor {
+				return []ocispec.Descriptor{r.blob(ChartMediaType, subchartOnly(t))}
+			},
+			wantErr: "no Chart.yaml",
+		},
+		{
+			name: "unsigned text before the signed message",
+			layers: func(r *registry) []ocispec.Descriptor {
+				return []ocispec.Descriptor{r.blob(ChartMediaType, tgz), r.blob(ProvenanceMediaType, append([]byte("not signed\n"), signed...))}
+			},
+			wantErr: "data before its signed message",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -257,7 +308,7 @@ func TestPull(t *testing.T) {
 			if tc.layers != nil {
 				layers = tc.layers(r)
 			}
-			cfg := config("1.2.3", "v1.2.3")
+			cfg := config("1.2.3", appVersion)
 			if tc.config != nil {
 				cfg = tc.config
 			}
@@ -293,11 +344,32 @@ func TestPull(t *testing.T) {
 	})
 }
 
+func subchartOnly(t *testing.T) []byte {
+	return tgzOf(t, map[string]string{demo + "/charts/sub/Chart.yaml": "name: demo\nversion: 1.2.3\n"})
+}
+
+func TestPullPinned(t *testing.T) {
+	key := newKey(t)
+	tgz := archive(t, "1.2.3")
+	r := newRegistry(t)
+	r.push("1.2.3", config("1.2.3", appVersion), r.blob(ChartMediaType, tgz),
+		r.blob(ProvenanceMediaType, provenance(t, key, demo, "1.2.3", tgz)))
+	src := Source{Chart: demo, Signers: openpgp.EntityList{key}}
+	p := Pin{Version: "1.2.3", AppVersion: appVersion, Digest: digest.FromBytes(tgz)}
+	if _, err := pullPinned(context.Background(), r, src, p); err != nil {
+		t.Fatal(err)
+	}
+	p.AppVersion = "v1.2.4"
+	if _, err := pullPinned(context.Background(), r, src, p); err == nil || !strings.Contains(err.Error(), `pinned "v1.2.4"`) {
+		t.Fatalf("got %v, want an appVersion mismatch", err)
+	}
+}
+
 func TestUnsignedIsDistinguishable(t *testing.T) {
 	key := newKey(t)
 	tgz := archive(t, "1.2.3")
 	r := newRegistry(t)
-	r.push("1.2.3", config("1.2.3", "v1"), r.blob(ChartMediaType, tgz))
+	r.push("1.2.3", config("1.2.3", appVersion), r.blob(ChartMediaType, tgz))
 	_, err := pull(context.Background(), r, Source{Chart: demo, Signers: openpgp.EntityList{key}}, "1.2.3", "")
 	if !errors.Is(err, ErrUnsigned) {
 		t.Fatalf("got %v, want ErrUnsigned", err)

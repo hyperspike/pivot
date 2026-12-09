@@ -9,11 +9,14 @@
 package chart
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
@@ -24,6 +27,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
+	"sigs.k8s.io/yaml"
 )
 
 // The media types helm push writes.
@@ -77,16 +81,14 @@ type Chart struct {
 	Provenance []byte
 	// Digest is Archive's digest.
 	Digest digest.Digest
-	// Signer is the fingerprint of the key that signed Provenance, as 40
-	// upper-case hex digits, or empty if the chart wasn't checked against a
+	// Signer is the fingerprint of the key that signed Provenance, in
+	// upper-case hex, or empty if the chart wasn't checked against a
 	// signature.
 	Signer string
 }
 
-// Pull pulls version of src's chart from its upstream registry and checks
-// it: against want, if it isn't empty, and against src.Signers, if there
-// are any. One of the two is required.
-func Pull(ctx context.Context, src Source, version string, want digest.Digest) (*Chart, error) {
+// upstream is src's upstream repository.
+func upstream(src Source) (*remote.Repository, error) {
 	repo, err := remote.NewRepository(src.Repository)
 	if err != nil {
 		return nil, fmt.Errorf("chart %s: %w", src.Chart, err)
@@ -95,12 +97,31 @@ func Pull(ctx context.Context, src Source, version string, want digest.Digest) (
 	// does the registry's token exchange, which ghcr.io and quay.io need
 	// even for public repositories.
 	repo.Client = &auth.Client{Client: retry.DefaultClient, Cache: auth.NewCache()}
+	return repo, nil
+}
+
+// Pull pulls version of src's chart from its upstream registry and checks
+// it: against want, if it isn't empty, and against src.Signers, if there
+// are any. One of the two is required.
+func Pull(ctx context.Context, src Source, version string, want digest.Digest) (*Chart, error) {
+	repo, err := upstream(src)
+	if err != nil {
+		return nil, err
+	}
 	return pull(ctx, repo, src, version, want)
 }
 
 // PullPinned pulls the chart p pins and checks it against p.
 func PullPinned(ctx context.Context, src Source, p Pin) (*Chart, error) {
-	c, err := Pull(ctx, src, p.Version, p.Digest)
+	repo, err := upstream(src)
+	if err != nil {
+		return nil, err
+	}
+	return pullPinned(ctx, repo, src, p)
+}
+
+func pullPinned(ctx context.Context, target oras.ReadOnlyTarget, src Source, p Pin) (*Chart, error) {
+	c, err := pull(ctx, target, src, p.Version, p.Digest)
 	if err != nil {
 		return nil, err
 	}
@@ -183,26 +204,86 @@ func pull(ctx context.Context, target oras.ReadOnlyTarget, src Source, version s
 		}
 	}
 
-	// The chart's own Chart.yaml, as the config blob carries it. The
-	// signature binds name and version too, but the config is what's
-	// there for an unsigned chart.
-	md, err := fetch(ctx, target, m.Config, maxManifestSize)
+	// The chart's metadata comes from the Chart.yaml in the archive, which
+	// the pin and the signature cover. The config blob is a copy of it
+	// that neither covers, so it's only checked against it.
+	meta, err := chartYAML(archive)
+	if err != nil {
+		return nil, fmt.Errorf("chart %s: %w", name, err)
+	}
+	if meta.Name != src.Chart || meta.Version != version {
+		return nil, fmt.Errorf("chart %s: the archive is %s %s", name, meta.Name, meta.Version)
+	}
+	raw, err = fetch(ctx, target, m.Config, maxManifestSize)
 	if err != nil {
 		return nil, fmt.Errorf("chart %s: fetching the config: %w", name, err)
 	}
-	var meta struct {
-		Name       string `json:"name"`
-		Version    string `json:"version"`
-		AppVersion string `json:"appVersion"`
-	}
-	if err := json.Unmarshal(md, &meta); err != nil {
+	var config metadata
+	if err := json.Unmarshal(raw, &config); err != nil {
 		return nil, fmt.Errorf("chart %s: reading the config: %w", name, err)
 	}
-	if meta.Name != src.Chart || meta.Version != version {
-		return nil, fmt.Errorf("chart %s: the registry's config is for %s %s", name, meta.Name, meta.Version)
+	if config != meta {
+		return nil, fmt.Errorf("chart %s: the registry's config (%s %s, appVersion %q) doesn't match the archive's Chart.yaml (%s %s, appVersion %q)",
+			name, config.Name, config.Version, config.AppVersion, meta.Name, meta.Version, meta.AppVersion)
 	}
 	c.Name, c.Version, c.AppVersion = meta.Name, meta.Version, meta.AppVersion
 	return c, nil
+}
+
+// metadata is the part of a Chart.yaml pivot checks.
+type metadata struct {
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	AppVersion string `json:"appVersion"`
+}
+
+// Limits on reading a chart archive. maxUnpackedSize bounds the whole
+// decompressed stream, which has to be read past every file before
+// Chart.yaml.
+const (
+	maxUnpackedSize  = 64 << 20
+	maxChartYAMLSize = 1 << 20
+)
+
+// chartYAML reads the chart's Chart.yaml from archive, a chart .tgz:
+// <dir>/Chart.yaml, not a subchart's.
+func chartYAML(archive []byte) (metadata, error) {
+	var meta metadata
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return meta, fmt.Errorf("reading the archive: %w", err)
+	}
+	tr := tar.NewReader(io.LimitReader(gz, maxUnpackedSize))
+	var found []byte
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return meta, fmt.Errorf("reading the archive: %w", err)
+		}
+		dir, file, ok := strings.Cut(strings.TrimPrefix(h.Name, "./"), "/")
+		if !ok || dir == "" || file != "Chart.yaml" || h.Typeflag != tar.TypeReg {
+			continue
+		}
+		if found != nil {
+			return meta, errors.New("the archive has more than one Chart.yaml")
+		}
+		if h.Size > maxChartYAMLSize {
+			return meta, fmt.Errorf("the archive's Chart.yaml is %d bytes, more than the %d allowed", h.Size, maxChartYAMLSize)
+		}
+		if found, err = io.ReadAll(tr); err != nil {
+			return meta, fmt.Errorf("reading the archive's Chart.yaml: %w", err)
+		}
+	}
+	if found == nil {
+		return meta, errors.New("the archive has no Chart.yaml")
+	}
+	if err := yaml.Unmarshal(found, &meta); err != nil {
+		return meta, fmt.Errorf("reading the archive's Chart.yaml: %w", err)
+	}
+	return meta, nil
 }
 
 // ErrUnsigned is returned for a chart that has no provenance file but

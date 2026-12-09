@@ -22,6 +22,11 @@ import (
 // line: the chart's Chart.yaml, then a "files" map from the chart's file
 // name, <name>-<version>.tgz, to "sha256:<hex>".
 func verifyProvenance(prov []byte, name, version string, archive []byte, signers openpgp.EntityList) (string, error) {
+	// clearsign.Decode skips anything before the message, which nobody
+	// signed, and the .prov is kept and pushed on as it is.
+	if !bytes.HasPrefix(bytes.TrimLeft(prov, " \t\r\n"), []byte("-----BEGIN PGP SIGNED MESSAGE-----")) {
+		return "", errors.New("the provenance file has data before its signed message")
+	}
 	block, rest := clearsign.Decode(prov)
 	if block == nil {
 		return "", errors.New("the provenance file isn't a clearsigned message")
