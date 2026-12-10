@@ -26,7 +26,8 @@ type Versions struct {
 }
 
 // DefaultVersions are the releases this version of pivot installs and was
-// tested with. Bump them together, in their own commit.
+// tested with. Bump them together, in their own commit, along with their
+// charts in chart.DefaultPins.
 var DefaultVersions = Versions{
 	ArgoCD:         "v3.6.4",
 	CertManager:    "v1.21.3",
