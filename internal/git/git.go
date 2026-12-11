@@ -20,6 +20,7 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"go.uber.org/zap"
 	kusttypes "sigs.k8s.io/kustomize/api/types"
+	"sigs.k8s.io/kustomize/kyaml/resid"
 	sigsyaml "sigs.k8s.io/yaml"
 )
 
@@ -108,7 +109,10 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 		"adding cert-manager "+v.CertManager); err != nil {
 		return nil, err
 	}
-	if err = s.createKustomization("cert-manager", "adding cert-manager kustomization"); err != nil {
+	if err = s.createKustomization(certManagerDir, "adding cert-manager kustomization"); err != nil {
+		return nil, err
+	}
+	if err = s.fixCertManagerLeaderElection(); err != nil {
 		return nil, err
 	}
 	if err = s.addUrl(
@@ -141,6 +145,34 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 		return nil, err
 	}
 	return s, nil
+}
+
+// certManagerDir is the infra directory, and the namespace, cert-manager is
+// installed in.
+const certManagerDir = "cert-manager"
+
+// certManagerLeaderElection appends a flag to the first container. The
+// release manifest already sets it to kube-system, and the last one wins.
+// Appending needs neither the flag's position nor the other arguments, so
+// it still applies when the manifest is upgraded.
+const certManagerLeaderElection = `- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --leader-election-namespace=` + certManagerDir + "\n"
+
+// fixCertManagerLeaderElection has cert-manager and its cainjector take
+// their leader-election leases in cert-manager's namespace. The release
+// manifest uses kube-system, with Roles there that allow it, but the
+// kustomization's namespace moves those Roles to cert-manager. Without
+// this neither can become leader, and no certificate is issued.
+func (s *Spool) fixCertManagerLeaderElection() error {
+	return s.addToKustomization(certManagerDir, "leader-election.yaml", "patches",
+		[]byte(certManagerLeaderElection), &kusttypes.Selector{
+			ResId: resid.ResId{
+				Gvk: resid.Gvk{Group: "apps", Kind: "Deployment"},
+				// A regular expression, which kustomize anchors.
+				Name: "cert-manager|cert-manager-cainjector",
+			},
+		})
 }
 
 const (
@@ -465,6 +497,13 @@ func (s *Spool) createKustomizationWithNamespace(path, namespace, msg string) er
 // section ("resources" or "patches") in dir/kustomization.yaml, and commits
 // both.
 func (s *Spool) AddToKustomization(dir, file, section string, content []byte) error {
+	return s.addToKustomization(dir, file, section, content, nil)
+}
+
+// addToKustomization is AddToKustomization with the objects a patch
+// applies to, which a JSON patch needs and a strategic merge patch names
+// itself.
+func (s *Spool) addToKustomization(dir, file, section string, content []byte, target *kusttypes.Selector) error {
 	w, err := s.Repo.Worktree()
 	if err != nil {
 		return err
@@ -501,7 +540,7 @@ func (s *Spool) AddToKustomization(dir, file, section string, content []byte) er
 			}
 		}
 		if !found {
-			k.Patches = append(k.Patches, kusttypes.Patch{Path: file})
+			k.Patches = append(k.Patches, kusttypes.Patch{Path: file, Target: target})
 		}
 	default:
 		return fmt.Errorf("unsupported kustomization section %q", section)

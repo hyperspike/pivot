@@ -8,6 +8,8 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	"go.uber.org/zap"
+	"sigs.k8s.io/kustomize/api/krusty"
+	"sigs.k8s.io/kustomize/kyaml/filesys"
 )
 
 func TestAddToKustomization(t *testing.T) {
@@ -73,5 +75,111 @@ func TestTrustCA(t *testing.T) {
 	}
 	if string(s.CABundle) != "PEM" {
 		t.Error("CABundle not set")
+	}
+}
+
+// certManagerManifest is the part of cert-manager's release manifest that
+// sets up leader election.
+const certManagerManifest = `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cert-manager:leaderelection
+  namespace: kube-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cert-manager
+  namespace: cert-manager
+spec:
+  template:
+    spec:
+      containers:
+      - name: cert-manager-controller
+        args: [--v=2, --leader-election-namespace=kube-system, --max-concurrent-challenges=60]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cert-manager-cainjector
+  namespace: cert-manager
+spec:
+  template:
+    spec:
+      containers:
+      - name: cert-manager-cainjector
+        args: [--v=2, --leader-election-namespace=kube-system]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cert-manager-webhook
+  namespace: cert-manager
+spec:
+  template:
+    spec:
+      containers:
+      - name: cert-manager-webhook
+        args: [--v=2]
+`
+
+// TestCertManagerLeaderElection checks that cert-manager takes its leases
+// in the namespace its Roles end up in.
+func TestCertManagerLeaderElection(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := git.PlainInit(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Spool{Repo: repo, Path: dir, log: zap.NewNop().Sugar()}
+	cm := filepath.Join(dir, certManagerDir)
+	if err := os.MkdirAll(cm, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cm, "cert-manager.yaml"), []byte(certManagerManifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.createKustomization(certManagerDir, "kustomization"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.fixCertManagerLeaderElection(); err != nil {
+		t.Fatal(err)
+	}
+	// pivot run adds the CA later, which rewrites the kustomization.
+	ca := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ca\n"
+	if err := s.AddToKustomization(certManagerDir, "pivot-ca.yaml", "resources", []byte(ca)); err != nil {
+		t.Fatal(err)
+	}
+	m, err := krusty.MakeKustomizer(krusty.MakeDefaultOptions()).Run(filesys.MakeFsOnDisk(), cm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The last --leader-election-namespace is the one that counts.
+	want := map[string]string{"cert-manager": certManagerDir, "cert-manager-cainjector": certManagerDir, "cert-manager-webhook": ""}
+	for _, r := range m.Resources() {
+		if r.GetKind() == "Role" && r.GetNamespace() != certManagerDir {
+			t.Errorf("Role %s is in %s", r.GetName(), r.GetNamespace())
+		}
+		if r.GetKind() != "Deployment" {
+			continue
+		}
+		args, err := r.GetSlice("spec.template.spec.containers[0].args")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, a := range args {
+			if ns, ok := strings.CutPrefix(a.(string), "--leader-election-namespace="); ok {
+				got = ns
+			}
+		}
+		if got != want[r.GetName()] {
+			t.Errorf("%s elects its leader in %q, want %q (args %v)", r.GetName(), got, want[r.GetName()], args)
+		}
+		delete(want, r.GetName())
+	}
+	if len(want) > 0 {
+		t.Errorf("Deployments missing from the build: %v", want)
 	}
 }
