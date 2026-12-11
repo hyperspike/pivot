@@ -1,0 +1,17 @@
+# Values for the cert-manager chart.
+
+# The chart leaves its CRDs out unless asked.
+crds:
+  enabled: true
+
+# Keep the leader-election leases, and the Roles that allow them, in the
+# release's namespace. The default is kube-system, which the pivot
+# AppProject would then have to allow.
+global:
+  leaderElection:
+    namespace: cert-manager
+
+# A post-install hook Job that waits for the webhook to answer. pivot retries
+# until it does, and Argo CD would run the Job again on every sync.
+startupapicheck:
+  enabled: false

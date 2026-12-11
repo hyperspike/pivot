@@ -15,6 +15,15 @@ import (
 //go:embed keys/*.asc
 var keys embed.FS
 
+// The components, by the names pivot calls them.
+const (
+	ArgoCD         = "argo-cd"
+	CertManager    = "cert-manager"
+	CloudNativePG  = "cloudnative-pg"
+	ValkeyOperator = "valkey-operator"
+	ForgeOperator  = "forge-operator"
+)
+
 // source is a Source before its keys are loaded.
 type source struct {
 	chart, repository, keyFile string
@@ -24,15 +33,15 @@ type source struct {
 // The components' charts, by the name pivot calls the component. Each is
 // pushed with helm push, so its .prov is a layer of the OCI artifact.
 var sources = map[string]source{
-	"argo-cd": {"argo-cd", "ghcr.io/argoproj/argo-helm/argo-cd",
+	ArgoCD: {ArgoCD, "ghcr.io/argoproj/argo-helm/argo-cd",
 		"argo-helm.asc", []string{"2B8F22F57260EFA67BE1C5824B11F800CD9D2252"}},
-	"cert-manager": {"cert-manager", "quay.io/jetstack/charts/cert-manager",
+	CertManager: {CertManager, "quay.io/jetstack/charts/cert-manager",
 		"cert-manager.asc", []string{"1020CF3C033D4F35BAE1C19E1226061C665DF13E"}},
-	"cloudnative-pg": {"cloudnative-pg", "ghcr.io/cloudnative-pg/charts/cloudnative-pg",
+	CloudNativePG: {CloudNativePG, "ghcr.io/cloudnative-pg/charts/cloudnative-pg",
 		"cloudnative-pg.asc", []string{"699875E68BBFC9800CBD86AEE3C68F93B50C5EC0"}},
-	"valkey-operator": {"valkey-operator", "ghcr.io/hyperspike/charts/valkey-operator",
+	ValkeyOperator: {ValkeyOperator, "ghcr.io/hyperspike/charts/valkey-operator",
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
-	"forge-operator": {"forge-operator", "ghcr.io/hyperspike/charts/forge-operator",
+	ForgeOperator: {ForgeOperator, "ghcr.io/hyperspike/charts/forge-operator",
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
 }
 
@@ -60,27 +69,27 @@ var loadSources = sync.OnceValues(func() (map[string]Source, error) {
 // signature first (go test ./internal/chart -run Upstream, with
 // PIVOT_TEST_UPSTREAM=1).
 var DefaultPins = map[string]Pin{
-	"argo-cd": {
+	ArgoCD: {
 		Version:    "10.20.6",
 		AppVersion: "v3.6.4",
 		Digest:     "sha256:0dca68ac8ccf565d40c56cff2b9e6a2a6495f6ade3754baa4f94e5cf7cfa33ad",
 	},
-	"cert-manager": {
+	CertManager: {
 		Version:    "v1.21.3",
 		AppVersion: "v1.21.3",
 		Digest:     "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17",
 	},
-	"cloudnative-pg": {
+	CloudNativePG: {
 		Version:    "0.29.2",
 		AppVersion: "1.30.2",
 		Digest:     "sha256:9df3f074ecaa8af10277ad155899470618ea9a565d7c7c48187bdc7887655960",
 	},
-	"valkey-operator": {
+	ValkeyOperator: {
 		Version:    "0.3.1",
 		AppVersion: "v0.3.1",
 		Digest:     "sha256:e0c28a3e27ea7271247d3f302c243ada7e4424925f1eb59cc9425552a7fb43b6",
 	},
-	"forge-operator": {
+	ForgeOperator: {
 		Version:    "0.7.0",
 		AppVersion: "v0.7.0",
 		Digest:     "sha256:4f0b6064e6aff92ff2d4a429cf27366d0f590ef8f9c48e43925aa6d8b42530f5",

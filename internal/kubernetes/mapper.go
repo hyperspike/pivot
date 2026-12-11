@@ -18,9 +18,9 @@ import (
 // restMapper maps kinds to API resources by reading the API server's
 // discovery documents for one group version at a time, and caches them.
 //
-// client-go's discovery package would do this, but it imports kube-openapi,
-// and the kube-openapi that kustomize v0.21.3 needs doesn't build with
-// apimachinery v0.37. Try it again after the move to Kubernetes v0.38.
+// client-go's restmapper would do this. It was written while kustomize
+// v0.21.3 kept client-go's discovery package from building (see go.mod), and
+// can be replaced now that kustomize is held back.
 type restMapper struct {
 	client *http.Client
 	base   string

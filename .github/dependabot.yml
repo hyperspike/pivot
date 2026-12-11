@@ -12,6 +12,10 @@ updates:
   directory: "/"
   schedule:
     interval: "daily"
+  ignore:
+  # Doesn't build with k8s.io/* v0.37; see go.mod.
+  - dependency-name: "sigs.k8s.io/kustomize/*"
+    versions: [">=0.21.3, <0.22.0"]
   groups:
     aws:
       patterns:
