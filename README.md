@@ -2,7 +2,7 @@
 
 pivot from cluster-bootstraping to GitOps, Self-hosted, and self-managed, with a single command. Using [Gitea](https://github.com/hyperspike/forge-operator) and [ArgoCD](https://argo-cd.readthedocs.io/en/stable/).
 
-skip to the tutorial: [here](./TUTORIAL.md)
+Read the documentation at [docs.hyperspike.io/pivot](https://docs.hyperspike.io/pivot/), or skip to the tutorial: [here](./TUTORIAL.md)
 
 ## Usage
 
