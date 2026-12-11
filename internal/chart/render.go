@@ -1,0 +1,208 @@
+package chart
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+
+	"helm.sh/helm/v4/pkg/chart/common"
+	"helm.sh/helm/v4/pkg/chart/common/util"
+	"helm.sh/helm/v4/pkg/chart/v2/loader"
+	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
+	"helm.sh/helm/v4/pkg/engine"
+	release "helm.sh/helm/v4/pkg/release/v1"
+	releaseutil "helm.sh/helm/v4/pkg/release/v1/util"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
+)
+
+// Release is how pivot installs a component's chart. Argo CD has to render
+// the chart with the same release name, namespace and values, or its first
+// sync changes what pivot applied.
+type Release struct {
+	// Name is the Helm release name. It's also the component's directory in
+	// the infra repo and its Argo CD Application, whose name is Argo CD's
+	// default release name.
+	Name string
+	// Namespace is the namespace the chart is installed in.
+	Namespace string
+}
+
+// Releases are the components' releases, by the name pivot calls the
+// component.
+var Releases = map[string]Release{
+	ArgoCD:         {Name: "argocd", Namespace: "argocd"},
+	CertManager:    {Name: CertManager, Namespace: CertManager},
+	CloudNativePG:  {Name: CloudNativePG, Namespace: "cnpg-system"},
+	ValkeyOperator: {Name: ValkeyOperator, Namespace: ValkeyOperator},
+	ForgeOperator:  {Name: ForgeOperator, Namespace: ForgeOperator},
+}
+
+//go:embed values/*.yaml
+var values embed.FS
+
+// Values is the values file pivot installs the release with.
+func (r Release) Values() ([]byte, error) {
+	return values.ReadFile("values/" + r.Name + ".yaml")
+}
+
+// Cluster is what a chart's templates may ask about the cluster.
+type Cluster struct {
+	// KubeVersion is the API server's version, e.g. "v1.37.3". It's
+	// required: Helm's fallback depends on how the binary was built.
+	KubeVersion string
+	// APIVersions are the group versions, and "group/version/Kind"s, the
+	// cluster serves besides Kubernetes' own.
+	APIVersions []string
+}
+
+// Manifests are a rendered chart's objects, in the order to apply them.
+// Namespaced objects whose template gives no namespace are left without
+// one: they belong in the release's.
+type Manifests struct {
+	// PreInstall are the pre-install hooks. Any Jobs among them have to
+	// complete before Objects are applied.
+	PreInstall []*unstructured.Unstructured
+	// Objects are the CRDs and everything else that isn't a hook.
+	Objects []*unstructured.Unstructured
+	// PostInstall are the post-install hooks, for once Objects are ready.
+	PostInstall []*unstructured.Unstructured
+}
+
+// Render renders the chart as r with vals, a values file, the way `helm
+// template --include-crds` does and so Argo CD too. Templates can't read
+// the cluster (lookup finds nothing) or resolve host names.
+//
+// It uses Helm's template engine rather than its install action, which
+// would bring in Helm's release storage and Kubernetes clients.
+func (c *Chart) Render(ctx context.Context, r Release, cluster Cluster, vals []byte) (*Manifests, error) {
+	m, err := c.render(ctx, r, cluster, vals)
+	if err != nil {
+		return nil, fmt.Errorf("rendering chart %s %s: %w", c.Name, c.Version, err)
+	}
+	return m, nil
+}
+
+func (c *Chart) render(ctx context.Context, r Release, cluster Cluster, vals []byte) (*Manifests, error) {
+	if err := chartutil.ValidateReleaseName(r.Name); err != nil {
+		return nil, err
+	}
+	if r.Namespace == "" {
+		return nil, errors.New("the release has no namespace")
+	}
+	ch, err := loader.LoadArchive(bytes.NewReader(c.Archive))
+	if err != nil {
+		return nil, err
+	}
+	kube, err := common.ParseKubeVersion(cluster.KubeVersion)
+	if err != nil {
+		return nil, fmt.Errorf("cluster version %q: %w", cluster.KubeVersion, err)
+	}
+	caps := common.DefaultCapabilities.Copy()
+	caps.KubeVersion = *kube
+	// A new slice: Copy shares the default one.
+	caps.APIVersions = append(append(common.VersionSet{}, caps.APIVersions...), cluster.APIVersions...)
+	if want := ch.Metadata.KubeVersion; want != "" && !chartutil.IsCompatibleRange(want, caps.KubeVersion.String()) {
+		return nil, fmt.Errorf("the chart needs Kubernetes %s, and the cluster runs %s", want, caps.KubeVersion.Version)
+	}
+
+	v, err := loader.LoadValues(bytes.NewReader(vals))
+	if err != nil {
+		return nil, fmt.Errorf("reading the values: %w", err)
+	}
+	// Drops the subcharts the values turn off.
+	if err := chartutil.ProcessDependencies(ch, v); err != nil {
+		return nil, err
+	}
+	top, err := util.ToRenderValues(ch, v, common.ReleaseOptions{
+		Name: r.Name, Namespace: r.Namespace, Revision: 1, IsInstall: true,
+	}, caps)
+	if err != nil {
+		return nil, err
+	}
+	files, err := engine.Engine{}.RenderWithContext(ctx, ch, top)
+	if err != nil {
+		return nil, err
+	}
+	for name := range files {
+		if path.Base(name) == "NOTES.txt" {
+			delete(files, name)
+		}
+	}
+	hooks, manifests, err := releaseutil.SortManifests(files, nil, releaseutil.InstallOrder)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &Manifests{}
+	for _, crd := range ch.CRDObjects() {
+		for _, doc := range splitManifests(string(crd.File.Data)) {
+			if out.Objects, err = appendObject(out.Objects, crd.Filename, doc); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, m := range manifests {
+		if out.Objects, err = appendObject(out.Objects, m.Name, m.Content); err != nil {
+			return nil, err
+		}
+	}
+	// SortManifests orders hooks by kind; Helm runs them by weight first.
+	sort.SliceStable(hooks, func(i, j int) bool { return hooks[i].Weight < hooks[j].Weight })
+	for _, h := range hooks {
+		// A hook can run on several events. The others are for upgrades,
+		// deletes and tests.
+		for _, e := range h.Events {
+			switch e {
+			case release.HookPreInstall:
+				out.PreInstall, err = appendObject(out.PreInstall, h.Path, h.Manifest)
+			case release.HookPostInstall:
+				out.PostInstall, err = appendObject(out.PostInstall, h.Path, h.Manifest)
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+// splitManifests splits a multi-document YAML file, keeping its order.
+func splitManifests(file string) []string {
+	docs := releaseutil.SplitManifests(file)
+	keys := make([]string, 0, len(docs))
+	for k := range docs {
+		keys = append(keys, k)
+	}
+	sort.Sort(releaseutil.BySplitManifestsOrder(keys))
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, docs[k])
+	}
+	return out
+}
+
+// appendObject appends the object in doc, a YAML document from file, to
+// objs. A document that's empty or only comments is skipped.
+func appendObject(objs []*unstructured.Unstructured, file, doc string) ([]*unstructured.Unstructured, error) {
+	raw, err := yaml.YAMLToJSON([]byte(doc))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	if s := strings.TrimSpace(string(raw)); s == "null" || s == "{}" {
+		return objs, nil
+	}
+	obj := &unstructured.Unstructured{}
+	if err := obj.UnmarshalJSON(raw); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	if obj.GetName() == "" {
+		return nil, fmt.Errorf("%s: %s has no name", file, obj.GetKind())
+	}
+	return append(objs, obj), nil
+}

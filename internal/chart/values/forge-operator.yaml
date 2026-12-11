@@ -1,0 +1,7 @@
+# Values for the forge-operator chart.
+
+# The editor and viewer ClusterRoles for the operator's kinds, which the
+# release manifest includes and the chart leaves out by default.
+rbac:
+  helpers:
+    enabled: true

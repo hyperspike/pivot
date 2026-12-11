@@ -1,0 +1,13 @@
+# Values for the CloudNativePG operator chart.
+
+crds:
+  create: true
+
+# The chart sets no resources. These are the release manifest's.
+resources:
+  requests:
+    cpu: 100m
+    memory: 100Mi
+  limits:
+    cpu: 100m
+    memory: 200Mi
