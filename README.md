@@ -89,6 +89,7 @@ infra/
 ├── cert-manager
 │   ├── cert-manager.yaml
 │   ├── kustomization.yaml
+│   ├── leader-election.yaml
 │   └── pivot-ca.yaml
 ├── cloudnative-pg
 │   ├── cloudnative-pg.yaml
