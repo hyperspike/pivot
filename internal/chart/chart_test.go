@@ -485,6 +485,17 @@ func TestDefaultPinsUpstream(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("%s %s (app %s) %s signed by %s", c.Name, c.Version, c.AppVersion, c.Digest, c.Signer)
+			// What pivot pushes to the forge pulls, and checks, the
+			// same as the upstream chart.
+			forge := newRegistry(t)
+			desc, err := Push(context.Background(), forge, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pullPinned(context.Background(), forge, sources[name], p); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("forge manifest %s", desc.Digest)
 		})
 	}
 }

@@ -162,6 +162,21 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 	if !strings.Contains(string(y), "name: readers") || !strings.Contains(string(y), "permission: read") {
 		t.Errorf("org has no read-only readers team:\n%s", y)
 	}
+	org := k.list[GITEA][len(k.list[GITEA])-2]
+	if org.GetName() != ChartsOwner {
+		t.Errorf("the org is %q, and charts go to %q", org.GetName(), ChartsOwner)
+	}
+	teams, _, _ := unstructured.NestedSlice(org.Object, SPEC, "teams")
+	for _, team := range teams {
+		team := team.(map[string]interface{})
+		if team[NAME] != ReadersTeam {
+			continue
+		}
+		units, _ := team["unitsMap"].(map[string]interface{})
+		if units["repo.packages"] != "read" {
+			t.Errorf("Argo CD's reader can't read the charts: unitsMap %v", units)
+		}
+	}
 }
 
 func TestCreateArgoInitScopesProject(t *testing.T) {

@@ -54,6 +54,12 @@ const (
 	CertManagerNamespace = "cert-manager"
 	selfSignedIssuer     = "pivot-selfsigned"
 	inClusterServer      = "https://kubernetes.default.svc"
+	// ChartsOwner is the Gitea org whose package registry pivot pushes the
+	// components' Helm charts to. Pushing a chart changes what Argo CD
+	// installs as surely as merging to infra does, so the org's package
+	// write access is its admin team's, the same people who may merge;
+	// Argo CD's reader only reads them.
+	ChartsOwner = "infra"
 	// PostgresProvider is the forge-operator Postgres provider the Forge
 	// uses: CloudNativePG.
 	PostgresProvider = "cnpg"
@@ -739,8 +745,12 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 						"description":     "Read-only access for ArgoCD",
 						"permission":      "read",
 						"includeAllRepos": true,
+						// repo.packages: the charts pivot
+						// pushes to the org's registry (see
+						// ChartsOwner), which Argo CD pulls.
 						"unitsMap": map[string]interface{}{
-							"repo.code": "read",
+							"repo.code":     "read",
+							"repo.packages": "read",
 						},
 						"members": []string{ArgoReader},
 					},

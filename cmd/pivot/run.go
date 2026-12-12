@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
 
+	"hyperspike.io/pivot/internal/chart"
 	"hyperspike.io/pivot/internal/git"
 	"hyperspike.io/pivot/internal/kubernetes"
 	"hyperspike.io/pivot/internal/proxy"
@@ -43,6 +44,13 @@ var runCmd = &cobra.Command{
 		r, err := git.CreateRepo(ctx, log, repoDir, versionsFromFlags())
 		if err != nil {
 			log.Fatalw("failed to create the "+repoDir+" repo"+removeHint(repoDir), "error", err)
+		}
+		// Pulled and checked before anything is installed, so a chart
+		// that fails its check stops pivot before it changes the
+		// cluster. They're pushed to the forge once it's up (#164).
+		charts, err := pullCharts(ctx, log, r.Versions)
+		if err != nil {
+			log.Fatalw("failed to pull the components' charts"+removeHint(repoDir), "error", err)
 		}
 		dryRun := viper.GetBool("PIVOT_DRY_RUN")
 		k8s, err := kubernetes.NewK8s(ctx, log,
@@ -215,6 +223,20 @@ var runCmd = &cobra.Command{
 			if err := pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) }); err != nil {
 				log.Fatalw("failed to push the infra repo to Gitea", "error", err)
 			}
+			// After the infra push, which waits for forge-operator to
+			// create the user and the org the charts belong to.
+			forge := chart.Forge{
+				Host:     "localhost:3000",
+				Owner:    kubernetes.ChartsOwner,
+				Client:   client,
+				Username: user,
+				Password: pass,
+			}
+			if err := pushCharts(ctx, log, forge, charts); err != nil {
+				log.Fatalw("failed to push the components' charts to Gitea's package registry", "error", err)
+			}
+		} else {
+			log.Infow("dry run: no Gitea to push the components' charts to", "charts", len(charts))
 		}
 
 		if dryRun {
