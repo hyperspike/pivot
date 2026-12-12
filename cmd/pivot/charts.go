@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"sort"
@@ -146,10 +147,15 @@ func retryForge(log *zap.SugaredLogger, fn func() error) error {
 	return err
 }
 
-// retryableNet reports whether err is a network error a retry may fix,
-// rather than a TLS verification failure or a bad response.
+// retryableNet reports whether err is a network error a retry may fix: a
+// failed dial, read or write, or a connection the port-forward dropped.
+// Not a TLS verification failure, a cancellation or a timeout, which with
+// chart.PushTimeout is long already, nor any other error the client
+// returns, every one of which is a net.Error.
 func retryableNet(err error) bool {
-	var netErr net.Error
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
 	var opErr *net.OpError
-	return (errors.As(err, &netErr) || errors.As(err, &opErr)) && retryableGet(err)
+	return errors.As(err, &opErr) && !opErr.Timeout() && retryableGet(err)
 }

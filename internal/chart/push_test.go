@@ -128,7 +128,9 @@ func TestRewriteRealm(t *testing.T) {
 		{`Bearer realm="https://git.example.com/v2/token",service="container_registry",scope="*"`,
 			`Bearer realm="https://localhost:3000/v2/token",service="container_registry",scope="*"`, ""},
 		{`Bearer realm="http://git.example.com:8080/v2/token?a=b"`, `Bearer realm="https://localhost:3000/v2/token?a=b"`, ""},
-		{`Basic realm="https://git.example.com/v2/token"`, `Basic realm="https://localhost:3000/v2/token"`, ""},
+		{`Bearer realm="https://example.com/git/v2/token"`, `Bearer realm="https://localhost:3000/v2/token"`, ""},
+		{`Basic realm="https://git.example.com/v2/token"`, `Basic realm="https://git.example.com/v2/token"`, ""},
+		{`Basic realm="Gitea Registry"`, `Basic realm="Gitea Registry"`, ""},
 		{`Bearer service="x"`, `Bearer service="x"`, ""},
 		{`Bearer realm="/v2/token"`, "", "isn't a URL"},
 	} {

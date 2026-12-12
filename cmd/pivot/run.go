@@ -47,12 +47,17 @@ var runCmd = &cobra.Command{
 		}
 		// Pulled and checked before anything is installed, so a chart
 		// that fails its check stops pivot before it changes the
-		// cluster. They're pushed to the forge once it's up (#164).
-		charts, err := pullCharts(ctx, log, r.Versions)
-		if err != nil {
+		// cluster. They're pushed to the forge once it's up (#164). A dry
+		// run only warns, so it still works without the registries.
+		dryRun := viper.GetBool("PIVOT_DRY_RUN")
+		pullCtx, cancelPull := context.WithTimeout(ctx, chartPullTimeout)
+		charts, err := pullCharts(pullCtx, log, r.Versions)
+		cancelPull()
+		if err != nil && dryRun {
+			log.Warnw("dry run: failed to pull the components' charts", "error", err)
+		} else if err != nil {
 			log.Fatalw("failed to pull the components' charts"+removeHint(repoDir), "error", err)
 		}
-		dryRun := viper.GetBool("PIVOT_DRY_RUN")
 		k8s, err := kubernetes.NewK8s(ctx, log,
 			viper.GetString("PIVOT_CONTEXT"), viper.GetString("PIVOT_NAMESPACE"), dryRun)
 		if err != nil {
@@ -232,8 +237,11 @@ var runCmd = &cobra.Command{
 				Username: user,
 				Password: pass,
 			}
+			// Only a warning: nothing installs from the charts yet, and
+			// stopping here would leave the infra repo pushed but never
+			// handed to Argo CD, which pivot run can't resume.
 			if err := pushCharts(ctx, log, forge, charts); err != nil {
-				log.Fatalw("failed to push the components' charts to Gitea's package registry", "error", err)
+				log.Warnw("failed to push the components' charts to Gitea's package registry", "error", err)
 			}
 		} else {
 			log.Infow("dry run: no Gitea to push the components' charts to", "charts", len(charts))
@@ -286,6 +294,10 @@ func removeHint(dir string) string {
 	}
 	return "; remove " + dir + "/ before running again"
 }
+
+// chartPullTimeout bounds pulling the components' charts, so that a
+// registry that never answers can't hang pivot run.
+const chartPullTimeout = 5 * time.Minute
 
 // retries and retryInterval bound how long pivot waits for Gitea, first
 // for its health check and then for each push.

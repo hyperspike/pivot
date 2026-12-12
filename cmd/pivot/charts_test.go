@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -64,7 +66,11 @@ func TestRetryForge(t *testing.T) {
 		{"a 400 isn't", status(http.StatusBadRequest), 1},
 		{"a refused connection is retried",
 			&url.Error{Op: "Get", Err: &net.OpError{Op: "dial", Err: errors.New("refused")}}, retries},
+		{"a dropped connection is retried", &url.Error{Op: "Put", Err: io.ErrUnexpectedEOF}, retries},
 		{"a bad certificate isn't", &url.Error{Op: "Get", Err: x509.UnknownAuthorityError{}}, 1},
+		{"a cancellation isn't", &url.Error{Op: "Get", Err: context.Canceled}, 1},
+		{"another transport error isn't",
+			&url.Error{Op: "Get", Err: errors.New("the registry's token realm \"x\" isn't a URL")}, 1},
 		{"anything else isn't", errors.New("the registry tags something else"), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

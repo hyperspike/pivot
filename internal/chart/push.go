@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -170,7 +171,9 @@ func (f Forge) Repository(chart string) (*remote.Repository, error) {
 	host := f.Host
 	repo.Client = &auth.Client{
 		Client: &http.Client{
-			Timeout:   f.Client.Timeout,
+			// Not f.Client's timeout, which is for quick API calls: this
+			// one bounds a whole blob upload, retries and backoff included.
+			Timeout:   PushTimeout,
 			Transport: retry.NewTransport(&realmTransport{base: base, host: host}),
 		},
 		Cache: auth.NewCache(),
@@ -185,6 +188,10 @@ func (f Forge) Repository(chart string) (*remote.Repository, error) {
 	}
 	return repo, nil
 }
+
+// PushTimeout bounds each request pivot sends the forge's registry, a
+// whole chart upload included.
+const PushTimeout = 5 * time.Minute
 
 // realmTransport points the token realm in a registry's challenges at
 // host, where pivot reaches the registry. Gitea names its ROOT_URL as the
@@ -225,9 +232,18 @@ func (t *realmTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // realmRE matches a challenge's realm parameter.
 var realmRE = regexp.MustCompile(`(?i)\brealm="([^"]*)"`)
 
-// rewriteRealm returns challenge with its realm's scheme and host replaced
-// by https://host.
+// bearerRE matches a Bearer challenge. Only a Bearer challenge's realm is
+// where credentials go; a Basic challenge's is only a label.
+var bearerRE = regexp.MustCompile(`(?i)^\s*bearer\b`)
+
+// rewriteRealm returns a Bearer challenge with its realm's scheme and host
+// replaced by https://host, and its path by the part from /v2/ on: the
+// forge serves the registry at its root, whatever path its ROOT_URL
+// names. Other challenges are returned as they are.
 func rewriteRealm(challenge, host string) (string, error) {
+	if !bearerRE.MatchString(challenge) {
+		return challenge, nil
+	}
 	m := realmRE.FindStringSubmatchIndex(challenge)
 	if m == nil {
 		return challenge, nil
@@ -238,5 +254,8 @@ func rewriteRealm(challenge, host string) (string, error) {
 		return "", fmt.Errorf("the registry's token realm %q isn't a URL", realm)
 	}
 	u.Scheme, u.Host = "https", host
+	if i := strings.Index(u.Path, "/v2/"); i > 0 {
+		u.Path, u.RawPath = u.Path[i:], ""
+	}
 	return challenge[:m[2]] + u.String() + challenge[m[3]:], nil
 }
