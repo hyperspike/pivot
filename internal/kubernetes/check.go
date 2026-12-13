@@ -346,12 +346,21 @@ func application(app *unstructured.Unstructured) Check {
 	// Why, where Argo CD says: a condition such as ComparisonError, the
 	// last sync's message, or the health message.
 	var why []string
+	errored := false
 	conds, _, _ := unstructured.NestedSlice(app.Object, statusField, "conditions")
 	for _, raw := range conds {
-		if cond, ok := raw.(map[string]interface{}); ok {
-			if msg, _ := cond["message"].(string); msg != "" {
-				why = append(why, fmt.Sprintf("%v: %s", cond["type"], msg))
-			}
+		cond, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		typ, _ := cond["type"].(string)
+		// Argo CD's condition types end in Error or Warning; only an
+		// error means the Application is broken.
+		if !strings.HasSuffix(typ, "Warning") {
+			errored = true
+		}
+		if msg, _ := cond["message"].(string); msg != "" {
+			why = append(why, typ+": "+msg)
 		}
 	}
 	phase, _, _ := unstructured.NestedString(app.Object, statusField, "operationState", "phase")
@@ -366,10 +375,10 @@ func application(app *unstructured.Unstructured) Check {
 		detail += ": " + strings.Join(why, "; ")
 	}
 	// Progressing, or OutOfSync but Healthy, is normal right after a
-	// merge; Degraded, Missing, a condition or a failed sync isn't.
+	// merge; Degraded, Missing, an error condition or a failed sync isn't.
 	settling := health == "Progressing" || sync == "OutOfSync" && health == "Healthy"
 	syncOK := phase == "" || phase == "Succeeded" || phase == "Running"
-	if settling && syncOK && len(conds) == 0 {
+	if settling && syncOK && !errored {
 		return warn(name, "%s", detail)
 	}
 	return fail(name, "%s", detail)

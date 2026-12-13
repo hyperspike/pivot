@@ -8,13 +8,13 @@ import (
 	"io"
 	"net"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"github.com/go-git/go-git/v5/plumbing/storer"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
@@ -58,7 +58,9 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 			for _, f := range []string{"remote", "argocd-host"} {
 				checks = append(checks, checkResolves("--"+f, flagOrEnv(cmd, f, envOf[f])))
 			}
-			checks = append(checks, checkCharts(ctx, log, k8s)...)
+			argo := previewArgoSettings(flagOrEnv(cmd, "argocd-host", envOf["argocd-host"]),
+				flagOrEnv(cmd, "remote", envOf["remote"]), namespace)
+			checks = append(checks, checkCharts(ctx, log, k8s, versionsFromFlags(), argo)...)
 		} else {
 			if k8s != nil {
 				checks = append(checks, k8s.Health()...)
@@ -66,7 +68,9 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 			checks = append(checks, checkRepo(repoDir))
 		}
 		if err := printChecks(cmd.OutOrStdout(), cmd.Flag("format").Value.String(), checks); err != nil {
-			log.Fatalw("failed to print the checks", "error", err)
+			// The logger is silent with -f json, so say it here.
+			fmt.Fprintln(os.Stderr, "failed to print the checks:", err)
+			os.Exit(1)
 		}
 		if failed(checks) {
 			os.Exit(1)
@@ -142,13 +146,29 @@ func checkResolves(flag, host string) kubernetes.Check {
 // preChartTimeout bounds pulling the charts in pivot check --pre.
 const preChartTimeout = 2 * time.Minute
 
+// previewArgoSettings stands in for the settings pivot run generates for
+// Argo CD, with a placeholder CA and signing key, so the preflight renders
+// Argo CD's chart with values of the same shape as pivot run's.
+func previewArgoSettings(argoHost, remote, namespace string) kubernetes.ArgoSettings {
+	return kubernetes.ArgoSettings{
+		ArgoHost:      argoHost,
+		GiteaHost:     remote,
+		InClusterHost: kubernetes.GITEA + "." + namespace + ".svc",
+		CA:            []byte("-----BEGIN CERTIFICATE-----\npreflight\n-----END CERTIFICATE-----\n"),
+		Keys: []kubernetes.GPGKey{{ID: "0000000000000000",
+			Public: []byte("-----BEGIN PGP PUBLIC KEY BLOCK-----\npreflight\n-----END PGP PUBLIC KEY BLOCK-----\n")}},
+	}
+}
+
 // checkCharts pulls and checks the chart of every component at the
-// release this pivot pins, as pivot run does, and renders it for the
-// cluster: that checks the registries are reachable, the charts' signatures,
-// and each chart's kubeVersion against the cluster's.
-func checkCharts(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K8s) []kubernetes.Check {
+// releases pivot run would install, as it does, and renders each for the
+// cluster with the values pivot run gives it: that checks the registries
+// are reachable, the charts' signatures, and each chart's kubeVersion
+// against the cluster's.
+func checkCharts(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K8s, versions git.Versions,
+	argo kubernetes.ArgoSettings) []kubernetes.Check {
 	pullCtx, cancel := context.WithTimeout(ctx, preChartTimeout)
-	charts, err := pullCharts(pullCtx, log, git.DefaultVersions)
+	charts, err := pullCharts(pullCtx, log, versions)
 	cancel()
 	var out []kubernetes.Check
 	if err != nil {
@@ -177,7 +197,13 @@ func checkCharts(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K8
 			continue
 		}
 		r := chart.Releases[name]
-		values, err := r.Values()
+		var values []byte
+		var err error
+		if name == chart.ArgoCD {
+			values, err = argoValues(argo)
+		} else {
+			values, err = r.Values()
+		}
 		if err == nil {
 			_, err = c.Render(ctx, r, *cluster, values)
 		}
@@ -225,42 +251,47 @@ func checkRepo(dir string) kubernetes.Check {
 	}
 	if len(unpushed) == 0 {
 		return kubernetes.Check{Name: name, Outcome: kubernetes.Pass,
-			Detail: "nothing on this branch that local/main doesn't have, as of the last push or fetch"}
+			Detail: "nothing on this branch that Gitea doesn't have, as of the last push or fetch"}
 	}
 	listed := unpushed
 	if len(listed) > maxListed {
 		listed = append(listed[:maxListed:maxListed], fmt.Sprintf("and %d more", len(unpushed)-maxListed))
 	}
 	return kubernetes.Check{Name: name, Outcome: kubernetes.Warn,
-		Detail: fmt.Sprintf("%d commit(s) on this branch that local/main doesn't have: %s",
+		Detail: fmt.Sprintf("%d commit(s) on this branch that Gitea doesn't have: %s",
 			len(unpushed), strings.Join(listed, "; "))}
 }
 
 // maxListed is how many unpushed commits checkRepo names.
 const maxListed = 5
 
-// unpushedCommits lists, newest first, the commits on HEAD that remote's
-// main doesn't have, as far as the last push or fetch knows, and reports
-// whether remote's main is known at all.
+// unpushedCommits lists, newest first, the commits on HEAD that remote
+// doesn't have, as far as the last push or fetch knows: neither its main
+// nor, when HEAD is a branch, its copy of that branch, such as one pushed
+// for a pull request. It reports whether remote's main is known at all.
 func unpushedCommits(repo *gogit.Repository, remote string) ([]string, bool, error) {
 	head, err := repo.Head()
 	if err != nil {
 		return nil, false, err
 	}
-	var pushed plumbing.Hash
-	ref, err := repo.Reference(plumbing.NewRemoteReferenceName(remote, plumbing.Main.Short()), true)
-	switch {
-	case err == nil:
-		pushed = ref.Hash()
-	case errors.Is(err, plumbing.ErrReferenceNotFound):
-	default:
-		return nil, false, err
+	branches := []string{plumbing.Main.Short()}
+	if head.Name().IsBranch() && head.Name().Short() != plumbing.Main.Short() {
+		branches = append(branches, head.Name().Short())
 	}
-	// Every commit main already has, so a branch merged and then pulled
+	known := false
+	// Every commit remote already has, so a branch merged and then pulled
 	// doesn't count.
 	have := map[plumbing.Hash]bool{}
-	if !pushed.IsZero() {
-		iter, err := repo.Log(&gogit.LogOptions{From: pushed})
+	for i, b := range branches {
+		ref, err := repo.Reference(plumbing.NewRemoteReferenceName(remote, b), true)
+		if errors.Is(err, plumbing.ErrReferenceNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		known = known || i == 0
+		iter, err := repo.Log(&gogit.LogOptions{From: ref.Hash()})
 		if err != nil {
 			return nil, false, err
 		}
@@ -268,20 +299,34 @@ func unpushedCommits(repo *gogit.Repository, remote string) ([]string, bool, err
 			return nil, false, err
 		}
 	}
-	iter, err := repo.Log(&gogit.LogOptions{From: head.Hash()})
-	if err != nil {
-		return nil, false, err
-	}
-	var out []string
-	err = iter.ForEach(func(c *object.Commit) error {
-		if have[c.Hash] {
-			return storer.ErrStop
+	// Walk every parent of every commit remote lacks, so commits reachable
+	// only through a merge's other parents count too.
+	var commits []*object.Commit
+	seen := map[plumbing.Hash]bool{}
+	queue := []plumbing.Hash{head.Hash()}
+	for len(queue) > 0 {
+		h := queue[0]
+		queue = queue[1:]
+		if have[h] || seen[h] {
+			continue
 		}
+		seen[h] = true
+		c, err := repo.CommitObject(h)
+		if err != nil {
+			return nil, false, err
+		}
+		commits = append(commits, c)
+		queue = append(queue, c.ParentHashes...)
+	}
+	sort.SliceStable(commits, func(i, j int) bool {
+		return commits[i].Committer.When.After(commits[j].Committer.When)
+	})
+	out := make([]string, 0, len(commits))
+	for _, c := range commits {
 		subject, _, _ := strings.Cut(c.Message, "\n")
 		out = append(out, c.Hash.String()[:7]+" "+subject)
-		return nil
-	})
-	return out, !pushed.IsZero(), err
+	}
+	return out, known, nil
 }
 
 // failed reports whether any check failed.
