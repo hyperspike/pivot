@@ -104,6 +104,19 @@ func (s *Spool) NewBranch(branch string) error {
 	return w.Checkout(&git.CheckoutOptions{Hash: head.Hash(), Branch: name, Create: true, Keep: true})
 }
 
+// DeleteBranch deletes branch, which mustn't be checked out.
+func (s *Spool) DeleteBranch(branch string) error {
+	name := plumbing.NewBranchReferenceName(branch)
+	head, err := s.Repo.Head()
+	if err != nil {
+		return err
+	}
+	if head.Name() == name {
+		return fmt.Errorf("can't delete %s: it's checked out", branch)
+	}
+	return s.Repo.Storer.RemoveReference(name)
+}
+
 // ErrNotOnMain is returned by OnMain when HEAD isn't the main branch.
 var ErrNotOnMain = errors.New("HEAD isn't the main branch")
 

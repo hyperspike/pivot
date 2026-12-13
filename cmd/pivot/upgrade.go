@@ -196,6 +196,11 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 	cluster := chart.Cluster{KubeVersion: kubeVersion, APIVersions: apis}
 	project := initYAML
 	for _, p := range plan {
+		// The digest is edited as text, so check now, before anything is
+		// pushed, that it can be.
+		if _, err := git.SetDigest(initYAML, p.from.Digest, p.digest); err != nil {
+			return fmt.Errorf("%s: %w", p.component, err)
+		}
 		values, err := repo.ReadFile(filepath.Join(p.release.Name, git.ValuesFile))
 		if err != nil {
 			return err
@@ -499,14 +504,23 @@ func upgradePassword(k8s *kubernetes.K8s, passwordFile, user string) (string, er
 
 // commitUpgrades commits each upgrade to a new branch: its digest, what the
 // AppProject must allow for it, and its version in the README. It checks
-// main out again when it's done, or fails.
+// main out again when it's done, or fails; if it fails, it deletes the
+// branch too, so a run that fixes the cause can make it again.
 func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade) (err error) {
 	if err := repo.NewBranch(branch); err != nil {
 		return branchError(err)
 	}
 	defer func() {
-		if cerr := repo.CheckoutMain(); cerr != nil && err == nil {
+		cerr := repo.CheckoutMain()
+		switch {
+		case cerr != nil && err == nil:
 			err = fmt.Errorf("checking main out again: %w", cerr)
+		case cerr != nil:
+			err = fmt.Errorf("%w; checking main out again also failed, so branch %s is left: %v", err, branch, cerr)
+		case err != nil:
+			if derr := repo.DeleteBranch(branch); derr != nil {
+				err = fmt.Errorf("%w; deleting branch %s also failed: %v", err, branch, derr)
+			}
 		}
 	}()
 	for _, p := range plan {

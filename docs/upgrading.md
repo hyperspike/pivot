@@ -43,7 +43,7 @@ For each component named, or every component if none is, it:
 
 Nothing changes in the cluster until you merge, since Argo CD pulls each chart by the digest in git. Push the branch and merge it through a pull request as in step 4 of [By hand](#by-hand).
 
-It refuses to start unless `infra/` has nothing uncommitted and is on a `main` that has every commit `local/main` has, as of the last fetch, so the branch starts from what Gitea merged. When it's done, or if it fails, it checks `main` out again.
+It refuses to start unless `infra/` has nothing uncommitted and is on a `main` that has every commit `local/main` has, as of the last fetch, so the branch starts from what Gitea merged. When it's done, it checks `main` out again. If a commit fails, it checks `main` out and deletes the branch, so you can run it again once you've fixed the cause. It checks that it can edit each digest before it pushes anything.
 
 It skips components that are already up to date. It also skips a component when the repo's `README.md` lists a newer release than this pivot pins, so an older pivot doesn't downgrade it. When the README lists the same release but the repo pins another chart, such as one you pushed by hand, it can't tell which chart is newer, so it only replaces it when you name the component. `--dry-run` reports what would change, and doesn't push or commit. It needs no cluster, and renders for the Kubernetes version a dry `pivot run` uses.
 

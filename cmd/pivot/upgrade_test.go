@@ -464,3 +464,71 @@ func TestUpgradeElementNamespace(t *testing.T) {
 		t.Errorf("element namespace:\n%s", out.String())
 	}
 }
+
+// A digest pivot upgrade can't edit is found while planning, before any
+// chart is pushed, so a dry run reports it too.
+func TestUpgradeUneditableDigest(t *testing.T) {
+	dir := upgradeRepo(t)
+	log := zap.NewNop().Sugar()
+	repo, err := git.OpenRepo(context.Background(), log, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initYAML, err := repo.ReadFile(git.InitFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	els, err := git.ChartElements(initYAML, kubernetes.ChartsAppSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var argo string
+	for _, e := range els {
+		if e.Path == chart.Releases[chart.ArgoCD].Name {
+			argo = e.Digest
+		}
+	}
+	// The same digest twice: SetDigest won't guess which to replace.
+	twice := strings.Replace(string(initYAML), "  clusterResourceWhitelist:\n",
+		"  digest: "+argo+"\n  clusterResourceWhitelist:\n", 1)
+	if err := repo.Commit("hand edit", map[string][]byte{git.InitFile: []byte(twice)}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err = upgrade(context.Background(), log, &out, upgradeOptions{
+		dir: dir, branch: "pivot-upgrade", dryRun: true, namespace: "pivot",
+	})
+	if err == nil || !strings.Contains(err.Error(), "argo-cd: ") || !strings.Contains(err.Error(), "2 times") {
+		t.Errorf("err %v, want the digest found twice", err)
+	}
+}
+
+// A commit that fails deletes the branch, so a run that fixes the cause
+// can make it again, and leaves main checked out.
+func TestCommitUpgradesFailureDeletesBranch(t *testing.T) {
+	dir := upgradeRepo(t)
+	repo, err := git.OpenRepo(context.Background(), zap.NewNop().Sugar(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := []*plannedUpgrade{{
+		component: chart.ArgoCD,
+		release:   chart.Releases[chart.ArgoCD],
+		from:      git.ChartElement{Digest: "sha256:not-in-the-file"},
+		chart:     &chart.Chart{Name: chart.ArgoCD, Version: "2.0.0"},
+		digest:    "sha256:00",
+		tag:       "v3.7.0",
+	}}
+	if err := commitUpgrades(repo, "pivot-upgrade", plan); err == nil {
+		t.Fatal("want an error for a digest that isn't there")
+	}
+	if head, _ := repo.Repo.Head(); head.Name().Short() != "main" {
+		t.Errorf("HEAD %s, want main", head.Name())
+	}
+	if err := repo.CanBranch("pivot-upgrade"); err != nil {
+		t.Errorf("the branch is still there: %v", err)
+	}
+	if err := repo.Clean(); err != nil {
+		t.Errorf("left changes behind: %v", err)
+	}
+}
