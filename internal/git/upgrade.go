@@ -199,10 +199,19 @@ func (s *Spool) CheckoutMain() error {
 // ReadFile returns the content of file, a path in the repo.
 func (s *Spool) ReadFile(file string) ([]byte, error) {
 	f := filepath.Join(s.Path, file)
-	if !strings.HasPrefix(filepath.Clean(f), filepath.Clean(s.Path)+string(filepath.Separator)) {
+	if !inRepo(s.Path, f) {
 		return nil, fmt.Errorf("invalid file path %s", f)
 	}
 	return os.ReadFile(filepath.Clean(f))
+}
+
+// inRepo reports whether f is a path below root. Comparing with Rel, not a
+// prefix, keeps a root of "." working: filepath.Join drops it, so
+// "./README.md" comes out as "README.md", which has no "./" prefix.
+func inRepo(root, f string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(f))
+	return err == nil && rel != "." && rel != ".." &&
+		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // Commit writes files, by their path in the repo, and commits them with

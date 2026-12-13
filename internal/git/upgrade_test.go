@@ -230,6 +230,32 @@ func TestOpenRepoBranchCommit(t *testing.T) {
 	}
 }
 
+// A repo opened as "." reads and writes its files, and still refuses a
+// path outside it.
+func TestInRepo(t *testing.T) {
+	const root = "infra"
+	for _, c := range []struct {
+		root, f string
+		want    bool
+	}{
+		{".", "README.md", true},
+		{".", "init/init.yaml", true},
+		{".", "../escape", false},
+		{".", ".", false},
+		{root, root + "/README.md", true},
+		{root + "/", root + "/README.md", true},
+		{root, root, false},
+		{root, root + "2/README.md", false},
+		{root, "../README.md", false},
+		{"/tmp/infra", "/tmp/infra/a", true},
+		{"/tmp/infra", "/tmp/other/a", false},
+	} {
+		if got := inRepo(c.root, c.f); got != c.want {
+			t.Errorf("inRepo(%q, %q) = %v, want %v", c.root, c.f, got, c.want)
+		}
+	}
+}
+
 // CheckoutMain discards what pivot upgrade wrote to tracked files, staged
 // or not, but keeps untracked ones, which Clean lets through.
 func TestCheckoutMainKeepsUntracked(t *testing.T) {

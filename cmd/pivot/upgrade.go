@@ -454,6 +454,9 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 		}
 		return fmt.Errorf("forwarding a port to Gitea: %w", err)
 	case <-forwarder.ReadyChannel:
+	case <-ctx.Done():
+		// ForwardPorts waits minutes for a pod that isn't Running.
+		return fmt.Errorf("forwarding a port to Gitea: %w", ctx.Err())
 	}
 	if err := waitHealthy(client, "https://"+host+"/api/healthz"); err != nil {
 		return fmt.Errorf("gitea isn't healthy: %w", err)
@@ -492,7 +495,9 @@ func freePort() (int, error) {
 // keeps it in. An empty PIVOT_PASSWD counts as unset, as it does for
 // pivot run.
 func upgradePassword(k8s *kubernetes.K8s, passwordFile, user string) (string, error) {
-	if passwordFile != "" || os.Getenv("PIVOT_PASSWD") != "" {
+	// readPassword trims the line end, and would generate a password for
+	// a PIVOT_PASSWD of only that, so such a value counts as unset too.
+	if passwordFile != "" || strings.TrimRight(os.Getenv("PIVOT_PASSWD"), "\r\n") != "" {
 		return readPassword(passwordFile)
 	}
 	pass, err := k8s.GetPivotPassword(user)
