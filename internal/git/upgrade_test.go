@@ -134,6 +134,19 @@ func TestAllowInProject(t *testing.T) {
 	if len(added.Namespaces) != 1 || added.Namespaces[0] != "remote-a" {
 		t.Errorf("globs: added %+v, want only remote-a", added)
 	}
+	// Argo CD matches whitelisted groups and kinds as globs, so a kind a
+	// glob entry covers isn't added again.
+	globKinds := strings.Replace(string(in), "  clusterResourceWhitelist:\n",
+		"  clusterResourceWhitelist:\n  - group: '*'\n    kind: PriorityClass\n  - group: '*.k8s.io'\n    kind: '*'\n", 1)
+	_, added, err = AllowInProject([]byte(globKinds), "pivot", Allowed{Kinds: []GroupKind{
+		{"scheduling.k8s.io", "PriorityClass"}, {"storage.k8s.io", "StorageClass"}, {"", "PersistentVolume"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(added.Kinds) != 1 || added.Kinds[0].Kind != "PersistentVolume" {
+		t.Errorf("glob kinds: added %+v, want only PersistentVolume", added)
+	}
 	if _, _, err := AllowInProject(in, "other", Allowed{}); err == nil {
 		t.Error("a missing AppProject should be an error")
 	}

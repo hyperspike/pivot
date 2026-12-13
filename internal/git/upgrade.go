@@ -328,16 +328,25 @@ func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
 	if err != nil {
 		return added, err
 	}
-	have := map[GroupKind]bool{}
+	// Argo CD matches the whitelist's groups and kinds as globs.
+	var have []GroupKind
 	for _, e := range kinds.Content() {
 		el := kyaml.NewRNode(e)
-		have[GroupKind{Group: field(el, "group"), Kind: field(el, "kind")}] = true
+		have = append(have, GroupKind{Group: field(el, "group"), Kind: field(el, "kind")})
+	}
+	whitelisted := func(gk GroupKind) bool {
+		for _, h := range have {
+			if globMatch(h.Group, gk.Group) && globMatch(h.Kind, gk.Kind) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, gk := range want.Kinds {
-		if have[gk] || have[GroupKind{Group: gk.Group, Kind: "*"}] || have[GroupKind{Group: "*", Kind: "*"}] {
+		if whitelisted(gk) {
 			continue
 		}
-		have[gk] = true
+		have = append(have, gk)
 		el, err := orderedMap("group", gk.Group, "kind", gk.Kind)
 		if err != nil {
 			return added, err
@@ -363,7 +372,7 @@ func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
 	}
 	covered := func(ns string) bool {
 		for _, p := range patterns {
-			if ok, err := path.Match(p, ns); err == nil && ok {
+			if globMatch(p, ns) {
 				return true
 			}
 		}
@@ -384,6 +393,13 @@ func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
 		added.Namespaces = append(added.Namespaces, ns)
 	}
 	return added, nil
+}
+
+// globMatch reports whether s matches the AppProject glob pattern; a
+// malformed pattern matches nothing.
+func globMatch(pattern, s string) bool {
+	ok, err := path.Match(pattern, s)
+	return err == nil && ok
 }
 
 // inClusterServer is the server Argo CD names its own cluster by.
