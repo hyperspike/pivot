@@ -155,12 +155,44 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 	if provider, _, _ := unstructured.NestedString(gitea.Object, SPEC, "postgres", "provider"); provider != PostgresProvider {
 		t.Errorf("postgres.provider = %q, want %q", provider, PostgresProvider)
 	}
-	y, err := goyaml.Marshal(k.list[GITEA][len(k.list[GITEA])-2].Object) // Org
+	var org *unstructured.Unstructured
+	for _, o := range k.list[GITEA] {
+		if o.GetKind() == "Org" {
+			org = o
+		}
+	}
+	if org == nil {
+		t.Fatal("no Org created")
+	}
+	y, err := goyaml.Marshal(org.Object)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(y), "name: readers") || !strings.Contains(string(y), "permission: read") {
 		t.Errorf("org has no read-only readers team:\n%s", y)
+	}
+	if org.GetName() != ChartsOwner {
+		t.Errorf("the org is %q, and charts go to %q", org.GetName(), ChartsOwner)
+	}
+	// Not NestedSlice, which wants []interface{}.
+	spec, _ := org.Object[SPEC].(map[string]interface{})
+	teams, ok := spec["teams"].([]map[string]interface{})
+	if !ok {
+		t.Fatalf("the org's teams are a %T", spec["teams"])
+	}
+	found := false
+	for _, team := range teams {
+		if team[NAME] != ReadersTeam {
+			continue
+		}
+		found = true
+		units, _ := team["unitsMap"].(map[string]interface{})
+		if units["repo.packages"] != "read" {
+			t.Errorf("Argo CD's reader can't read the charts: unitsMap %v", units)
+		}
+	}
+	if !found {
+		t.Errorf("the org has no %s team", ReadersTeam)
 	}
 }
 

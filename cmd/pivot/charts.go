@@ -1,0 +1,384 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"go.uber.org/zap"
+	"oras.land/oras-go/v2/errdef"
+	"oras.land/oras-go/v2/registry/remote/errcode"
+
+	"hyperspike.io/pivot/internal/chart"
+	"hyperspike.io/pivot/internal/git"
+)
+
+// componentVersions are v's releases, by the name the chart package calls
+// each component.
+func componentVersions(v git.Versions) map[string]string {
+	return map[string]string{
+		chart.ArgoCD:         v.ArgoCD,
+		chart.CertManager:    v.CertManager,
+		chart.CloudNativePG:  v.CNPG,
+		chart.ValkeyOperator: v.ValkeyOperator,
+		chart.ForgeOperator:  v.ForgeOperator,
+	}
+}
+
+// sameRelease reports whether a release tag and a chart's appVersion name
+// the same release; some charts leave the "v" off.
+func sameRelease(tag, appVersion string) bool {
+	return strings.TrimPrefix(tag, "v") == strings.TrimPrefix(appVersion, "v")
+}
+
+// pinnedCharts returns the pins of the components installed at the release
+// their pin is for, by component, and the names of the others, which have
+// no pinned chart yet (#164).
+func pinnedCharts(v git.Versions) (map[string]chart.Pin, []string) {
+	pins := map[string]chart.Pin{}
+	var unpinned []string
+	for name, version := range componentVersions(v) {
+		p, ok := chart.DefaultPins[name]
+		if ok && sameRelease(version, p.AppVersion) {
+			pins[name] = p
+		} else {
+			unpinned = append(unpinned, name)
+		}
+	}
+	sort.Strings(unpinned)
+	return pins, unpinned
+}
+
+// pullPinned pulls and checks a pinned chart; a variable so tests can
+// stand in for the upstream registries.
+var pullPinned = chart.PullPinned
+
+// pullTries bounds how many times pivot tries to fetch a chart from a
+// registry that doesn't answer, or answers with a 429 or a 5xx.
+const pullTries = 5
+
+// pullCharts pulls and checks the charts of the components v installs at
+// their pinned release, in name order. A chart that fails its check is an
+// error. A chart whose registry can't be reached, or doesn't have it, is
+// only a warning and is left out, since nothing installs from the charts
+// yet (#164): an outage at ghcr.io, a network without it, or a chart
+// moved upstream shouldn't stop a bootstrap.
+func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]*chart.Chart, error) {
+	sources, err := chart.Sources()
+	if err != nil {
+		return nil, err
+	}
+	pins, unpinned := pinnedCharts(v)
+	if len(unpinned) > 0 {
+		log.Warnw("no pinned chart for these components' versions, so their charts aren't pushed to the forge",
+			"components", unpinned)
+	}
+	names := make([]string, 0, len(pins))
+	for name := range pins {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	charts := make([]*chart.Chart, 0, len(names))
+	for i, name := range names {
+		if ctx.Err() != nil {
+			log.Warnw("ran out of time pulling the components' charts, so these aren't pushed to the forge",
+				"components", names[i:], "error", ctx.Err())
+			break
+		}
+		src, ok := sources[name]
+		if !ok {
+			return nil, fmt.Errorf("chart %s is pinned but has no source", name)
+		}
+		chartCtx, cancel := chartBudget(ctx, len(names)-i)
+		c, err := pullWithRetry(chartCtx, log, name, func() (*chart.Chart, error) {
+			return pullPinned(chartCtx, src, pins[name])
+		})
+		cancel()
+		if errors.Is(err, errUnreachable) {
+			msg := "couldn't reach the chart's registry, so it isn't pushed to the forge"
+			switch {
+			case misconfigured(err):
+				msg = "pivot's connection to the chart's registry is set up wrong, so it isn't pushed to the forge; " +
+					"it got plain HTTP where it expected TLS: check HTTPS_PROXY"
+			case refused(err):
+				msg = "the chart's registry turned pivot away, so it isn't pushed to the forge; " +
+					"the network may block it, or the repository may have moved or gone private"
+			case missing(err):
+				msg = "the chart's registry doesn't have it, so it isn't pushed to the forge; " +
+					"the repository may have moved, or the version been deleted or retagged"
+			}
+			log.Warnw(msg, "chart", name, "source", src, "error", err)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		a, err := c.Artifact()
+		if err != nil {
+			return nil, err
+		}
+		log.Infow("pulled and checked chart", "chart", c.Name, "version", c.Version,
+			"archive", c.Digest, "signer", c.Signer, "manifest", a.Digest)
+		charts = append(charts, c)
+	}
+	return charts, nil
+}
+
+// chartBudget returns a context for pulling one of the left charts, with
+// an even share of the time ctx has left, so that a registry that drops
+// packets can't use up the time of the charts after it.
+func chartBudget(ctx context.Context, left int) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok || left < 1 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/time.Duration(left))
+}
+
+// refused reports whether err is a registry answering 401 or 403.
+func refused(err error) bool {
+	var res *errcode.ErrorResponse
+	return errors.As(err, &res) &&
+		(res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden)
+}
+
+// missing reports whether err is a registry that doesn't have the chart:
+// a 404 fetching it.
+func missing(err error) bool {
+	var fe *chart.FetchError
+	if !errors.As(err, &fe) {
+		return false
+	}
+	var res *errcode.ErrorResponse
+	return errors.Is(err, errdef.ErrNotFound) ||
+		errors.As(err, &res) && res.StatusCode == http.StatusNotFound
+}
+
+// errUnreachable marks a chart pivot couldn't fetch from its registry, as
+// opposed to one that failed its check.
+var errUnreachable = errors.New("the chart's registry couldn't be reached")
+
+// pullWithRetry calls pull, retrying while the registry is unreachable,
+// up to pullTries times, waiting longer each time, or until ctx is done.
+// If the registry stays unreachable, or doesn't have the chart, or pivot's
+// connection to it is misconfigured, neither of which is retried, the error
+// wraps errUnreachable; any other error is returned as it is.
+func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
+	pull func() (*chart.Chart, error)) (*chart.Chart, error) {
+	var err error
+	for try := 1; try <= pullTries; try++ {
+		var c *chart.Chart
+		if c, err = pull(); err == nil {
+			return c, nil
+		}
+		if missing(err) || misconfigured(err) {
+			break
+		}
+		if !unreachable(err) {
+			return nil, err
+		}
+		if try == pullTries || ctx.Err() != nil {
+			break
+		}
+		log.Warnw("chart pull failed", "chart", name, "error", err, "try", try, "of", pullTries)
+		select {
+		case <-ctx.Done():
+		case <-time.After(pullBackoff(try)):
+		}
+		// Another try now would only fail on ctx, and hide why the last
+		// one failed, such as a 403.
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+}
+
+// pullBackoff is how long to wait after the try'th failed pull: doubling
+// from retryInterval, so that a registry rate-limiting pivot (a 429) gets
+// longer to recover than the next few seconds. oras doesn't keep a 429's
+// Retry-After, so pivot can't wait for exactly that long.
+func pullBackoff(try int) time.Duration {
+	return retryInterval << (try - 1)
+}
+
+// misconfigured reports whether err fetching a chart is pivot's own
+// connection being set up wrong rather than the registry being down: plain
+// HTTP where TLS was expected, such as an HTTPS_PROXY naming a plain HTTP
+// proxy. Trying again won't fix it.
+func misconfigured(err error) bool {
+	var fe *chart.FetchError
+	if !errors.As(err, &fe) {
+		return false
+	}
+	var rh tls.RecordHeaderError
+	return errors.Is(err, http.ErrSchemeMismatch) || errors.As(err, &rh)
+}
+
+// unreachable reports whether err means a registry couldn't be reached,
+// is having trouble or turned pivot away: a 429 or a 5xx, a 401 or a 403
+// (a public chart refused is a network that blocks it, not a bad chart), a
+// transport error such as a dropped connection or a proxy refusing the
+// CONNECT, or running out of time. Not a certificate that fails
+// verification, which could be someone in the middle, nor a cancellation,
+// nor anything about the chart itself. Reading the body, the transport's
+// errors aren't url.Errors but net.OpErrors, such as a connection reset
+// partway through a blob, so those count too, as does a body cut short by
+// a connection closed partway through: the digest check that follows a
+// full download still catches a chart that was tampered with. Only an
+// error fetching the chart counts, a chart.FetchError: an error checking
+// it, such as a cut-short signature, is the chart's.
+func unreachable(err error) bool {
+	var fe *chart.FetchError
+	if !errors.As(err, &fe) {
+		return false
+	}
+	var res *errcode.ErrorResponse
+	if errors.As(err, &res) {
+		switch code := res.StatusCode; {
+		case code == http.StatusUnauthorized, code == http.StatusForbidden,
+			code == http.StatusTooManyRequests, code >= 500:
+			return true
+		}
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Timeout() || !errors.Is(err, context.Canceled) && retryableGet(err)
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return opErr.Timeout() || !errors.Is(err, context.Canceled) && retryableGet(err)
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// pushCharts pushes charts to forge, retrying while the forge comes up.
+// A chart that fails doesn't keep the rest from being pushed: the errors
+// are joined. Once ctx is done, or the forge has no package registry, the
+// charts left aren't tried.
+func pushCharts(ctx context.Context, log *zap.SugaredLogger, forge chart.Forge, charts []*chart.Chart) error {
+	var errs []error
+	var stop error
+	for _, c := range charts {
+		if stop == nil {
+			stop = ctx.Err()
+		}
+		if stop != nil {
+			errs = append(errs, fmt.Errorf("chart %s: not pushed: %w", c.Name, stop))
+			continue
+		}
+		repo, err := forge.Repository(c.Name)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("chart %s: %w", c.Name, err))
+			continue
+		}
+		err = retryForge(ctx, log, c.Name, func() error {
+			desc, err := chart.Push(ctx, repo, c)
+			if err == nil {
+				log.Infow("pushed chart to the forge", "chart", c.Name, "version", c.Version,
+					"repository", forge.Host+"/"+forge.Owner+"/"+c.Name, "manifest", desc.Digest)
+			}
+			return err
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("chart %s: %w", c.Name, err))
+			if errors.Is(err, errNoRegistry) {
+				stop = errNoRegistry
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// errNoRegistry marks a forge whose package registry kept answering 404.
+var errNoRegistry = errors.New("the forge's package registry isn't there; are packages enabled?")
+
+// notFoundRetries bounds how many pushes in a row may get a 404. Right
+// after the forge comes up its org may not exist yet; well after, the
+// forge has no package registry.
+const notFoundRetries = 10
+
+// retryForge calls fn, which pushes the chart name, retrying errors the forge may stop returning:
+// connection errors, and a 404, a 429 or a 5xx from the registry, until
+// ctx is done. A 401 or a 403 is retried only authRetries times in a row,
+// as with pushes: right after the forge comes up its user may not exist
+// yet. A 404 is retried only notFoundRetries times in a row.
+func retryForge(ctx context.Context, log *zap.SugaredLogger, name string, fn func() error) error {
+	authFailures, notFound := 0, 0
+	var err error
+	for try := 1; try <= retries; try++ {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if err == nil {
+				return ctxErr
+			}
+			return fmt.Errorf("%w (last try: %w)", ctxErr, err)
+		}
+		if err = fn(); err == nil {
+			return nil
+		}
+		var res *errcode.ErrorResponse
+		switch {
+		case errors.As(err, &res):
+			switch code := res.StatusCode; {
+			case code == http.StatusUnauthorized || code == http.StatusForbidden:
+				notFound = 0
+				if authFailures++; authFailures >= authRetries {
+					return fmt.Errorf("%w (%d tries in a row; is the password right?)", err, authFailures)
+				}
+			case code == http.StatusNotFound:
+				authFailures = 0
+				if notFound++; notFound >= notFoundRetries {
+					return fmt.Errorf("%w: %w (%d tries in a row)", errNoRegistry, err, notFound)
+				}
+			case code == http.StatusTooManyRequests, code >= 500:
+				authFailures, notFound = 0, 0
+			default:
+				return err
+			}
+		case retryableNet(err):
+			authFailures, notFound = 0, 0
+		default:
+			return err
+		}
+		log.Warnw("chart push failed", "chart", name, "error", err, "try", try, "of", retries)
+		if try < retries {
+			select {
+			case <-ctx.Done():
+			case <-time.After(retryInterval):
+			}
+		}
+	}
+	return err
+}
+
+// retryableNet reports whether err is a network error a retry may fix: a
+// failed dial, read or write, or a connection the port-forward dropped,
+// such as the transport's "server closed idle connection". Not a TLS
+// verification failure, a cancellation or a timeout, which with
+// chart.PushTimeout is long already, nor a token realm that isn't a URL.
+func retryableNet(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, chart.ErrBadRealm) {
+		return false
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return !urlErr.Timeout() && retryableGet(err)
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && !opErr.Timeout() && retryableGet(err)
+}

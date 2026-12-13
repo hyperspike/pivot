@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
 
+	"hyperspike.io/pivot/internal/chart"
 	"hyperspike.io/pivot/internal/git"
 	"hyperspike.io/pivot/internal/kubernetes"
 	"hyperspike.io/pivot/internal/proxy"
@@ -40,10 +41,8 @@ var runCmd = &cobra.Command{
 		} else if !os.IsNotExist(err) {
 			log.Fatalw("failed to check for "+repoDir+"/", "error", err)
 		}
-		r, err := git.CreateRepo(ctx, log, repoDir, versionsFromFlags())
-		if err != nil {
-			log.Fatalw("failed to create the "+repoDir+" repo"+removeHint(repoDir), "error", err)
-		}
+		// Checked before the repo is made and the charts are pulled, so a
+		// mistake the user can fix right away is reported right away.
 		dryRun := viper.GetBool("PIVOT_DRY_RUN")
 		k8s, err := kubernetes.NewK8s(ctx, log,
 			viper.GetString("PIVOT_CONTEXT"), viper.GetString("PIVOT_NAMESPACE"), dryRun)
@@ -53,6 +52,28 @@ var runCmd = &cobra.Command{
 		pass, err := readPassword(cmd.Flag("password-file").Value.String())
 		if err != nil {
 			log.Fatalw("failed to read password", "error", err)
+		}
+		r, err := git.CreateRepo(ctx, log, repoDir, versionsFromFlags())
+		if err != nil {
+			log.Fatalw("failed to create the "+repoDir+" repo"+removeHint(repoDir), "error", err)
+		}
+		// Pulled and checked before anything is installed, so a chart
+		// that fails its check stops pivot before it changes the
+		// cluster. They're pushed to the forge once it's up (#164). A
+		// registry that can't be reached is only a warning, and a dry
+		// run only warns and gets less time, so it still works without
+		// the registries.
+		pullTimeout := chartPullTimeout
+		if dryRun {
+			pullTimeout = dryRunChartPullTimeout
+		}
+		pullCtx, cancelPull := context.WithTimeout(ctx, pullTimeout)
+		charts, err := pullCharts(pullCtx, log, r.Versions)
+		cancelPull()
+		if err != nil && dryRun {
+			log.Warnw("dry run: failed to pull the components' charts", "error", err)
+		} else if err != nil {
+			log.Fatalw("failed to pull the components' charts"+removeHint(repoDir), "error", err)
 		}
 		readerPass, err := randString(32)
 		if err != nil {
@@ -215,6 +236,26 @@ var runCmd = &cobra.Command{
 			if err := pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) }); err != nil {
 				log.Fatalw("failed to push the infra repo to Gitea", "error", err)
 			}
+			// After the infra push, which waits for forge-operator to
+			// create the user and the org the charts belong to.
+			forge := chart.Forge{
+				Host:     "localhost:3000",
+				Owner:    kubernetes.ChartsOwner,
+				Client:   client,
+				Username: user,
+				Password: pass,
+			}
+			// Only a warning: nothing installs from the charts yet, and
+			// stopping here would leave the infra repo pushed but never
+			// handed to Argo CD, which pivot run can't resume.
+			pushCtx, cancelPush := context.WithTimeout(ctx, chartPushTimeout)
+			err = pushCharts(pushCtx, log, forge, charts)
+			cancelPush()
+			if err != nil {
+				log.Warnw("failed to push the components' charts to Gitea's package registry", "error", err)
+			}
+		} else {
+			log.Infow("dry run: no Gitea to push the components' charts to", "charts", len(charts))
 		}
 
 		if dryRun {
@@ -264,6 +305,19 @@ func removeHint(dir string) string {
 	}
 	return "; remove " + dir + "/ before running again"
 }
+
+// chartPullTimeout bounds pulling the components' charts, so that a
+// registry that never answers can't hang pivot run.
+const chartPullTimeout = 5 * time.Minute
+
+// dryRunChartPullTimeout is chartPullTimeout for a dry run, which only
+// warns if the pull fails, so a network that drops traffic to the
+// registries doesn't hold it up for long.
+const dryRunChartPullTimeout = 30 * time.Second
+
+// chartPushTimeout bounds pushing the charts to the forge, so a registry
+// that keeps failing can't hold up the handoff to Argo CD.
+const chartPushTimeout = 10 * time.Minute
 
 // retries and retryInterval bound how long pivot waits for Gitea, first
 // for its health check and then for each push.

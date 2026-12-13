@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
@@ -26,7 +27,6 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
-	"oras.land/oras-go/v2/registry/remote/retry"
 	"sigs.k8s.io/yaml"
 )
 
@@ -95,8 +95,9 @@ func upstream(src Source) (*remote.Repository, error) {
 	}
 	// Anonymous: every chart pivot installs is public. auth.Client still
 	// does the registry's token exchange, which ghcr.io and quay.io need
-	// even for public repositories.
-	repo.Client = &auth.Client{Client: retry.DefaultClient, Cache: auth.NewCache()}
+	// even for public repositories. Not retry.DefaultClient: pivot run
+	// retries a failed pull itself, and the two would multiply.
+	repo.Client = &auth.Client{Client: http.DefaultClient, Cache: auth.NewCache()}
 	return repo, nil
 }
 
@@ -142,12 +143,9 @@ func pull(ctx context.Context, target oras.ReadOnlyTarget, src Source, version s
 		}
 	}
 
-	// Helm tags a chart with its version, with "+" (not allowed in a tag)
-	// replaced by "_".
-	tag := strings.ReplaceAll(version, "+", "_")
-	desc, raw, err := oras.FetchBytes(ctx, target, tag, oras.FetchBytesOptions{MaxBytes: maxManifestSize})
+	desc, raw, err := oras.FetchBytes(ctx, target, Tag(version), oras.FetchBytesOptions{MaxBytes: maxManifestSize})
 	if err != nil {
-		return nil, fmt.Errorf("chart %s: fetching the manifest: %w", name, err)
+		return nil, fmt.Errorf("chart %s: fetching the manifest: %w", name, &FetchError{Err: err})
 	}
 	if desc.MediaType != ocispec.MediaTypeImageManifest {
 		return nil, fmt.Errorf("chart %s: manifest media type is %q, not an OCI image manifest", name, desc.MediaType)
@@ -290,13 +288,21 @@ func chartYAML(archive []byte) (metadata, error) {
 // must be signed.
 var ErrUnsigned = errors.New("the chart has no provenance file, and it must be signed")
 
+// FetchError is an error fetching from a chart's registry, such as a
+// dropped connection or a 404, as opposed to an error checking what was
+// fetched. Only a FetchError can mean the registry couldn't be reached.
+type FetchError struct{ Err error }
+
+func (e *FetchError) Error() string { return e.Err.Error() }
+func (e *FetchError) Unwrap() error { return e.Err }
+
 func fetch(ctx context.Context, f content.Fetcher, d ocispec.Descriptor, limit int64) ([]byte, error) {
 	if d.Size < 0 || d.Size > limit {
 		return nil, fmt.Errorf("%s is %d bytes, more than the %d allowed", d.Digest, d.Size, limit)
 	}
 	b, err := content.FetchAll(ctx, f, d)
 	if err != nil {
-		return nil, err
+		return nil, &FetchError{Err: err}
 	}
 	return bytes.Clone(b), nil
 }

@@ -31,6 +31,8 @@ type Spool struct {
 	// CABundle is the PEM CA bundle used to verify the remote's TLS
 	// certificate when pushing. When empty the system roots are used.
 	CABundle []byte
+	// Versions are the component releases the repo installs, resolved.
+	Versions Versions
 	// signKey signs every commit; see newSigningKey.
 	signKey *openpgp.Entity
 	ctx     context.Context
@@ -81,11 +83,12 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 		return nil, err
 	}
 	s := &Spool{
-		Path:    path,
-		Repo:    repo,
-		signKey: key,
-		ctx:     ctx,
-		log:     log,
+		Path:     path,
+		Repo:     repo,
+		Versions: v,
+		signKey:  key,
+		ctx:      ctx,
+		log:      log,
 	}
 	if err = s.readme(v); err != nil {
 		return nil, err
