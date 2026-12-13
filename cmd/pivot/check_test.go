@@ -138,6 +138,62 @@ func TestCheckRepo(t *testing.T) {
 	}
 }
 
+// TestCheckRepoMerge checks that commits reachable only through a local
+// merge's second parent count, and that a branch pushed to its own copy on
+// Gitea doesn't.
+func TestCheckRepoMerge(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := gogit.PlainInitWithOptions(dir, &gogit.PlainInitOptions{
+		InitOptions: gogit.InitOptions{DefaultBranch: plumbing.Main},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := commit(t, repo, dir, "base")
+	setRemote := func(branch string, h plumbing.Hash) {
+		t.Helper()
+		ref := plumbing.NewHashReference(plumbing.NewRemoteReferenceName("local", branch), h)
+		if err := repo.Storer.SetReference(ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRemote("main", base)
+	w, err := repo.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := plumbing.NewBranchReferenceName("feature")
+	if err := w.Checkout(&gogit.CheckoutOptions{Branch: feature, Create: true}); err != nil {
+		t.Fatal(err)
+	}
+	side := commit(t, repo, dir, "side")
+	// On its own branch, pushed to Gitea's copy of it: nothing to report.
+	setRemote("feature", side)
+	if c := checkRepo(dir); c.Outcome != kubernetes.Pass {
+		t.Errorf("branch pushed: %s %q, want pass", c.Outcome, c.Detail)
+	}
+	// Back on main, merge it locally without pushing: the merge's first
+	// parent is on local/main, but the side commit only reaches it through
+	// the second.
+	if err := w.Checkout(&gogit.CheckoutOptions{Branch: plumbing.NewBranchReferenceName("main")}); err != nil {
+		t.Fatal(err)
+	}
+	author := &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()}
+	merge, err := w.Commit("merge", &gogit.CommitOptions{Author: author, AllowEmptyCommits: true,
+		Parents: []plumbing.Hash{base, side}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Storer.RemoveReference(plumbing.NewRemoteReferenceName("local", "feature")); err != nil {
+		t.Fatal(err)
+	}
+	c := checkRepo(dir)
+	if c.Outcome != kubernetes.Warn || !strings.Contains(c.Detail, "2 commit(s)") ||
+		!strings.Contains(c.Detail, side.String()[:7]) || !strings.Contains(c.Detail, merge.String()[:7]) {
+		t.Errorf("local merge: %s %q, want both the merge and its side commit", c.Outcome, c.Detail)
+	}
+}
+
 func TestPrintChecks(t *testing.T) {
 	checks := []kubernetes.Check{
 		{Name: "cluster-admin", Outcome: kubernetes.Pass, Detail: "allowed"},

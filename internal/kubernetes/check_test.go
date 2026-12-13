@@ -279,6 +279,16 @@ func TestApplicationProgressing(t *testing.T) {
 	if c := application(app); c.Outcome != Warn {
 		t.Errorf("out of sync but healthy: %s %q, want warn", c.Outcome, c.Detail)
 	}
+	status := app.Object[STATUS].(map[string]interface{})
+	status["conditions"] = []interface{}{cond("SharedResourceWarning", "", "shared with another app")}
+	if c := application(app); c.Outcome != Warn || !strings.Contains(c.Detail, "shared with another app") {
+		t.Errorf("settling with a warning condition: %s %q, want warn", c.Outcome, c.Detail)
+	}
+	status["conditions"] = []interface{}{cond("ComparisonError", "", "can't compare")}
+	if c := application(app); c.Outcome != Fail {
+		t.Errorf("settling with an error condition: %s %q, want fail", c.Outcome, c.Detail)
+	}
+	delete(status, "conditions")
 	app.Object[STATUS].(map[string]interface{})["operationState"] = map[string]interface{}{
 		"phase": "Failed", "message": "one or more objects failed to apply",
 	}
