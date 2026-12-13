@@ -121,6 +121,19 @@ func TestAllowInProject(t *testing.T) {
 	if !strings.Contains(string(core), "  - group: \"\"\n    kind: PersistentVolume\n") {
 		t.Errorf("core kind:\n%s", core)
 	}
+	// A glob destination on the in-cluster server covers a namespace; one
+	// on another cluster doesn't.
+	globbed := strings.Replace(string(in), "  - namespace: argocd\n    server: https://kubernetes.default.svc\n",
+		"  - namespace: argocd\n    server: https://kubernetes.default.svc\n"+
+			"  - namespace: team-*\n    server: https://kubernetes.default.svc\n"+
+			"  - namespace: remote-*\n    server: https://remote.example.com\n", 1)
+	_, added, err = AllowInProject([]byte(globbed), "pivot", Allowed{Namespaces: []string{"team-a", "remote-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(added.Namespaces) != 1 || added.Namespaces[0] != "remote-a" {
+		t.Errorf("globs: added %+v, want only remote-a", added)
+	}
 	if _, _, err := AllowInProject(in, "other", Allowed{}); err == nil {
 		t.Error("a missing AppProject should be an error")
 	}

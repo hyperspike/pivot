@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-git/go-git/v5/plumbing"
 	"go.uber.org/zap"
 
 	"hyperspike.io/pivot/internal/chart"
@@ -57,8 +58,8 @@ func digestOf(t *testing.T, c *chart.Chart) string {
 
 // upgradeRepo makes an infra repo in a temporary directory, as pivot run
 // would, with every component but Argo CD pinned to the chart the stubbed
-// pull returns, so only Argo CD has an upgrade. It returns the repo's
-// directory.
+// pull returns, so only Argo CD has an upgrade, from v3.5.0 by its README.
+// It returns the repo's directory.
 func upgradeRepo(t *testing.T) string {
 	t.Helper()
 	log := zap.NewNop().Sugar()
@@ -110,6 +111,15 @@ func upgradeRepo(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	readme, err := repo.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, ok := git.SetReadmeVersion(readme, componentRepos[chart.ArgoCD], "v3.5.0")
+	if !ok {
+		t.Fatal("no Argo CD in the README")
+	}
+	files["README.md"] = readme
 	if err := repo.Commit("as pivot run leaves it", files); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +137,7 @@ func TestUpgradeDryRun(t *testing.T) {
 	}
 	for _, want := range []string{
 		"cert-manager: up to date",
-		"argo-cd: v3.6.4 → v3.6.4 (chart 2.0.0); " +
+		"argo-cd: v3.5.0 → v3.6.4 (chart 2.0.0); " +
 			"the pivot AppProject now allows PriorityClass.scheduling.k8s.io, argocd-extra",
 		"Dry run: nothing pushed or committed.",
 		// The repo's values differ from pivot's.
@@ -196,6 +206,78 @@ func TestUpgradeRefusesDowngradeAndDirtyRepo(t *testing.T) {
 	}
 }
 
+// TestUpgradeSameRelease checks that a chart at the release pivot pins, but
+// not pivot's chart, is only replaced when the component is named.
+func TestUpgradeSameRelease(t *testing.T) {
+	dir := upgradeRepo(t)
+	repo, err := git.OpenRepo(context.Background(), zap.NewNop().Sugar(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, err := repo.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, _ := git.SetReadmeVersion(readme, componentRepos[chart.ArgoCD], "v3.6.4")
+	if err := repo.Commit("Argo CD's chart, pushed by hand", map[string][]byte{"README.md": same}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err = upgrade(context.Background(), zap.NewNop().Sugar(), &out, upgradeOptions{dir: dir, dryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "argo-cd: the repo has v3.6.4, as this pivot does, but another chart") ||
+		!strings.Contains(out.String(), "Nothing to upgrade.") {
+		t.Errorf("same release, unnamed:\n%s", out.String())
+	}
+	out.Reset()
+	if err := upgrade(context.Background(), zap.NewNop().Sugar(), &out, upgradeOptions{
+		dir: dir, dryRun: true, components: []string{"argocd"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "argo-cd: v3.6.4 → v3.6.4 (chart 2.0.0)") {
+		t.Errorf("same release, named:\n%s", out.String())
+	}
+}
+
+// TestUpgradeRefusesStaleMain checks that pivot upgrade only starts from
+// main, and only when main has what the forge's has.
+func TestUpgradeRefusesStaleMain(t *testing.T) {
+	dir := upgradeRepo(t)
+	repo, err := git.OpenRepo(context.Background(), zap.NewNop().Sugar(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.NewBranch("elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	err = upgrade(context.Background(), zap.NewNop().Sugar(), &bytes.Buffer{}, upgradeOptions{dir: dir, dryRun: true})
+	if !errors.Is(err, git.ErrNotOnMain) {
+		t.Errorf("on another branch: %v", err)
+	}
+	// A commit the forge merged that main hasn't pulled.
+	if err := repo.Commit("merged in the forge", map[string][]byte{"x": []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := repo.Repo.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := plumbing.NewHashReference(plumbing.NewRemoteReferenceName(localRemote, "main"), head.Hash())
+	if err := repo.Repo.Storer.SetReference(ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CheckoutMain(); err != nil {
+		t.Fatal(err)
+	}
+	err = upgrade(context.Background(), zap.NewNop().Sugar(), &bytes.Buffer{}, upgradeOptions{dir: dir, dryRun: true})
+	if !errors.Is(err, git.ErrBehind) || !strings.Contains(err.Error(), "pull local main") {
+		t.Errorf("behind the forge: %v", err)
+	}
+}
+
 func TestUpgradeRefusesExistingBranchFirst(t *testing.T) {
 	dir := upgradeRepo(t)
 	repo, err := git.OpenRepo(context.Background(), zap.NewNop().Sugar(), dir)
@@ -203,6 +285,9 @@ func TestUpgradeRefusesExistingBranchFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := repo.NewBranch("taken"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CheckoutMain(); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -260,27 +345,40 @@ func TestCommitUpgrades(t *testing.T) {
 	if err := commitUpgrades(repo, "pivot-upgrade", plan); err != nil {
 		t.Fatal(err)
 	}
-	after, err := repo.ReadFile(git.InitFile)
+	// It leaves main checked out, as it found it.
+	head, err := repo.Repo.Head()
+	if err != nil || head.Name().Short() != "main" {
+		t.Fatalf("HEAD %v %v, want main", head, err)
+	}
+	branch, err := repo.Repo.Reference(plumbing.NewBranchReferenceName("pivot-upgrade"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	c, err := repo.Repo.CommitObject(branch.Hash())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileAt := func(name string) []byte {
+		t.Helper()
+		f, err := c.File(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := f.Contents()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []byte(content)
+	}
+	after := fileAt(git.InitFile)
 	if got, _ := git.ChartElements(after, kubernetes.ChartsAppSet); got[0].Digest != next {
 		t.Errorf("digest %s, want %s", got[0].Digest, next)
 	}
 	if !strings.Contains(string(after), "kind: PriorityClass") {
 		t.Error("the AppProject doesn't allow PriorityClass")
 	}
-	readme, _ := repo.ReadFile("README.md")
-	if v, _ := git.ReadmeVersion(readme, componentRepos[chart.ArgoCD]); v != "v3.7.0" {
+	if v, _ := git.ReadmeVersion(fileAt("README.md"), componentRepos[chart.ArgoCD]); v != "v3.7.0" {
 		t.Errorf("README says %s", v)
-	}
-	head, err := repo.Repo.Head()
-	if err != nil || head.Name().Short() != "pivot-upgrade" {
-		t.Fatalf("HEAD %v %v", head, err)
-	}
-	c, err := repo.Repo.CommitObject(head.Hash())
-	if err != nil {
-		t.Fatal(err)
 	}
 	if !strings.HasPrefix(c.Message, "Upgrade argo-cd to v3.7.0\n") || !strings.Contains(c.Message, next) ||
 		!strings.Contains(c.Message, "PriorityClass") {
@@ -313,5 +411,15 @@ func TestDrifted(t *testing.T) {
 	}
 	if drifted(argo, withSettings) {
 		t.Error("Argo CD's values with pivot's settings drifted")
+	}
+}
+
+func TestDescribeAllow(t *testing.T) {
+	got := describeAllow(git.Allowed{
+		Kinds:      []git.GroupKind{{Kind: "PersistentVolume"}, {Group: "scheduling.k8s.io", Kind: "PriorityClass"}},
+		Namespaces: []string{"extra"},
+	})
+	if want := "; the pivot AppProject now allows PersistentVolume, PriorityClass.scheduling.k8s.io, extra"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

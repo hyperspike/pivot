@@ -20,7 +20,7 @@ Read the component's release notes first, and upgrade one component per pull req
 
 ### With `pivot upgrade`
 
-Install the newer pivot, then run `pivot upgrade` from the directory that holds `infra/`, with the same `--context`, `-n` and `-u` you bootstrapped with:
+Install the newer pivot. Check out `main` in `infra/` and pull what Gitea has merged (`pivot proxy &`, then `git -C infra pull local main`). Then run `pivot upgrade` from the directory that holds `infra/`, with the same `--context`, `-n` and `-u` you bootstrapped with:
 
 ```text
 $ pivot upgrade --dry-run
@@ -38,12 +38,14 @@ For each component named, or every component if none is, it:
 
 1. pulls the chart this pivot pins and checks it against the pinned digest and the publisher's signature, as `pivot run` does
 2. renders it with the repo's `<component>/values.yaml`, for the cluster's Kubernetes version and APIs, so a chart that needs different values fails now and not in Argo CD
-3. pushes it to the `infra` org's registry through a port-forward, as the admin user. The password comes from `--password-file` or `PIVOT_PASSWD`, or else from the cluster, as `pivot password` reads it.
+3. pushes it to the `infra` org's registry through a port-forward on a free local port, so a running `pivot proxy` doesn't get in the way, as the admin user. The password comes from `--password-file` or `PIVOT_PASSWD`, or else from the cluster, as `pivot password` reads it.
 4. on a new branch (`--branch`, default `pivot-upgrade`), commits a change per component: the new digest in the `charts` ApplicationSet, any cluster-scoped kinds or namespaces the new chart needs added to the `pivot` AppProject, and the version in `README.md`
 
 Nothing changes in the cluster until you merge, since Argo CD pulls each chart by the digest in git. Push the branch and merge it through a pull request as in step 4 of [By hand](#by-hand).
 
-It skips components that are already up to date. It also skips a component when the repo's `README.md` lists a newer release than this pivot pins, so an older pivot doesn't downgrade it. `--dry-run` reports what would change, and doesn't push or commit. It needs no cluster, and renders for the Kubernetes version a dry `pivot run` uses.
+It refuses to start unless `infra/` has nothing uncommitted and is on a `main` that has every commit `local/main` has, as of the last fetch, so the branch starts from what Gitea merged. When it's done, or if it fails, it checks `main` out again.
+
+It skips components that are already up to date. It also skips a component when the repo's `README.md` lists a newer release than this pivot pins, so an older pivot doesn't downgrade it. When the README lists the same release but the repo pins another chart, such as one you pushed by hand, it can't tell which chart is newer, so it only replaces it when you name the component. `--dry-run` reports what would change, and doesn't push or commit. It needs no cluster, and renders for the Kubernetes version a dry `pivot run` uses.
 
 What it leaves to you:
 

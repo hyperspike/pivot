@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -101,6 +102,61 @@ func (s *Spool) NewBranch(branch string) error {
 		return err
 	}
 	return w.Checkout(&git.CheckoutOptions{Hash: head.Hash(), Branch: name, Create: true, Keep: true})
+}
+
+// ErrNotOnMain is returned by OnMain when HEAD isn't the main branch.
+var ErrNotOnMain = errors.New("HEAD isn't the main branch")
+
+// ErrBehind is returned by OnMain when main lacks commits remote's main has.
+var ErrBehind = errors.New("main is behind the forge's")
+
+// OnMain returns an error unless HEAD is the main branch and has every
+// commit remote's main has, as far as the last fetch knows, so a branch
+// made from it starts from what the forge has merged.
+func (s *Spool) OnMain(remote string) error {
+	head, err := s.Repo.Head()
+	if err != nil {
+		return err
+	}
+	if head.Name() != plumbing.NewBranchReferenceName(plumbing.Main.Short()) {
+		return fmt.Errorf("%w: it's %s", ErrNotOnMain, head.Name().Short())
+	}
+	ref, err := s.Repo.Reference(plumbing.NewRemoteReferenceName(remote, plumbing.Main.Short()), true)
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if ref.Hash() == head.Hash() {
+		return nil
+	}
+	theirs, err := s.Repo.CommitObject(ref.Hash())
+	if err != nil {
+		return err
+	}
+	ours, err := s.Repo.CommitObject(head.Hash())
+	if err != nil {
+		return err
+	}
+	ok, err := theirs.IsAncestor(ours)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: %s/main has commits main doesn't", ErrBehind, remote)
+	}
+	return nil
+}
+
+// CheckoutMain checks out the main branch, discarding any change pivot
+// upgrade left in the worktree.
+func (s *Spool) CheckoutMain() error {
+	w, err := s.Repo.Worktree()
+	if err != nil {
+		return err
+	}
+	return w.Checkout(&git.CheckoutOptions{Branch: plumbing.NewBranchReferenceName(plumbing.Main.Short()), Force: true})
 }
 
 // ReadFile returns the content of file, a path in the repo.
@@ -271,21 +327,30 @@ func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
 	if err != nil {
 		return added, err
 	}
-	server := "https://kubernetes.default.svc"
-	haveNS := map[string]bool{}
+	// Only the in-cluster destinations cover the namespaces pivot's
+	// charts go in, and Argo CD matches their namespaces as globs.
+	var patterns []string
 	for _, e := range dests.Content() {
 		el := kyaml.NewRNode(e)
-		if s := field(el, "server"); s != "" {
-			server = s
-		}
-		haveNS[field(el, "namespace")] = true
-	}
-	for _, ns := range want.Namespaces {
-		if haveNS[ns] || haveNS["*"] {
+		if !inCluster(field(el, "server"), field(el, "name")) {
 			continue
 		}
-		haveNS[ns] = true
-		el, err := orderedMap("namespace", ns, "server", server)
+		patterns = append(patterns, field(el, "namespace"))
+	}
+	covered := func(ns string) bool {
+		for _, p := range patterns {
+			if ok, err := path.Match(p, ns); err == nil && ok {
+				return true
+			}
+		}
+		return false
+	}
+	for _, ns := range want.Namespaces {
+		if covered(ns) {
+			continue
+		}
+		patterns = append(patterns, ns)
+		el, err := orderedMap("namespace", ns, "server", inClusterServer)
 		if err != nil {
 			return added, err
 		}
@@ -295,6 +360,15 @@ func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
 		added.Namespaces = append(added.Namespaces, ns)
 	}
 	return added, nil
+}
+
+// inClusterServer is the server Argo CD names its own cluster by.
+const inClusterServer = "https://kubernetes.default.svc"
+
+// inCluster reports whether an AppProject destination, by its server or
+// name, is Argo CD's own cluster.
+func inCluster(server, name string) bool {
+	return server == inClusterServer || server == "*" || server == "" && (name == "in-cluster" || name == "*")
 }
 
 // orderedMap returns a map of string fields, from key, value pairs, in

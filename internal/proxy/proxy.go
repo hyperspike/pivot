@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -124,7 +125,7 @@ func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 		time.Sleep(5 * time.Second)
 		if tries > 60 {
 			f.log.Errorw("Pod not running", "pod", pod)
-			return resp.Error()
+			return fmt.Errorf("pod %s/%s is %s, not Running", namespace, name, pod.Status.Phase)
 		}
 	}
 	// POST /api/v1/namespaces/<namespace>/pods/gitea-0/portforward

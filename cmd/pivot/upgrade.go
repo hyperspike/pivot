@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -40,6 +41,13 @@ It never changes what's running. Pushing a chart changes nothing, since Argo
 CD pulls charts by the digest in git. Review the branch, push it, and merge it
 through a pull request; Argo CD rolls it out once it's merged.
 
+It works from main, which must have everything the forge's main has, as of
+the last fetch: pull it first. When it's done, main is checked out again.
+
+A component whose README lists the release this pivot pins, but whose chart
+differs, is only upgraded when it's named: pivot can't tell which chart is
+newer.
+
 --dry-run only reports what would change: it doesn't push or commit, and
 renders for Kubernetes ` + kubernetes.DryRunKubeVersion + ` without asking the cluster.`,
 	Run: func(cmd *cobra.Command, args []string) {
@@ -72,6 +80,9 @@ type upgradeOptions struct {
 	user         string
 	passwordFile string
 }
+
+// localRemote is the infra repo's remote for the forge, as pivot run adds it.
+const localRemote = "local"
 
 // componentRepos are the GitHub repos the components are released from, as
 // the infra repo's README links them.
@@ -113,15 +124,8 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 	if err != nil {
 		return err
 	}
-	if err := repo.Clean(); err != nil {
-		return fmt.Errorf("%w; commit or stash them first", err)
-	}
-	// Before anything is pulled or pushed, so a branch that's there
-	// already costs nothing.
-	if !o.dryRun {
-		if err := repo.CanBranch(o.branch); err != nil {
-			return branchError(err)
-		}
+	if err := readyToUpgrade(repo, o); err != nil {
+		return err
 	}
 	initYAML, err := repo.ReadFile(git.InitFile)
 	if err != nil {
@@ -165,7 +169,13 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 		return fmt.Errorf("pulling the charts: %w", err)
 	}
 
-	plan, err := planUpgrades(out, charts, byPath, readme)
+	named := map[string]bool{}
+	if len(o.components) > 0 {
+		for _, name := range wanted {
+			named[name] = true
+		}
+	}
+	plan, err := planUpgrades(out, charts, byPath, readme, named)
 	if err != nil {
 		return err
 	}
@@ -242,11 +252,37 @@ Argo CD syncs init first, which updates the charts ApplicationSet, then each com
 	return nil
 }
 
+// readyToUpgrade returns an error unless repo can take an upgrade: it has
+// nothing uncommitted, is on a main with what the forge's main has, and,
+// unless it's a dry run, has no branch o.branch yet. It runs before
+// anything is pulled or pushed, so a refusal costs nothing.
+func readyToUpgrade(repo *git.Spool, o upgradeOptions) error {
+	if err := repo.Clean(); err != nil {
+		return fmt.Errorf("%w; commit or stash them first", err)
+	}
+	// The branch starts from HEAD, so HEAD must be what the forge merged.
+	switch err := repo.OnMain(localRemote); {
+	case errors.Is(err, git.ErrNotOnMain):
+		return fmt.Errorf("%w; check out main first, then pull it from the forge", err)
+	case errors.Is(err, git.ErrBehind):
+		return fmt.Errorf("%w; pull it first, with pivot proxy running: git -C %s pull local main", err, o.dir)
+	case err != nil:
+		return err
+	}
+	if !o.dryRun {
+		if err := repo.CanBranch(o.branch); err != nil {
+			return branchError(err)
+		}
+	}
+	return nil
+}
+
 // planUpgrades returns the components whose pulled chart differs from the
 // one the repo pins, by its charts ApplicationSet's elements, byPath, and
-// reports those it leaves: up to date, or newer in the repo's README.
+// reports those it leaves: up to date, newer in the repo's README, or at
+// the same release but with another chart, unless named on the command line.
 func planUpgrades(out io.Writer, charts map[string]*chart.Chart, byPath map[string]git.ChartElement,
-	readme []byte) ([]*plannedUpgrade, error) {
+	readme []byte, named map[string]bool) ([]*plannedUpgrade, error) {
 	var plan []*plannedUpgrade
 	for _, name := range componentNames(charts) {
 		c, r := charts[name], chart.Releases[name]
@@ -263,6 +299,13 @@ func planUpgrades(out io.Writer, charts map[string]*chart.Chart, byPath map[stri
 		current, _ := git.ReadmeVersion(readme, componentRepos[name])
 		if newer(current, tag) {
 			printf(out, "%s: the repo has %s, newer than this pivot's %s; not downgraded\n", name, current, tag)
+			continue
+		}
+		// The same release with another chart: either could be the newer
+		// chart, as when one was pushed by hand, so only on request.
+		if current != "" && sameRelease(current, tag) && !named[name] {
+			printf(out, "%s: the repo has %s, as this pivot does, but another chart than its %s; "+
+				"name %s to replace it with this pivot's\n", name, current, c.Version, name)
 			continue
 		}
 		plan = append(plan, &plannedUpgrade{
@@ -337,7 +380,11 @@ func describeAllow(a git.Allowed) string {
 	}
 	var parts []string
 	for _, gk := range a.Kinds {
-		parts = append(parts, gk.Kind+"."+gk.Group)
+		kind := gk.Kind
+		if gk.Group != "" {
+			kind += "." + gk.Group
+		}
+		parts = append(parts, kind)
 	}
 	parts = append(parts, a.Namespaces...)
 	return "; the pivot AppProject now allows " + strings.Join(parts, ", ")
@@ -354,7 +401,10 @@ func drifted(r chart.Release, committed []byte) bool {
 	if bytes.Equal(committed, base) {
 		return false
 	}
-	prefix := bytes.Join([][]byte{bytes.TrimRight(base, "\n"), []byte(chart.SettingsComment)}, []byte("\n\n"))
+	prefix, err := r.SettingsPrefix()
+	if err != nil {
+		return true
+	}
 	return !bytes.HasPrefix(committed, prefix)
 }
 
@@ -378,19 +428,28 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 	if err != nil {
 		return err
 	}
+	// A free port, not 3000, which pivot proxy may be holding.
+	port, err := freePort()
+	if err != nil {
+		return err
+	}
+	host := fmt.Sprintf("localhost:%d", port)
 	forwardErr := make(chan error, 1)
-	go func() { forwardErr <- forwarder.ForwardPorts("", k8s.Namespace(), "") }()
+	go func() { forwardErr <- forwarder.ForwardPorts("", k8s.Namespace(), fmt.Sprintf("%d:3000", port)) }()
 	defer close(forwarder.StopChannel)
 	select {
 	case err := <-forwardErr:
+		if err == nil {
+			err = errors.New("it ended before it was ready")
+		}
 		return fmt.Errorf("forwarding a port to Gitea: %w", err)
 	case <-forwarder.ReadyChannel:
 	}
-	if err := waitHealthy(client, "https://localhost:3000/api/healthz"); err != nil {
+	if err := waitHealthy(client, "https://"+host+"/api/healthz"); err != nil {
 		return fmt.Errorf("gitea isn't healthy: %w", err)
 	}
 	forge := chart.Forge{
-		Host:     "localhost:3000",
+		Host:     host,
 		Owner:    kubernetes.ChartsOwner,
 		Client:   client,
 		Username: o.user,
@@ -406,6 +465,16 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 		return fmt.Errorf("pushing the charts to the forge; nothing is committed: %w", err)
 	}
 	return nil
+}
+
+// freePort returns a local port nothing is listening on.
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, fmt.Errorf("finding a free port: %w", err)
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
 // upgradePassword is the admin's password: from passwordFile ("-" for
@@ -424,11 +493,17 @@ func upgradePassword(k8s *kubernetes.K8s, passwordFile, user string) (string, er
 }
 
 // commitUpgrades commits each upgrade to a new branch: its digest, what the
-// AppProject must allow for it, and its version in the README.
-func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade) error {
+// AppProject must allow for it, and its version in the README. It checks
+// main out again when it's done, or fails.
+func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade) (err error) {
 	if err := repo.NewBranch(branch); err != nil {
 		return branchError(err)
 	}
+	defer func() {
+		if cerr := repo.CheckoutMain(); cerr != nil && err == nil {
+			err = fmt.Errorf("checking main out again: %w", cerr)
+		}
+	}()
 	for _, p := range plan {
 		initYAML, err := repo.ReadFile(git.InitFile)
 		if err != nil {
