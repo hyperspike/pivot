@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -54,8 +55,19 @@ func pinnedCharts(v git.Versions) (map[string]chart.Pin, []string) {
 	return pins, unpinned
 }
 
+// pullPinned pulls and checks a pinned chart; a variable so tests can
+// stand in for the upstream registries.
+var pullPinned = chart.PullPinned
+
+// pullTries bounds how many times pivot tries to fetch a chart from a
+// registry that doesn't answer, or answers with a 429 or a 5xx.
+const pullTries = 5
+
 // pullCharts pulls and checks the charts of the components v installs at
-// their pinned release, in name order.
+// their pinned release, in name order. A chart that fails its check is an
+// error. A chart whose registry can't be reached is only a warning and is
+// left out, since nothing installs from the charts yet (#164): an outage
+// at ghcr.io, or a network without it, shouldn't stop a bootstrap.
 func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]*chart.Chart, error) {
 	sources, err := chart.Sources()
 	if err != nil {
@@ -72,8 +84,24 @@ func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]
 	}
 	sort.Strings(names)
 	charts := make([]*chart.Chart, 0, len(names))
-	for _, name := range names {
-		c, err := chart.PullPinned(ctx, sources[name], pins[name])
+	for i, name := range names {
+		if ctx.Err() != nil {
+			log.Warnw("ran out of time pulling the components' charts, so these aren't pushed to the forge",
+				"components", names[i:], "error", ctx.Err())
+			break
+		}
+		src, ok := sources[name]
+		if !ok {
+			return nil, fmt.Errorf("chart %s is pinned but has no source", name)
+		}
+		c, err := pullWithRetry(ctx, log, name, func() (*chart.Chart, error) {
+			return pullPinned(ctx, src, pins[name])
+		})
+		if errors.Is(err, errUnreachable) {
+			log.Warnw("couldn't reach the chart's registry, so it isn't pushed to the forge",
+				"chart", name, "error", err)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -88,14 +116,76 @@ func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]
 	return charts, nil
 }
 
+// errUnreachable marks a chart pivot couldn't fetch from its registry, as
+// opposed to one that failed its check.
+var errUnreachable = errors.New("the chart's registry couldn't be reached")
+
+// pullWithRetry calls pull, retrying while the registry is unreachable,
+// up to pullTries times or until ctx is done. If the registry stays
+// unreachable the error wraps errUnreachable; any other error is returned
+// as it is.
+func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
+	pull func() (*chart.Chart, error)) (*chart.Chart, error) {
+	var err error
+	for try := 1; try <= pullTries; try++ {
+		var c *chart.Chart
+		if c, err = pull(); err == nil {
+			return c, nil
+		}
+		if !unreachable(err) {
+			return nil, err
+		}
+		if try == pullTries || ctx.Err() != nil {
+			break
+		}
+		log.Warnw("chart pull failed", "chart", name, "error", err, "try", try, "of", pullTries)
+		select {
+		case <-ctx.Done():
+		case <-time.After(retryInterval):
+		}
+	}
+	return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+}
+
+// unreachable reports whether err means a registry couldn't be reached or
+// is having trouble: a 429 or a 5xx, a network error, or running out of
+// time. Not a certificate that fails verification, which could be someone
+// in the middle, nor anything about the chart itself.
+func unreachable(err error) bool {
+	var res *errcode.ErrorResponse
+	if errors.As(err, &res) {
+		return res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Timeout() {
+		return true
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && retryableGet(err)
+}
+
 // pushCharts pushes charts to forge, retrying while the forge comes up.
+// A chart that fails doesn't keep the rest from being pushed: the errors
+// are joined. Once ctx is done, the charts left aren't tried.
 func pushCharts(ctx context.Context, log *zap.SugaredLogger, forge chart.Forge, charts []*chart.Chart) error {
+	var errs []error
 	for _, c := range charts {
+		if ctx.Err() != nil {
+			errs = append(errs, fmt.Errorf("chart %s: not pushed: %w", c.Name, ctx.Err()))
+			continue
+		}
 		repo, err := forge.Repository(c.Name)
 		if err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("chart %s: %w", c.Name, err))
+			continue
 		}
 		err = retryForge(log, func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			desc, err := chart.Push(ctx, repo, c)
 			if err == nil {
 				log.Infow("pushed chart to the forge", "chart", c.Name, "version", c.Version,
@@ -104,10 +194,10 @@ func pushCharts(ctx context.Context, log *zap.SugaredLogger, forge chart.Forge, 
 			return err
 		})
 		if err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("chart %s: %w", c.Name, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // retryForge calls fn, retrying errors the forge may stop returning:

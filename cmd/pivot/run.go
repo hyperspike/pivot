@@ -47,10 +47,16 @@ var runCmd = &cobra.Command{
 		}
 		// Pulled and checked before anything is installed, so a chart
 		// that fails its check stops pivot before it changes the
-		// cluster. They're pushed to the forge once it's up (#164). A dry
-		// run only warns, so it still works without the registries.
+		// cluster. They're pushed to the forge once it's up (#164). A
+		// registry that can't be reached is only a warning, and a dry
+		// run only warns and gets less time, so it still works without
+		// the registries.
 		dryRun := viper.GetBool("PIVOT_DRY_RUN")
-		pullCtx, cancelPull := context.WithTimeout(ctx, chartPullTimeout)
+		pullTimeout := chartPullTimeout
+		if dryRun {
+			pullTimeout = dryRunChartPullTimeout
+		}
+		pullCtx, cancelPull := context.WithTimeout(ctx, pullTimeout)
 		charts, err := pullCharts(pullCtx, log, r.Versions)
 		cancelPull()
 		if err != nil && dryRun {
@@ -240,7 +246,10 @@ var runCmd = &cobra.Command{
 			// Only a warning: nothing installs from the charts yet, and
 			// stopping here would leave the infra repo pushed but never
 			// handed to Argo CD, which pivot run can't resume.
-			if err := pushCharts(ctx, log, forge, charts); err != nil {
+			pushCtx, cancelPush := context.WithTimeout(ctx, chartPushTimeout)
+			err = pushCharts(pushCtx, log, forge, charts)
+			cancelPush()
+			if err != nil {
 				log.Warnw("failed to push the components' charts to Gitea's package registry", "error", err)
 			}
 		} else {
@@ -298,6 +307,15 @@ func removeHint(dir string) string {
 // chartPullTimeout bounds pulling the components' charts, so that a
 // registry that never answers can't hang pivot run.
 const chartPullTimeout = 5 * time.Minute
+
+// dryRunChartPullTimeout is chartPullTimeout for a dry run, which only
+// warns if the pull fails, so a network that drops traffic to the
+// registries doesn't hold it up for long.
+const dryRunChartPullTimeout = 30 * time.Second
+
+// chartPushTimeout bounds pushing the charts to the forge, so a registry
+// that keeps failing can't hold up the handoff to Argo CD.
+const chartPushTimeout = 10 * time.Minute
 
 // retries and retryInterval bound how long pivot waits for Gitea, first
 // for its health check and then for each push.
