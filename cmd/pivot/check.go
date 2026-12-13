@@ -157,16 +157,22 @@ func checkCharts(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K8
 		}
 	}
 	var cluster *chart.Cluster
+	noCluster := "no kubeconfig"
 	if k8s != nil {
 		if kubeVersion, apis, err := k8s.Server(); err == nil {
 			cluster = &chart.Cluster{KubeVersion: kubeVersion, APIVersions: apis}
+		} else {
+			noCluster = err.Error()
 		}
 	}
 	for _, name := range componentNames(charts) {
 		c := charts[name]
 		check := kubernetes.Check{Name: "chart " + name}
 		if cluster == nil {
-			check.Outcome, check.Detail = kubernetes.Pass, fmt.Sprintf("%s pulled and checked", c.Version)
+			// Without the cluster's version, its kubeVersion went unchecked.
+			check.Outcome = kubernetes.Warn
+			check.Detail = fmt.Sprintf("%s pulled and checked, but not rendered for the cluster: %s",
+				c.Version, noCluster)
 			out = append(out, check)
 			continue
 		}
@@ -208,25 +214,38 @@ func checkRepo(dir string) kubernetes.Check {
 	if err != nil {
 		return kubernetes.Check{Name: name, Outcome: kubernetes.Fail, Detail: err.Error()}
 	}
-	unpushed, err := unpushedCommits(repo, "local")
+	unpushed, known, err := unpushedCommits(repo, "local")
 	if err != nil {
 		return kubernetes.Check{Name: name, Outcome: kubernetes.Fail, Detail: err.Error()}
+	}
+	if !known {
+		return kubernetes.Check{Name: name, Outcome: kubernetes.Warn,
+			Detail: fmt.Sprintf("%d commit(s) on this branch, and no local/main: never pushed to or fetched from Gitea",
+				len(unpushed))}
 	}
 	if len(unpushed) == 0 {
 		return kubernetes.Check{Name: name, Outcome: kubernetes.Pass,
 			Detail: "nothing on this branch that local/main doesn't have, as of the last push or fetch"}
 	}
+	listed := unpushed
+	if len(listed) > maxListed {
+		listed = append(listed[:maxListed:maxListed], fmt.Sprintf("and %d more", len(unpushed)-maxListed))
+	}
 	return kubernetes.Check{Name: name, Outcome: kubernetes.Warn,
 		Detail: fmt.Sprintf("%d commit(s) on this branch that local/main doesn't have: %s",
-			len(unpushed), strings.Join(unpushed, "; "))}
+			len(unpushed), strings.Join(listed, "; "))}
 }
 
+// maxListed is how many unpushed commits checkRepo names.
+const maxListed = 5
+
 // unpushedCommits lists, newest first, the commits on HEAD that remote's
-// main doesn't have, as far as the last push or fetch knows.
-func unpushedCommits(repo *gogit.Repository, remote string) ([]string, error) {
+// main doesn't have, as far as the last push or fetch knows, and reports
+// whether remote's main is known at all.
+func unpushedCommits(repo *gogit.Repository, remote string) ([]string, bool, error) {
 	head, err := repo.Head()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var pushed plumbing.Hash
 	ref, err := repo.Reference(plumbing.NewRemoteReferenceName(remote, plumbing.Main.Short()), true)
@@ -235,7 +254,7 @@ func unpushedCommits(repo *gogit.Repository, remote string) ([]string, error) {
 		pushed = ref.Hash()
 	case errors.Is(err, plumbing.ErrReferenceNotFound):
 	default:
-		return nil, err
+		return nil, false, err
 	}
 	// Every commit main already has, so a branch merged and then pulled
 	// doesn't count.
@@ -243,15 +262,15 @@ func unpushedCommits(repo *gogit.Repository, remote string) ([]string, error) {
 	if !pushed.IsZero() {
 		iter, err := repo.Log(&gogit.LogOptions{From: pushed})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := iter.ForEach(func(c *object.Commit) error { have[c.Hash] = true; return nil }); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	iter, err := repo.Log(&gogit.LogOptions{From: head.Hash()})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var out []string
 	err = iter.ForEach(func(c *object.Commit) error {
@@ -262,7 +281,7 @@ func unpushedCommits(repo *gogit.Repository, remote string) ([]string, error) {
 		out = append(out, c.Hash.String()[:7]+" "+subject)
 		return nil
 	})
-	return out, err
+	return out, !pushed.IsZero(), err
 }
 
 // failed reports whether any check failed.

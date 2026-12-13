@@ -214,34 +214,36 @@ func (k *K8s) Health() []Check {
 	return append(out, k.checkApplications()...)
 }
 
-// get returns the object, or a Check that says why it couldn't.
-func (k *K8s) get(name string, gvr schema.GroupVersionResource, namespace, obj string) (*unstructured.Unstructured, *Check) {
+// get returns the object, or a Check that says why it couldn't, and
+// whether that's because it isn't there.
+func (k *K8s) get(name string, gvr schema.GroupVersionResource, namespace, obj string) (*unstructured.Unstructured, *Check, bool) {
 	var res dynamic.ResourceInterface = k.client.Resource(gvr)
 	if namespace != "" {
 		res = k.client.Resource(gvr).Namespace(namespace)
 	}
 	o, err := res.Get(k.ctx, obj, metav1.GetOptions{})
 	if err == nil {
-		return o, nil
+		return o, nil, false
 	}
 	where := obj
 	if namespace != "" {
 		where = namespace + "/" + obj
 	}
 	var c Check
-	if apierrors.IsNotFound(err) {
+	notFound := apierrors.IsNotFound(err)
+	if notFound {
 		c = fail(name, "%s not found", where)
 	} else {
 		c = fail(name, "can't read %s: %v", where, err)
 	}
-	return nil, &c
+	return nil, &c, notFound
 }
 
 // checkExists checks that an object exists. If missing is set, an object
 // that isn't there is only a warning, for that reason.
 func (k *K8s) checkExists(name string, gvr schema.GroupVersionResource, namespace, obj, missing string) Check {
-	if _, c := k.get(name, gvr, namespace, obj); c != nil {
-		if missing != "" && strings.HasSuffix(c.Detail, "not found") {
+	if _, c, notFound := k.get(name, gvr, namespace, obj); c != nil {
+		if missing != "" && notFound {
 			return warn(name, "%s; %s", c.Detail, missing)
 		}
 		return *c
@@ -252,7 +254,7 @@ func (k *K8s) checkExists(name string, gvr schema.GroupVersionResource, namespac
 // checkCurrent checks that kstatus finds an object current: reconciled,
 // and Ready where it has that condition.
 func (k *K8s) checkCurrent(name string, gvr schema.GroupVersionResource, namespace, obj string) Check {
-	o, c := k.get(name, gvr, namespace, obj)
+	o, c, _ := k.get(name, gvr, namespace, obj)
 	if c != nil {
 		return *c
 	}
@@ -278,7 +280,7 @@ func current(name string, o *unstructured.Unstructured) Check {
 // Argo CD only syncs merges Gitea signed.
 func (k *K8s) checkForge() Check {
 	name := "Forge " + k.namespace + "/" + GITEA
-	o, c := k.get(name, forgesGVR, k.namespace, GITEA)
+	o, c, _ := k.get(name, forgesGVR, k.namespace, GITEA)
 	if c != nil {
 		return *c
 	}
@@ -352,7 +354,8 @@ func application(app *unstructured.Unstructured) Check {
 			}
 		}
 	}
-	if phase, _, _ := unstructured.NestedString(app.Object, statusField, "operationState", "phase"); phase != "" && phase != "Succeeded" {
+	phase, _, _ := unstructured.NestedString(app.Object, statusField, "operationState", "phase")
+	if phase != "" && phase != "Succeeded" {
 		msg, _, _ := unstructured.NestedString(app.Object, statusField, "operationState", "message")
 		why = append(why, "last sync "+phase+": "+msg)
 	}
@@ -362,9 +365,11 @@ func application(app *unstructured.Unstructured) Check {
 	if len(why) > 0 {
 		detail += ": " + strings.Join(why, "; ")
 	}
-	// Progressing or OutOfSync right after a merge is normal; Degraded,
-	// Missing or a failed sync isn't.
-	if health == "Progressing" && len(conds) == 0 {
+	// Progressing, or OutOfSync but Healthy, is normal right after a
+	// merge; Degraded, Missing, a condition or a failed sync isn't.
+	settling := health == "Progressing" || sync == "OutOfSync" && health == "Healthy"
+	syncOK := phase == "" || phase == "Succeeded" || phase == "Running"
+	if settling && syncOK && len(conds) == 0 {
 		return warn(name, "%s", detail)
 	}
 	return fail(name, "%s", detail)
