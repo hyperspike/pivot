@@ -14,6 +14,7 @@ Usage:
   pivot [command]
 
 Available Commands:
+  check       check that a cluster can run pivot (--pre), or that what pivot set up is healthy
   completion  Generate the autocompletion script for the specified shell
   help        Help about any command
   password    fetch the generated pivot password

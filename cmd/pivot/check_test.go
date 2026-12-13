@@ -1,0 +1,156 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/spf13/cobra"
+
+	"hyperspike.io/pivot/internal/kubernetes"
+)
+
+func TestCheckNoRepo(t *testing.T) {
+	dir := t.TempDir()
+	if c := checkNoRepo(filepath.Join(dir, "infra")); c.Outcome != kubernetes.Pass {
+		t.Errorf("missing dir: %s", c.Outcome)
+	}
+	if c := checkNoRepo(dir); c.Outcome != kubernetes.Fail {
+		t.Errorf("existing dir: %s", c.Outcome)
+	}
+}
+
+func TestCheckResolves(t *testing.T) {
+	old := lookupHost
+	t.Cleanup(func() { lookupHost = old })
+	lookupHost = func(_ context.Context, host string) ([]string, error) {
+		if host == "git.example.com" {
+			return []string{"192.0.2.1"}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	if c := checkResolves("--remote", "git.example.com"); c.Outcome != kubernetes.Pass ||
+		!strings.Contains(c.Detail, "192.0.2.1") {
+		t.Errorf("resolves: %s %q", c.Outcome, c.Detail)
+	}
+	if c := checkResolves("--remote", "git.local.net"); c.Outcome != kubernetes.Warn {
+		t.Errorf("doesn't resolve: %s, want warn", c.Outcome)
+	}
+}
+
+func TestFlagOrEnv(t *testing.T) {
+	newCmd := func() *cobra.Command {
+		cmd := &cobra.Command{}
+		cmd.Flags().String("remote", "git.local.net", "")
+		return cmd
+	}
+	t.Setenv("PIVOT_REMOTE", "")
+	if got := flagOrEnv(newCmd(), "remote", "PIVOT_REMOTE"); got != "git.local.net" {
+		t.Errorf("default: %q", got)
+	}
+	t.Setenv("PIVOT_REMOTE", "git.env.example")
+	if got := flagOrEnv(newCmd(), "remote", "PIVOT_REMOTE"); got != "git.env.example" {
+		t.Errorf("env: %q", got)
+	}
+	cmd := newCmd()
+	if err := cmd.Flags().Set("remote", "git.flag.example"); err != nil {
+		t.Fatal(err)
+	}
+	if got := flagOrEnv(cmd, "remote", "PIVOT_REMOTE"); got != "git.flag.example" {
+		t.Errorf("flag over env: %q", got)
+	}
+}
+
+func commit(t *testing.T, repo *gogit.Repository, dir, msg string) plumbing.Hash {
+	t.Helper()
+	w, err := repo.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte(msg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Add("f"); err != nil {
+		t.Fatal(err)
+	}
+	author := &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()}
+	h, err := w.Commit(msg, &gogit.CommitOptions{Author: author})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestCheckRepo(t *testing.T) {
+	dir := t.TempDir()
+	if c := checkRepo(dir); c.Outcome != kubernetes.Warn {
+		t.Errorf("no repo: %s, want warn", c.Outcome)
+	}
+	repo, err := gogit.PlainInitWithOptions(dir, &gogit.PlainInitOptions{
+		InitOptions: gogit.InitOptions{DefaultBranch: plumbing.Main},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := commit(t, repo, dir, "first")
+	commit(t, repo, dir, "second")
+	// Nothing pushed yet: both are unpushed.
+	if c := checkRepo(dir); c.Outcome != kubernetes.Warn || !strings.Contains(c.Detail, "2 commit(s)") {
+		t.Errorf("nothing pushed: %s %q", c.Outcome, c.Detail)
+	}
+	ref := plumbing.NewHashReference(plumbing.NewRemoteReferenceName("local", "main"), first)
+	if err := repo.Storer.SetReference(ref); err != nil {
+		t.Fatal(err)
+	}
+	if c := checkRepo(dir); c.Outcome != kubernetes.Warn || !strings.Contains(c.Detail, "1 commit(s)") ||
+		!strings.Contains(c.Detail, "second") {
+		t.Errorf("one unpushed: %s %q", c.Outcome, c.Detail)
+	}
+	head, err := repo.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref = plumbing.NewHashReference(plumbing.NewRemoteReferenceName("local", "main"), head.Hash())
+	if err := repo.Storer.SetReference(ref); err != nil {
+		t.Fatal(err)
+	}
+	if c := checkRepo(dir); c.Outcome != kubernetes.Pass {
+		t.Errorf("all pushed: %s %q", c.Outcome, c.Detail)
+	}
+}
+
+func TestPrintChecks(t *testing.T) {
+	checks := []kubernetes.Check{
+		{Name: "cluster-admin", Outcome: kubernetes.Pass, Detail: "allowed"},
+		{Name: "IngressClass", Outcome: kubernetes.Fail, Detail: "none"},
+	}
+	var text bytes.Buffer
+	if err := printChecks(&text, "text", checks); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ok   cluster-admin  allowed", "FAIL IngressClass   none", "1 pass, 0 warn, 1 fail"} {
+		if !strings.Contains(text.String(), want) {
+			t.Errorf("text output lacks %q:\n%s", want, text.String())
+		}
+	}
+	var js bytes.Buffer
+	if err := printChecks(&js, "json", checks); err != nil {
+		t.Fatal(err)
+	}
+	var back []kubernetes.Check
+	if err := json.Unmarshal(js.Bytes(), &back); err != nil || len(back) != 2 || back[1].Outcome != kubernetes.Fail {
+		t.Errorf("json output %s: %v", js.String(), err)
+	}
+	if !failed(checks) || failed(checks[:1]) {
+		t.Error("failed() is wrong")
+	}
+}

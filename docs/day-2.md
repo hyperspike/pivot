@@ -27,6 +27,19 @@ After merging, keep your clone current, so it stays a usable copy (see [Disaster
 git switch main && git pull --ff-only local main
 ```
 
+## Checking a bootstrap
+
+`pivot check` checks what `pivot run` set up ([#234](https://github.com/hyperspike/pivot/issues/234)). It only reads, and exits 1 if any check fails:
+
+- the pivot CA: the `pivot-ca` Certificate and ClusterIssuer are ready
+- the `Forge` is ready, and its `SigningReady` condition is true. If it isn't, Gitea doesn't sign merge commits and Argo CD won't sync them.
+- Argo CD's two `OAuthApp`s are ready
+- the `pivot` AppProject and the `init` and `charts` ApplicationSets exist. A repo bootstrapped before [#164](https://github.com/hyperspike/pivot/issues/164) has no `charts` ApplicationSet, so that's only a warning.
+- every Application in the `pivot` AppProject is `Synced` and `Healthy`. Otherwise the check gives Argo CD's reason: a `ComparisonError` such as an untrusted signature, a failed sync, or the health message. `Progressing` with no error is only a warning, since it's normal right after a merge.
+- `infra/` in the working directory has no commits on its branch that `local/main` lacks. This uses what the last push or fetch knows. Commits that exist only on your workstation are lost with it.
+
+Run it right after `pivot run`, and again after a merge if an Application doesn't change. Pass `-n` if you bootstrapped with a different `--namespace`.
+
 ## When changes are applied
 
 pivot doesn't set up a webhook from Gitea to Argo CD ([#230](https://github.com/hyperspike/pivot/issues/230)). Argo CD finds a new commit only when it next polls, about every 3 minutes. To apply a merge sooner:

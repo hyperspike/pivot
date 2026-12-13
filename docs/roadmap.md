@@ -35,7 +35,6 @@ These issues ask for documentation. Each now has a page, and the issue stays ope
 
 ## pivot commands
 
-- [#234](https://github.com/hyperspike/pivot/issues/234) `pivot check`: a preflight (`--pre`) and a post-bootstrap health check
 - [#235](https://github.com/hyperspike/pivot/issues/235) `pivot upgrade`: refresh the vendored manifests in `infra/` and commit, without touching the cluster
 - [#231](https://github.com/hyperspike/pivot/issues/231) `pivot uninstall`
 - [#222](https://github.com/hyperspike/pivot/issues/222) `pivot run --recover` from an existing `infra` repo
