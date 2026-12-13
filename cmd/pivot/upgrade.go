@@ -428,7 +428,8 @@ func drifted(r chart.Release, committed []byte) bool {
 	if bytes.Equal(committed, base) {
 		return false
 	}
-	if r != chart.Releases[chart.ArgoCD] {
+	// By name: planUpgrades sets r's namespace to its element's.
+	if r.Name != chart.Releases[chart.ArgoCD].Name {
 		return true
 	}
 	prefix, err := r.SettingsPrefix()

@@ -443,6 +443,11 @@ func TestDrifted(t *testing.T) {
 	if drifted(argo, withSettings) {
 		t.Error("Argo CD's values with pivot's settings drifted")
 	}
+	moved := argo
+	moved.Namespace = "elsewhere"
+	if drifted(moved, withSettings) {
+		t.Error("Argo CD's values with pivot's settings drifted in another namespace")
+	}
 	for name, tail := range map[string]string{
 		"a key pivot doesn't generate": "server:\n  replicas: 3\n",
 		"a generated key, edited":      "configs:\n  cm: \"y\"\n",
