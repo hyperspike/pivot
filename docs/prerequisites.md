@@ -9,20 +9,19 @@
 - **An ingress controller.** pivot doesn't install one. The `Forge` gets an Ingress for `--remote` (default `git.local.net`). For SSO, Argo CD must also be reachable at `https://<--argocd-host>` (default `argocd.local.net`). pivot doesn't create an Ingress for Argo CD, so you expose `argocd-server` yourself.
 - **DNS that resolves from inside the cluster.** argocd-server checks SSO tokens against Gitea's public address, `https://<--remote>/`, so that name must resolve and be reachable from pods. An `/etc/hosts` entry on your workstation isn't enough. Public certificates and external-dns are proposed in [#236](https://github.com/hyperspike/pivot/issues/236).
 - **Outbound internet access** while `pivot run` runs and while the components start:
-  - `github.com` and GitHub's release download hosts, for the release manifests
-  - `raw.githubusercontent.com`, for Argo CD's `install.yaml`
-  - `api.github.com`, only if a `--*-version` flag is `latest`
+  - the registries the components' Helm charts come from: `ghcr.io` (Argo CD, CloudNativePG, valkey-operator, forge-operator) and `quay.io` (cert-manager)
   - the container registries the component images come from
 
+  Once pivot has pushed the charts to Gitea's package registry, Argo CD pulls them from there, not from the internet.
+
   Air-gapped installs aren't supported. See [#238](https://github.com/hyperspike/pivot/issues/238).
-- **A Kubernetes version that every pinned component supports.** pivot doesn't test or enforce a minimum yet. Check the release notes of the versions in [Component versions](../README.md#component-versions).
+- **A Kubernetes version that every pinned component supports.** pivot stops if a chart's `kubeVersion` excludes the cluster's, but doesn't test or enforce a minimum of its own yet. Check the release notes of the versions in [Component versions](../README.md#component-versions).
 
 ## Your workstation
 
 - `pivot`. It uses its own git and Kubernetes clients, so `pivot run` doesn't need `git` or `kubectl`.
 - `git` and `kubectl`, for the day-2 workflow and for troubleshooting.
 - No `infra/` directory in the working directory. `pivot run` won't start if one exists ([#220](https://github.com/hyperspike/pivot/issues/220)). See [Re-running pivot](../TUTORIAL.md#re-running-pivot).
-- Optional: `GITHUB_TOKEN`, to raise the GitHub API rate limit when you use `latest`.
 
 ## What `--dry-run` does
 
@@ -31,13 +30,14 @@
 It still:
 
 - runs `git init infra/` and makes signed commits to it
-- downloads every component's manifests, so it needs the same internet access as a real run
-- builds every kustomization and writes all the generated files, including `gitea/gitea.yaml` and `init/init.yaml`
+- pulls and checks every component's chart, so it needs the same internet access as a real run, though it gives up after 30 seconds and only warns
+- renders every chart, for Kubernetes `v1.37.3` since it has no cluster to ask, and writes all the generated files, including `gitea/gitea.yaml` and `init/init.yaml`
 
 It skips everything that needs the cluster: applying, creating objects, issuing the pivot CA, the port-forward, fetching Gitea's signing key, and both pushes. So the repo it leaves differs from a real run's:
 
-- `argocd/tls-certs.yaml` isn't written, and `argocd/oidc.yaml` has no `rootCA`, since no CA was issued.
+- `argocd/values.yaml` has no `configs.tls`, and its `oidc.config` no `rootCA`, since no CA was issued.
 - The `pivot` AppProject trusts only pivot's bootstrap key, since there is no Gitea to fetch a key from.
-- The AppProject's namespaces and cluster-scoped kinds still come from the manifests pivot would have applied.
+- The AppProject's namespaces and cluster-scoped kinds still come from the charts pivot would have applied, with each kind's scope guessed from a list rather than asked of the cluster.
+- A chart it couldn't pull isn't rendered, and is left out of the `charts` ApplicationSet.
 
 It needs no kubeconfig. **Delete `infra/` before a real run**, or the real run won't start.

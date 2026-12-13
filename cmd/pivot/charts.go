@@ -40,8 +40,8 @@ func sameRelease(tag, appVersion string) bool {
 }
 
 // pinnedCharts returns the pins of the components installed at the release
-// their pin is for, by component, and the names of the others, which have
-// no pinned chart yet (#164).
+// their pin is for, by component, and the names of the others, which pivot
+// has no chart for.
 func pinnedCharts(v git.Versions) (map[string]chart.Pin, []string) {
 	pins := map[string]chart.Pin{}
 	var unpinned []string
@@ -66,31 +66,35 @@ var pullPinned = chart.PullPinned
 const pullTries = 5
 
 // pullCharts pulls and checks the charts of the components v installs at
-// their pinned release, in name order. A chart that fails its check is an
-// error. A chart whose registry can't be reached, or doesn't have it, is
-// only a warning and is left out, since nothing installs from the charts
-// yet (#164): an outage at ghcr.io, a network without it, or a chart
-// moved upstream shouldn't stop a bootstrap.
-func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]*chart.Chart, error) {
+// their pinned release, by component. Each component is installed from its
+// chart (#164), so a component that has no chart pinned for its version, or
+// whose chart can't be pulled, is an error, as is a chart that fails its
+// check. All of them are reported, and the charts that were pulled are
+// returned too, for a dry run to carry on with.
+func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) (map[string]*chart.Chart, error) {
 	sources, err := chart.Sources()
 	if err != nil {
 		return nil, err
 	}
+	var errs []error
 	pins, unpinned := pinnedCharts(v)
-	if len(unpinned) > 0 {
-		log.Warnw("no pinned chart for these components' versions, so their charts aren't pushed to the forge",
-			"components", unpinned)
+	versions := componentVersions(v)
+	for _, name := range unpinned {
+		want := ""
+		if p, ok := chart.DefaultPins[name]; ok {
+			want = "; this pivot installs " + p.AppVersion
+		}
+		errs = append(errs, fmt.Errorf("%s %s: %w%s", name, versions[name], errUnpinned, want))
 	}
 	names := make([]string, 0, len(pins))
 	for name := range pins {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	charts := make([]*chart.Chart, 0, len(names))
+	charts := make(map[string]*chart.Chart, len(names))
 	for i, name := range names {
 		if ctx.Err() != nil {
-			log.Warnw("ran out of time pulling the components' charts, so these aren't pushed to the forge",
-				"components", names[i:], "error", ctx.Err())
+			errs = append(errs, fmt.Errorf("ran out of time pulling the charts of %v: %w", names[i:], ctx.Err()))
 			break
 		}
 		src, ok := sources[name]
@@ -103,34 +107,39 @@ func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]
 		})
 		cancel()
 		if errors.Is(err, errUnreachable) {
-			msg := "couldn't reach the chart's registry, so it isn't pushed to the forge"
+			msg := "couldn't reach the chart's registry"
 			switch {
 			case misconfigured(err):
-				msg = "pivot's connection to the chart's registry is set up wrong, so it isn't pushed to the forge; " +
+				msg = "pivot's connection to the chart's registry is set up wrong; " +
 					"it got plain HTTP where it expected TLS: check HTTPS_PROXY"
 			case refused(err):
-				msg = "the chart's registry turned pivot away, so it isn't pushed to the forge; " +
+				msg = "the chart's registry turned pivot away; " +
 					"the network may block it, or the repository may have moved or gone private"
 			case missing(err):
-				msg = "the chart's registry doesn't have it, so it isn't pushed to the forge; " +
+				msg = "the chart's registry doesn't have it; " +
 					"the repository may have moved, or the version been deleted or retagged"
 			}
-			log.Warnw(msg, "chart", name, "source", src, "error", err)
+			errs = append(errs, fmt.Errorf("chart %s from %s: %s: %w", name, src.Repository, msg, err))
 			continue
 		}
 		if err != nil {
-			return nil, err
+			errs = append(errs, err)
+			continue
 		}
 		a, err := c.Artifact()
 		if err != nil {
-			return nil, err
+			errs = append(errs, err)
+			continue
 		}
 		log.Infow("pulled and checked chart", "chart", c.Name, "version", c.Version,
 			"archive", c.Digest, "signer", c.Signer, "manifest", a.Digest)
-		charts = append(charts, c)
+		charts[name] = c
 	}
-	return charts, nil
+	return charts, errors.Join(errs...)
 }
+
+// errUnpinned marks a component version this pivot pins no chart for.
+var errUnpinned = errors.New("no chart is pinned for this version, so pivot can't install it")
 
 // chartBudget returns a context for pulling one of the left charts, with
 // an even share of the time ctx has left, so that a registry that drops

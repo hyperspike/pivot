@@ -52,7 +52,6 @@ These issues ask for documentation. Each now has a page, and the issue stays ope
 - [#241](https://github.com/hyperspike/pivot/issues/241) argocd-image-updater, pulling from the Gitea registry
 - [#230](https://github.com/hyperspike/pivot/issues/230) A Gitea → Argo CD webhook
 - [#238](https://github.com/hyperspike/pivot/issues/238) An air-gapped bundle (scope undecided)
-- [#164](https://github.com/hyperspike/pivot/issues/164) Install components with Helm
 
 ## CI
 

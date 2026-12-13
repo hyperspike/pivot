@@ -12,20 +12,17 @@ Before you run it, check the [prerequisites](prerequisites.md). For what comes a
 
 The numbers match the diagram.
 
-1. **Build the local `infra` repo.** pivot generates a throwaway OpenPGP key, kept only in memory, and signs every commit it makes with it ([#243](https://github.com/hyperspike/pivot/issues/243)). It runs `git init infra/`, downloads each component's manifests (ArgoCD, cert-manager, valkey-operator, CloudNativePG and forge-operator, each at the release pivot pins or the one given with its `--*-version` flag; see [Component versions](../README.md#component-versions) and [#224](https://github.com/hyperspike/pivot/issues/224)), writes a `kustomization.yaml` per directory, and commits each step.
-2. **Apply cert-manager** to the cluster.
-3. **Create the pivot CA.** pivot creates a self-signed root, a `pivot-ca` CA Certificate in `cert-manager`, and a `pivot-ca` ClusterIssuer, then waits for the CA to be issued. It commits:
-   - `cert-manager/pivot-ca.yaml`, the CA objects, so ArgoCD manages them later.
-   - `argocd/tls-certs.yaml`, a patch to `argocd-tls-certs-cm` so ArgoCD trusts the CA for `gitea.<namespace>.svc`.
+1. **Build the local `infra` repo and pull the charts.** pivot generates a throwaway OpenPGP key, kept only in memory, and signs every commit it makes with it ([#243](https://github.com/hyperspike/pivot/issues/243)). It runs `git init infra/`. Every component (ArgoCD, cert-manager, CloudNativePG, valkey-operator and forge-operator) is installed from its Helm chart ([#164](https://github.com/hyperspike/pivot/issues/164)), so pivot pulls each chart from upstream and checks it before it changes the cluster: against the digest this pivot release pins, and against its publisher's signature. A chart that fails either check, can't be pulled after a few tries, or has no pin for the component's version (see [Component versions](../README.md#component-versions)) stops the run.
+2. **Install cert-manager.** As for each component, pivot commits its directory to `infra`: `values.yaml`, the values its chart is installed with, and a `kustomization.yaml` holding its namespace. It then renders the chart with those values, the way `helm template` and ArgoCD do, for the cluster's Kubernetes version and APIs, and applies the result server-side: the namespace, the chart's pre-install hooks, its CRDs and objects, then its post-install hooks, waiting for each stage to be ready.
+3. **Create the pivot CA.** pivot creates a self-signed root, a `pivot-ca` CA Certificate in `cert-manager`, and a `pivot-ca` ClusterIssuer, then waits for the CA to be issued. It commits `cert-manager/pivot-ca.yaml`, the CA objects, and lists it in `cert-manager/kustomization.yaml`, so ArgoCD manages them later. The local `infra` repo is also set to trust the CA for `https://localhost:3000/`.
+4. **Install ArgoCD and the operators.** ArgoCD's `values.yaml` ends with the settings pivot generates for the cluster, under `global` and `configs`:
+   - `global.domain`, which sets `url` in `argocd-cm` to `https://<--argocd-host>`.
+   - `configs.cm`'s `oidc.config`, for SSO through Gitea ([#213](https://github.com/hyperspike/pivot/issues/213)). The issuer is Gitea's public address, `https://<--remote>/`, which argocd-server must be able to resolve and reach from inside the cluster (an `/etc/hosts` entry on your workstation is not enough), and `rootCA` is the pivot CA. The client ID and secret are `$argocd-gitea-oauth:…` references, not values.
+   - `configs.rbac`, which maps the `infra` org's teams to roles in `argocd-rbac-cm`: `infra:admin` to `role:admin` and `infra:readers` to `role:readonly`.
+   - `configs.tls`, so ArgoCD trusts the pivot CA for `gitea.<namespace>.svc` and for `<--remote>`, which Gitea's registry names as its token endpoint.
+   - `configs.gpg`, which adds the public half of pivot's signing key to `argocd-gpg-keys-cm`.
 
-   The local `infra` repo is also set to trust the CA for `https://localhost:3000/`.
-
-   It also commits two more ArgoCD patches, for SSO through Gitea ([#213](https://github.com/hyperspike/pivot/issues/213)):
-   - `argocd/oidc.yaml`, which sets `url` (`https://<--argocd-host>`) and `oidc.config` in `argocd-cm`. The issuer is Gitea's public address, `https://<--remote>/`, which argocd-server must be able to resolve and reach from inside the cluster (an `/etc/hosts` entry on your workstation is not enough), and `rootCA` is the pivot CA. The client ID and secret are `$argocd-gitea-oauth:…` references, not values.
-   - `argocd/rbac.yaml`, which maps the `infra` org's teams to roles in `argocd-rbac-cm`: `infra:admin` to `role:admin` and `infra:readers` to `role:readonly`.
-
-   And `argocd/gpg-keys.yaml`, a patch to `argocd-gpg-keys-cm` that adds the public half of pivot's signing key to ArgoCD's keyring.
-4. **Apply ArgoCD and the operators:** [CloudNativePG](https://cloudnative-pg.io/) (in `cnpg-system`, [#249](https://github.com/hyperspike/pivot/issues/249)), valkey-operator and forge-operator.
+   Then [CloudNativePG](https://cloudnative-pg.io/) (in `cnpg-system`, [#249](https://github.com/hyperspike/pivot/issues/249)), valkey-operator and forge-operator, each with pivot's values for its chart.
 5. **Create Gitea and its users** in the pivot namespace (`--namespace`, default `pivot`, from [#210](https://github.com/hyperspike/pivot/issues/210)):
    - Password Secrets for the admin user and the `argocd` reader. These are created through the API and never committed.
    - A `Forge` (forge-operator's Gitea instance, with its database on CloudNativePG (`spec.postgres.provider: cnpg`), [#214](https://github.com/hyperspike/pivot/issues/214)) with a certificate from `pivot-ca`. It signs the merges and web edits it makes (`spec.signing`, and `MERGES` and `CRUD_ACTIONS` set to `always` in `[repository.signing]`) with an OpenPGP key forge-operator generates.
@@ -34,16 +31,20 @@ The numbers match the diagram.
    The custom resources are committed to `gitea/`. The `Repo` pivot creates lets its own user push to `main`, which it needs for steps 6 and 7. The committed one doesn't, so pushing to `main` stops once ArgoCD syncs `gitea/`.
 
    pivot then creates two `OAuthApp`s in the `argocd` namespace and commits them to `argocd/oauthapps.yaml`: `argocd`, a confidential client for the UI, and `argocd-cli`, a public PKCE client for `argocd login --sso`. forge-operator registers them in Gitea and writes their credentials to the `argocd-gitea-oauth` and `argocd-cli-gitea-oauth` Secrets, labelled so ArgoCD can read them.
-6. **Push to Gitea.** pivot port-forwards `gitea-0:3000` and waits for `/api/healthz`. It fetches Gitea's public signing key from `/api/v1/signing-key.gpg`, adds it to `argocd/gpg-keys.yaml` and to the live `argocd-gpg-keys-cm`, and pushes to the `local` remote (`https://localhost:3000/infra/infra.git`), checking TLS against the pivot CA. An `origin` remote is also added for `https://<--remote>/infra/infra.git`.
+6. **Push to Gitea.** pivot port-forwards `gitea-0:3000` and waits for `/api/healthz`. It fetches Gitea's public signing key from `/api/v1/signing-key.gpg`, adds it to `configs.gpg` in `argocd/values.yaml` and to the live `argocd-gpg-keys-cm`, and pushes to the `local` remote (`https://localhost:3000/infra/infra.git`), checking TLS against the pivot CA. An `origin` remote is also added for `https://<--remote>/infra/infra.git`.
 
-   It then pushes each component's Helm chart to the `infra` org's package registry, at `localhost:3000/infra/<chart>`, tagged with the chart's version ([#164](https://github.com/hyperspike/pivot/issues/164)). pivot pulled and checked these at the start of the run, before it changed the cluster: each against the digest this pivot release pins and its publisher's signature. A component installed at a version with no pinned chart is skipped, with a warning, and so is a chart whose registry pivot can't reach after a few tries, or that its registry doesn't have (a 404); a chart that fails its check stops the run. The manifest pivot pushes is built only from the chart archive and its `.prov`, with no timestamp, so its digest is the same on every run. Gitea names its public address (`--remote`) as the registry's token endpoint; pivot asks the port-forward instead, and sends the admin credentials nowhere else. Nothing uses the charts yet: ArgoCD still installs the components from the manifests in git. So a failed push is only a warning, the other charts are still pushed, and pivot carries on with the handoff after at most 10 minutes. A dry run (`-d`) pushes nothing, gives the pull 30 seconds, and if it can't pull the charts it warns and goes on.
-7. **Register the repo with ArgoCD.** pivot creates these directly:
-   - The `infra-repo` repository Secret, with the read-only `argocd` user's credentials.
-   - The `pivot` AppProject, whose `sourceIntegrity` policy has ArgoCD sync only commits at the head of `main` signed by pivot's key or Gitea's (`mode: head`: a pull request's own commits are unsigned ancestors of the signed merge). In a dry run there's no Gitea, so the policy lists only pivot's key.
+   It then pushes each component's chart to the `infra` org's package registry, at `localhost:3000/infra/<chart>`, tagged with the chart's version. The manifest pivot pushes is built only from the chart archive and its `.prov`, with no timestamp, so its digest is the same on every run, and pivot knows it before it pushes. Gitea names its public address (`--remote`) as the registry's token endpoint; pivot asks the port-forward instead, and sends the admin credentials nowhere else. ArgoCD installs every component from these charts, so a chart that can't be pushed within 10 minutes stops the run. A dry run (`-d`) pushes nothing, gives the pull 30 seconds, and if it can't pull a chart it warns and goes on without rendering it.
+7. **Register the repo and the charts with ArgoCD.** pivot creates these directly:
+   - The `infra-repo` repository Secret, and a `chart-<chart>` Secret for each chart's repository (`type: oci`), all with the read-only `argocd` user's credentials.
+   - The `pivot` AppProject, whose sources are the `infra` repo and the charts' repositories, and whose `sourceIntegrity` policy has ArgoCD sync only commits at the head of `main` signed by pivot's key or Gitea's (`mode: head`: a pull request's own commits are unsigned ancestors of the signed merge). In a dry run there's no Gitea, so the policy lists only pivot's key.
    - The `init` Application.
 
-   It commits `init/init.yaml` (the AppProject, the `init` Application and the `init` ApplicationSet) and pushes again.
-8. **pivot exits.** ArgoCD syncs `init/`, which creates the `init` ApplicationSet. That generates one Application per directory in its list: `init`, `gitea`, `argocd`, `cert-manager`, `cloudnative-pg`, `valkey-operator` and `forge-operator`. From here on, git is the source of truth. The Applications sync automatically, but without prune or self-heal ([#223](https://github.com/hyperspike/pivot/issues/223)); see [Sync policy](day-2.md#sync-policy).
+   It commits `init/init.yaml` (the AppProject, the `init` Application, and the `init` and `charts` ApplicationSets) and pushes again.
+8. **pivot exits.** ArgoCD syncs `init/`, which creates the two ApplicationSets:
+   - `init` makes an Application for each directory of plain manifests: `init` and `gitea`.
+   - `charts` makes an Application for each component: `argocd`, `cert-manager`, `cloudnative-pg`, `valkey-operator` and `forge-operator`. Each has two sources. One is the component's chart, from `oci://gitea.<namespace>.svc/infra/<chart>`, pinned by the digest of the manifest pivot pushed and installed as a release named after the directory, with the directory's `values.yaml` as its values. The other is the directory itself, as the `$values` ref and for its kustomization. The digests are in signed commits, so pushing to the registry can't change what ArgoCD installs.
+
+   From here on, git is the source of truth. The Applications sync automatically, but without prune or self-heal ([#223](https://github.com/hyperspike/pivot/issues/223)); see [Sync policy](day-2.md#sync-policy).
 
    If a push fails, pivot exits non-zero and lists the commits Gitea doesn't have ([#221](https://github.com/hyperspike/pivot/issues/221)). pivot doesn't resume a failed run ([#220](https://github.com/hyperspike/pivot/issues/220)); see [Re-running pivot](../TUTORIAL.md#re-running-pivot).
 
@@ -51,8 +52,9 @@ The numbers match the diagram.
 
 See [Security model](security-model.md) for the full picture, with a diagram.
 
-- ArgoCD pulls `https://gitea.<namespace>.svc/infra/infra` as `argocd`, which can only read code.
-- Every pivot Application is in the `pivot` AppProject. Its only source repo is `infra`, and it allows only the namespaces and cluster-scoped kinds that pivot applied in steps 2–5.
+- ArgoCD pulls `https://gitea.<namespace>.svc/infra/infra` and the charts in the `infra` org's registry as `argocd`, which can only read code and packages.
+- Every pivot Application is in the `pivot` AppProject. Its only sources are `infra` and the charts' repositories, and it allows only the namespaces and cluster-scoped kinds that pivot applied in steps 2–5.
+- ArgoCD pulls each chart by the digest committed in `init/init.yaml`, so what it installs is the chart pivot checked, whoever can push to the registry.
 - ArgoCD syncs only commits signed by pivot's bootstrap key, whose private half is gone once pivot exits, or by Gitea's key, which never leaves the cluster. `main` changes only through pull requests that Gitea merges and signs.
 - Passwords come from `--password-file`, stdin, or `PIVOT_PASSWD`, never from a flag.
 - People sign in to ArgoCD through Gitea. Members of the `infra` org's `admin` team are ArgoCD admins, `readers` are read-only, and anyone else who signs in gets no access. ArgoCD's local `admin` account stays enabled as a break-glass login.

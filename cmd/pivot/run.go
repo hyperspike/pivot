@@ -57,12 +57,12 @@ var runCmd = &cobra.Command{
 		if err != nil {
 			log.Fatalw("failed to create the "+repoDir+" repo"+removeHint(repoDir), "error", err)
 		}
-		// Pulled and checked before anything is installed, so a chart
-		// that fails its check stops pivot before it changes the
-		// cluster. They're pushed to the forge once it's up (#164). A
-		// registry that can't be reached is only a warning, and a dry
-		// run only warns and gets less time, so it still works without
-		// the registries.
+		// Every component is installed from its chart (#164). They're all
+		// pulled and checked before anything is installed, so a chart
+		// that fails its check, or can't be pulled, stops pivot before
+		// it changes the cluster. They're pushed to the forge once it's
+		// up, for Argo CD. A dry run only warns, and gets less time, so
+		// it still works without the registries.
 		pullTimeout := chartPullTimeout
 		if dryRun {
 			pullTimeout = dryRunChartPullTimeout
@@ -75,12 +75,28 @@ var runCmd = &cobra.Command{
 		} else if err != nil {
 			log.Fatalw("failed to pull the components' charts"+removeHint(repoDir), "error", err)
 		}
+		kubeVersion, apiVersions, err := k8s.Server()
+		if err != nil {
+			log.Fatalw("failed to read the cluster's version and APIs"+removeHint(repoDir), "error", err)
+		}
+		in := &installer{
+			log:     log,
+			k8s:     k8s,
+			repo:    r,
+			charts:  charts,
+			cluster: chart.Cluster{KubeVersion: kubeVersion, APIVersions: apiVersions},
+			dryRun:  dryRun,
+		}
 		readerPass, err := randString(32)
 		if err != nil {
 			log.Fatalw("failed to generate password", "error", err)
 		}
-		if err := k8s.ApplyKustomize("infra/cert-manager"); err != nil {
-			log.Fatalw("failed to apply cert-manager", "error", err)
+		certManagerValues, err := chart.Releases[chart.CertManager].Values()
+		if err != nil {
+			log.Fatalw("failed to read cert-manager's values", "error", err)
+		}
+		if err := in.install(ctx, chart.CertManager, certManagerValues); err != nil {
+			log.Fatalw("failed to install cert-manager", "error", err)
 		}
 		ca, err := k8s.CreateCA()
 		if err != nil {
@@ -97,39 +113,14 @@ var runCmd = &cobra.Command{
 			log.Fatalw("failed to add pivot CA to repo", "error", err)
 		}
 		if ca != nil {
-			// Trust the CA for Gitea in ArgoCD before ArgoCD is installed.
-			patch, err := kubernetes.ArgoTLSPatch(k8s.GiteaHost(), ca)
-			if err != nil {
-				log.Fatalw("failed to build argocd tls patch", "error", err)
-			}
-			if err := r.AddToKustomization("argocd", "tls-certs.yaml", "patches", patch); err != nil {
-				log.Fatalw("failed to add argocd tls patch", "error", err)
-			}
 			if err := r.TrustCA("https://localhost:3000/", ca); err != nil {
 				log.Fatalw("failed to trust pivot CA in the infra repo", "error", err)
 			}
 		} else {
-			log.Infow("dry run: no CA issued, so ArgoCD's argocd-tls-certs-cm is left unpatched")
+			log.Infow("dry run: no CA issued, so Argo CD doesn't trust one for Gitea")
 		}
 		remote := viper.GetString("PIVOT_REMOTE")
 		argoHost := viper.GetString("PIVOT_ARGOCD_HOST")
-		// SSO through Gitea. The OAuthApps that hold the client
-		// credentials are created once Gitea exists; until then Argo CD
-		// only has its local admin account, which stays as a break-glass.
-		oidc, err := kubernetes.ArgoOIDCPatch(argoHost, remote, ca)
-		if err != nil {
-			log.Fatalw("failed to build argocd oidc patch", "error", err)
-		}
-		if err := r.AddToKustomization("argocd", "oidc.yaml", "patches", oidc); err != nil {
-			log.Fatalw("failed to add argocd oidc patch", "error", err)
-		}
-		rbac, err := kubernetes.ArgoRBACPatch()
-		if err != nil {
-			log.Fatalw("failed to build argocd rbac patch", "error", err)
-		}
-		if err := r.AddToKustomization("argocd", "rbac.yaml", "patches", rbac); err != nil {
-			log.Fatalw("failed to add argocd rbac patch", "error", err)
-		}
 		// Argo CD syncs only signed commits. Trust the key pivot signs
 		// its commits with before Argo CD is installed; the forge's
 		// key is added once Gitea is up.
@@ -142,20 +133,32 @@ var runCmd = &cobra.Command{
 			log.Fatalw("failed to read the commit signing key", "error", err)
 		}
 		signingKeys := []kubernetes.GPGKey{pivotKey}
-		if err := addGPGKeys(r, signingKeys); err != nil {
-			log.Fatalw("failed to add argocd gpg keys patch", "error", err)
+		// Argo CD trusts the CA for Gitea before it's installed, and signs
+		// users in through Gitea. The OAuthApps that hold the client
+		// credentials are created once Gitea exists; until then Argo CD
+		// only has its local admin account, which stays as a break-glass.
+		argo := kubernetes.ArgoSettings{
+			ArgoHost:      argoHost,
+			GiteaHost:     remote,
+			InClusterHost: k8s.GiteaHost(),
+			CA:            ca,
+			Keys:          signingKeys,
 		}
-		if err := k8s.ApplyKustomize("infra/argocd"); err != nil {
-			log.Fatalw("failed to apply argocd", "error", err)
+		values, err := argoValues(argo)
+		if err != nil {
+			log.Fatalw("failed to build Argo CD's values", "error", err)
 		}
-		if err := k8s.ApplyKustomize("infra/" + git.CNPGDir); err != nil {
-			log.Fatalw("failed to apply cloudnative-pg", "error", err)
+		if err := in.install(ctx, chart.ArgoCD, values); err != nil {
+			log.Fatalw("failed to install Argo CD", "error", err)
 		}
-		if err := k8s.ApplyKustomize("infra/valkey-operator"); err != nil {
-			log.Fatalw("failed to apply valkey-operator", "error", err)
-		}
-		if err := k8s.ApplyKustomize("infra/forge-operator"); err != nil {
-			log.Fatalw("failed to apply forge-operator", "error", err)
+		for _, name := range []string{chart.CloudNativePG, chart.ValkeyOperator, chart.ForgeOperator} {
+			values, err := chart.Releases[name].Values()
+			if err != nil {
+				log.Fatalw("failed to read the values of "+name, "error", err)
+			}
+			if err := in.install(ctx, name, values); err != nil {
+				log.Fatalw("failed to install "+name, "error", err)
+			}
 		}
 		if err := k8s.CreateNamespace(k8s.Namespace()); err != nil {
 			log.Fatalw("failed to create namespace", "error", err)
@@ -220,8 +223,13 @@ var runCmd = &cobra.Command{
 			}
 			log.Infow("trusting commit signing keys", "pivot", pivotKey.ID, "forge", forgeKey.ID)
 			signingKeys = append(signingKeys, forgeKey)
-			if err := addGPGKeys(r, signingKeys); err != nil {
-				log.Fatalw("failed to add Gitea's signing key to argocd gpg keys patch", "error", err)
+			argo.Keys = signingKeys
+			values, err := argoValues(argo)
+			if err != nil {
+				log.Fatalw("failed to build Argo CD's values", "error", err)
+			}
+			if err := r.WriteValues(chart.Releases[chart.ArgoCD].Name, values); err != nil {
+				log.Fatalw("failed to add Gitea's signing key to Argo CD's values", "error", err)
 			}
 			// repo-server sees the patch only once the kubelet refreshes
 			// its mounted ConfigMap, a minute or so later. That needn't
@@ -245,14 +253,16 @@ var runCmd = &cobra.Command{
 				Username: user,
 				Password: pass,
 			}
-			// Only a warning: nothing installs from the charts yet, and
-			// stopping here would leave the infra repo pushed but never
-			// handed to Argo CD, which pivot run can't resume.
+			// Argo CD installs every component from its chart in the
+			// forge, so it can't take over without them. The infra repo
+			// is pushed by now, and pivot run can't resume, so this
+			// means starting over.
 			pushCtx, cancelPush := context.WithTimeout(ctx, chartPushTimeout)
-			err = pushCharts(pushCtx, log, forge, charts)
+			err = pushCharts(pushCtx, log, forge, sortedCharts(charts))
 			cancelPush()
 			if err != nil {
-				log.Warnw("failed to push the components' charts to Gitea's package registry", "error", err)
+				log.Fatalw("failed to push the components' charts to Gitea's package registry, so Argo CD "+
+					"can't take over; see \"Re-running pivot\" in TUTORIAL.md to start over", "error", err)
 			}
 		} else {
 			log.Infow("dry run: no Gitea to push the components' charts to", "charts", len(charts))
@@ -266,7 +276,11 @@ var runCmd = &cobra.Command{
 		for _, key := range signingKeys {
 			signingKeyIDs = append(signingKeyIDs, key.SignerIDs...)
 		}
-		if err := k8s.CreateArgoInit(readerPass, signingKeyIDs); err != nil {
+		components, err := chartApps(charts)
+		if err != nil {
+			log.Fatalw("failed to pin the components' charts", "error", err)
+		}
+		if err := k8s.CreateArgoInit(readerPass, signingKeyIDs, components); err != nil {
 			log.Fatalw("failed to create argo init", "error", err)
 		}
 		if err := k8s.WriteArgoToFile("infra/init/init.yaml"); err != nil {
@@ -348,15 +362,6 @@ func waitHealthy(client *http.Client, url string) error {
 		}
 	}
 	return err
-}
-
-// addGPGKeys commits keys as the argocd-gpg-keys-cm patch in argocd/.
-func addGPGKeys(r *git.Spool, keys []kubernetes.GPGKey) error {
-	patch, err := kubernetes.ArgoGPGKeysPatch(keys)
-	if err != nil {
-		return err
-	}
-	return r.AddToKustomization("argocd", "gpg-keys.yaml", "patches", patch)
 }
 
 // gpgKey reads public, an armored OpenPGP public key, into a GPGKey.
@@ -589,7 +594,8 @@ func init() {
 		{"cnpg-version", "PIVOT_CNPG_VERSION", git.DefaultVersions.CNPG},
 		{"forge-operator-version", "PIVOT_FORGE_OPERATOR_VERSION", git.DefaultVersions.ForgeOperator},
 	} {
-		runCmd.Flags().String(f.flag, f.def, "release tag to install, or \""+git.Latest+"\" [env "+f.env+"]")
+		runCmd.Flags().String(f.flag, f.def,
+			"release tag to install; it must be one pivot pins a chart for [env "+f.env+"]")
 		if err := viper.BindPFlag(f.env, runCmd.Flags().Lookup(f.flag)); err != nil {
 			panic(err)
 		}

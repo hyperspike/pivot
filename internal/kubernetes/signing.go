@@ -6,7 +6,6 @@ import (
 	"sort"
 
 	"github.com/pkg/errors"
-	goyaml "gopkg.in/yaml.v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -39,22 +38,10 @@ func gpgKeyData(keys []GPGKey) map[string]interface{} {
 	return data
 }
 
-// ArgoGPGKeysPatch returns a patch for argocd-gpg-keys-cm that adds keys
-// to Argo CD's keyring.
-func ArgoGPGKeysPatch(keys []GPGKey) ([]byte, error) {
-	return goyaml.Marshal(map[string]interface{}{
-		APIVERSION: "v1",
-		KIND:       "ConfigMap",
-		// No namespace, as for ArgoTLSPatch.
-		METADATA: map[string]interface{}{NAME: argoGPGKeysCM},
-		DATA:     gpgKeyData(keys),
-	})
-}
-
 // TrustGPGKeys adds keys to the live argocd-gpg-keys-cm. Argo CD is
-// installed by then, and ApplyKustomize doesn't update objects that
-// already exist, so a key committed after the install isn't loaded until
-// Argo CD syncs argocd/, which it won't do before it trusts the key.
+// installed by then, so a key committed to argocd/values.yaml after the
+// install isn't loaded until Argo CD syncs argocd/, which it won't do
+// before it trusts the key.
 func (k *K8s) TrustGPGKeys(keys []GPGKey) error {
 	if k.dryRun {
 		k.log.Infow("Dry run: Patching resource", NAMESPACE, ARGOCD, KIND, "ConfigMap", NAME, argoGPGKeysCM)

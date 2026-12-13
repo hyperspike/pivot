@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -114,7 +115,7 @@ func TestCreateCAReturnsIssuedCert(t *testing.T) {
 	if string(ca) != "PEM" {
 		t.Errorf("got %q, want PEM", ca)
 	}
-	if _, ok := k.clusterKinds[schema.GroupKind{Group: "cert-manager.io", Kind: "ClusterIssuer"}]; !ok {
+	if _, ok := k.clusterKinds[schema.GroupKind{Group: "cert-manager.io", Kind: kindClusterIssuer}]; !ok {
 		t.Error("ClusterIssuer not allowed in the AppProject")
 	}
 }
@@ -199,14 +200,16 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 func TestCreateArgoInitScopesProject(t *testing.T) {
 	k := dryK8s(t)
 	k.record(&unstructured.Unstructured{Object: map[string]interface{}{
-		APIVERSION: "apiextensions.k8s.io/v1", KIND: "CustomResourceDefinition",
+		APIVERSION: "apiextensions.k8s.io/v1", KIND: kindCRD,
 		METADATA: map[string]interface{}{NAME: "x"},
 	}})
 	k.record(&unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: "v1", KIND: "ConfigMap",
 		METADATA: map[string]interface{}{NAME: "x", NAMESPACE: "cert-manager"},
 	}})
-	if err := k.CreateArgoInit("r", []string{"AAAABBBBCCCCDDDD"}); err != nil {
+	charts := []ChartApp{{Name: "cloudnative-pg", Namespace: "cnpg-system", Chart: "cloudnative-pg",
+		Digest: "sha256:" + strings.Repeat("ab", 32)}}
+	if err := k.CreateArgoInit("r", []string{"AAAABBBBCCCCDDDD"}, charts); err != nil {
 		t.Fatal(err)
 	}
 	project := k.list[ARGOCD][0]
@@ -214,8 +217,8 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 		t.Fatalf("first object is %s/%s", project.GetKind(), project.GetName())
 	}
 	repos, _, _ := unstructured.NestedStringSlice(project.Object, SPEC, "sourceRepos")
-	if len(repos) != 1 || repos[0] != k.RepoURL() {
-		t.Errorf("sourceRepos = %v", repos)
+	if want := []string{k.RepoURL(), "oci://gitea.pivot.svc/infra/cloudnative-pg"}; !reflect.DeepEqual(repos, want) {
+		t.Errorf("sourceRepos = %v, want %v", repos, want)
 	}
 	dests, _, _ := unstructured.NestedSlice(project.Object, SPEC, "destinations")
 	namespaces := make([]string, 0, len(dests))
@@ -226,7 +229,7 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 		t.Errorf("destinations = %v", namespaces)
 	}
 	wl, _, _ := unstructured.NestedSlice(project.Object, SPEC, "clusterResourceWhitelist")
-	if len(wl) != 1 || wl[0].(map[string]interface{})[KIND] != "CustomResourceDefinition" {
+	if len(wl) != 1 || wl[0].(map[string]interface{})[KIND] != kindCRD {
 		t.Errorf("clusterResourceWhitelist = %v", wl)
 	}
 	for _, obj := range k.list[ARGOCD][1:] {
@@ -245,23 +248,37 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 			t.Errorf("%s/%s syncOptions = %v, want [ServerSideApply=true]", obj.GetKind(), obj.GetName(), opts)
 		}
 	}
-	appset, _ := goyaml.Marshal(k.list[ARGOCD][2].Object)
-	if !strings.Contains(string(appset), "path: cloudnative-pg") || strings.Contains(string(appset), "postgres-operator") {
-		t.Errorf("ApplicationSet doesn't deploy cloudnative-pg in place of postgres-operator:\n%s", appset)
+	dirs, _ := goyaml.Marshal(k.list[ARGOCD][2].Object)
+	if !strings.Contains(string(dirs), "path: gitea") || strings.Contains(string(dirs), "path: cloudnative-pg") {
+		t.Errorf("the init ApplicationSet should sync only the plain directories:\n%s", dirs)
 	}
-}
 
-func TestArgoTLSPatch(t *testing.T) {
-	p, err := ArgoTLSPatch("gitea.pivot.svc", []byte("-----BEGIN CERTIFICATE-----\nabc\n"))
-	if err != nil {
-		t.Fatal(err)
+	// The charts ApplicationSet: the chart by digest from the Forge, its
+	// values from the infra repo.
+	appset := k.list[ARGOCD][3]
+	if appset.GetName() != ChartsAppSet {
+		t.Fatalf("fourth object is %s", appset.GetName())
 	}
-	m := map[string]interface{}{}
-	if err := goyaml.Unmarshal(p, &m); err != nil {
-		t.Fatal(err)
+	elements, _, _ := unstructured.NestedSlice(appset.Object, SPEC, "generators")
+	want := map[string]interface{}{PATH: "cloudnative-pg", NAMESPACE: "cnpg-system",
+		"chartURL": "oci://gitea.pivot.svc/infra/cloudnative-pg", "digest": charts[0].Digest}
+	got := elements[0].(map[string]interface{})["list"].(map[string]interface{})["elements"].([]interface{})
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Errorf("elements = %v, want [%v]", got, want)
 	}
-	data := m["data"].(map[interface{}]interface{})
-	if data["gitea.pivot.svc"] != "-----BEGIN CERTIFICATE-----\nabc\n" {
-		t.Errorf("patch = %s", p)
+	sources, _, _ := unstructured.NestedSlice(appset.Object, SPEC, "template", SPEC, "sources")
+	if len(sources) != 2 {
+		t.Fatalf("sources = %v", sources)
+	}
+	chartSrc, values := sources[0].(map[string]interface{}), sources[1].(map[string]interface{})
+	if chartSrc["repoURL"] != "{{.chartURL}}" || chartSrc["targetRevision"] != "{{.digest}}" || chartSrc[PATH] != "." {
+		t.Errorf("chart source = %v", chartSrc)
+	}
+	files, _, _ := unstructured.NestedStringSlice(chartSrc, "helm", "valueFiles")
+	if len(files) != 1 || files[0] != "$values/{{.path}}/values.yaml" {
+		t.Errorf("valueFiles = %v", files)
+	}
+	if values["ref"] != "values" || values["repoURL"] != k.RepoURL() || values[PATH] != pathTemplate {
+		t.Errorf("values source = %v", values)
 	}
 }

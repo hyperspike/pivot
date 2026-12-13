@@ -8,6 +8,7 @@
 |---|---|---|
 | The `infra` repo on Gitea | Gitea's volume | Yes, if you have a clone (see below) |
 | Pull requests, reviews, issues, users other than pivot's | Gitea's Postgres database | No, without a database backup |
+| The components' Helm charts | Gitea's package registry ([#164](https://github.com/hyperspike/pivot/issues/164)) | Yes: they're public upstream. A new `pivot run` pushes its pinned charts again; a chart you upgraded to since has to be pulled from upstream and pushed again. Until then Argo CD can't sync that component, its own chart included. |
 | Gitea's signing key | A Secret forge-operator created | No. A new Forge generates a new key, which Argo CD has to be told to trust. |
 | The pivot CA's private key | `pivot-ca` Secret in `cert-manager` | No. A new run issues a new CA. |
 | Passwords | Secrets in the pivot namespace | They're regenerated, or you pass them again with `--password-file` |
@@ -55,11 +56,10 @@ There's no `pivot run --recover` yet (#222). A rebuild is a fresh bootstrap, fol
    ```
 
 3. **Carry them over on a branch** of the new `infra`, and merge it through a pull request, as in [Day 2](day-2.md#making-a-change). Copy your own directories and edits. **Don't copy the files tied to the old cluster's keys**, or Argo CD won't trust or reach the new Gitea:
-   - `argocd/tls-certs.yaml` (the old CA)
-   - `argocd/gpg-keys.yaml`, and the key IDs in `init/init.yaml` (the old signing keys)
-   - `argocd/oidc.yaml` (its `rootCA` is the old CA)
+   - the settings pivot generated at the end of `argocd/values.yaml`: `configs.tls` and the `rootCA` in `configs.cm`'s `oidc.config` (the old CA), and `configs.gpg` (the old signing keys)
+   - the key IDs in `init/init.yaml` (the old signing keys)
 
-   Re-apply anything else in those files by hand, such as extra ApplicationSet elements, AppProject destinations, or your own trusted keys.
+   Re-apply anything else in those files by hand, such as your other changes to `argocd/values.yaml`, extra ApplicationSet elements, AppProject destinations, or your own trusted keys. The chart digests in `init/init.yaml` carry over if the new bootstrap ran the same pivot release; if you'd upgraded a component since, push that chart to the new Gitea's registry again, as in [Upgrading a component](upgrading.md#upgrading-a-component).
 
 4. **Recreate the Secrets** you made by hand, and any Gitea users, teams or settings you added outside git.
 

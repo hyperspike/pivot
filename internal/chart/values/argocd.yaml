@@ -1,8 +1,8 @@
 # Values for the Argo CD chart (argo-cd), installed as release "argocd".
 #
-# The settings pivot generates for this cluster (the public URL, SSO, RBAC,
-# the pivot CA and the commit signing keys) aren't here: they go under
-# global.domain, configs.cm, configs.rbac, configs.tls and configs.gpg.
+# pivot run adds the settings it generates for this cluster (the public URL,
+# SSO, RBAC, the pivot CA and the commit signing keys) at the end, under
+# global and configs, so neither may be set above them.
 
 crds:
   install: true

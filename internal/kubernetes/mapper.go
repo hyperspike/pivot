@@ -100,3 +100,42 @@ func (m *restMapper) resources(gv schema.GroupVersion) ([]metav1.APIResource, er
 	m.cache[gv] = list.APIResources
 	return list.APIResources, nil
 }
+
+// get decodes the discovery document at path into v.
+func (m *restMapper) get(path string, v interface{}) error {
+	resp, err := m.client.Get(m.base + path)
+	if err != nil {
+		return errors.Wrapf(err, "GET %s", path)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", path, resp.Status)
+	}
+	return errors.Wrapf(json.NewDecoder(resp.Body).Decode(v), "decoding %s", path)
+}
+
+// server returns the API server's version, such as "v1.37.3", and the
+// group versions it serves, such as "apps/v1".
+func (m *restMapper) server() (string, []string, error) {
+	var version struct {
+		GitVersion string `json:"gitVersion"`
+	}
+	if err := m.get("/version", &version); err != nil {
+		return "", nil, err
+	}
+	core := metav1.APIVersions{}
+	if err := m.get("/api", &core); err != nil {
+		return "", nil, err
+	}
+	groups := metav1.APIGroupList{}
+	if err := m.get("/apis", &groups); err != nil {
+		return "", nil, err
+	}
+	gvs := append([]string(nil), core.Versions...)
+	for _, g := range groups.Groups {
+		for _, v := range g.Versions {
+			gvs = append(gvs, v.GroupVersion)
+		}
+	}
+	return version.GitVersion, gvs, nil
+}

@@ -51,6 +51,54 @@ func (r Release) Values() ([]byte, error) {
 	return values.ReadFile("values/" + r.Name + ".yaml")
 }
 
+// ValuesWith is the values file pivot installs the release with and
+// commits to the infra repo: Values, then settings, the values pivot
+// generates for the cluster, under a comment that says so. Neither may set
+// a top-level key the other does, so the file reads the same way to every
+// YAML parser, and a later run can regenerate settings without touching
+// the rest.
+func (r Release) ValuesWith(settings map[string]interface{}) ([]byte, error) {
+	base, err := r.Values()
+	if err != nil {
+		return nil, err
+	}
+	if len(settings) == 0 {
+		return base, nil
+	}
+	keys := map[string]interface{}{}
+	if err := yaml.Unmarshal(base, &keys); err != nil {
+		return nil, fmt.Errorf("release %s values: %w", r.Name, err)
+	}
+	for k := range settings {
+		if _, ok := keys[k]; ok {
+			return nil, fmt.Errorf("release %s: pivot's values set %q, which it generates", r.Name, k)
+		}
+	}
+	gen, err := yaml.Marshal(settings)
+	if err != nil {
+		return nil, fmt.Errorf("release %s values: %w", r.Name, err)
+	}
+	text := string(base)
+	if len(keys) == 0 {
+		// Only comments, and maybe "{}", which can't be followed by keys.
+		text = comments(text)
+	}
+	out := strings.TrimRight(text, "\n") + "\n\n" +
+		"# Set by pivot run for this cluster.\n"
+	return append([]byte(out), gen...), nil
+}
+
+// comments returns only the comment lines of a YAML file.
+func comments(s string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(s, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			b.WriteString(line + "\n")
+		}
+	}
+	return b.String()
+}
+
 // Cluster is what a chart's templates may ask about the cluster.
 type Cluster struct {
 	// KubeVersion is the API server's version, e.g. "v1.37.3". It's

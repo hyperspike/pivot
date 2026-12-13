@@ -37,7 +37,7 @@ pivot doesn't set up a webhook from Gitea to Argo CD ([#230](https://github.com/
 
 ## Sync policy
 
-Every Application pivot creates, `init` and the ones the `init` ApplicationSet generates, uses the same sync policy ([#223](https://github.com/hyperspike/pivot/issues/223)):
+Every Application pivot creates, `init` and the ones the `init` and `charts` ApplicationSets generate, uses the same sync policy ([#223](https://github.com/hyperspike/pivot/issues/223)):
 
 ```yaml
 syncPolicy:
@@ -54,11 +54,11 @@ That means:
 - **Server-side apply.** Argo CD applies with server-side apply, like `pivot run` does, so objects carry no `last-applied-configuration` annotation and CRDs over its 256 KiB limit still sync. Repos bootstrapped before this was turned on need it added by hand: see [Syncing with server-side apply](upgrading.md#syncing-with-server-side-apply).
 - **Removing an ApplicationSet element deletes its Application, but not its objects.** pivot's Applications have no `resources-finalizer`, so the objects stay in the cluster.
 
-Whether to turn on `selfHeal` or `prune` by default is still open in #223. Prune is risky when Argo CD manages itself and Gitea. To turn either on yourself, set it in the ApplicationSet template's `syncPolicy.automated` in `init/init.yaml`. To protect a single object from pruning, annotate it with `argocd.argoproj.io/sync-options: Prune=false`.
+Whether to turn on `selfHeal` or `prune` by default is still open in #223. Prune is risky when Argo CD manages itself and Gitea. To turn either on yourself, set it in the ApplicationSet templates' `syncPolicy.automated` in `init/init.yaml`. To protect a single object from pruning, annotate it with `argocd.argoproj.io/sync-options: Prune=false`.
 
 ## Adding an app
 
-The `init` ApplicationSet uses a **list** of directories, not a scan of the repo ([#233](https://github.com/hyperspike/pivot/issues/233)). A new top-level directory does nothing until you add it to that list. The `pivot` AppProject also only allows the namespaces and cluster-scoped kinds that `pivot run` applied. To add an app called `myapp`, in one pull request:
+The `init` ApplicationSet, which syncs directories of plain manifests, uses a **list** of directories, not a scan of the repo ([#233](https://github.com/hyperspike/pivot/issues/233)). A new top-level directory does nothing until you add it to that list. The `pivot` AppProject also only allows the namespaces and cluster-scoped kinds that `pivot run` applied. To add an app called `myapp`, in one pull request:
 
 1. **Add the directory**, with a `kustomization.yaml` that sets the namespace:
 
@@ -105,6 +105,8 @@ The `init` ApplicationSet uses a **list** of directories, not a scan of the repo
    If the app has cluster-scoped objects other than its Namespace, such as CRDs or ClusterRoles of kinds pivot didn't install, add each kind to `clusterResourceWhitelist` as well.
 
 Once Argo CD has synced `init/`, the ApplicationSet creates a `myapp` Application.
+
+pivot's own components are in the other ApplicationSet, `charts`, which installs each from its Helm chart in Gitea's package registry, pinned by digest ([#164](https://github.com/hyperspike/pivot/issues/164)). To install an app from a chart the same way, push the chart to the registry, add an element to `charts` with its `path`, `namespace`, `chartURL` and `digest`, add `<path>/values.yaml` and a `<path>/kustomization.yaml` holding its namespace, and add the chart's `oci://` URL to the AppProject's `sourceRepos`. Argo CD pulls it as the `argocd` user, which can read the `infra` org's packages, and needs a repository Secret for the URL, like the `chart-*` ones pivot created in `argocd`. See [Upgrading a component](upgrading.md#upgrading-a-component) for pushing a chart.
 
 Everything in `pivot` shares one AppProject, so an app gets the same rights as the platform. Options under discussion in #233 include a separate, narrower AppProject for workloads, and a `pivot app add` scaffold. If you add your own AppProject, copy the `sourceIntegrity` block from the `pivot` one. Without it, Argo CD syncs that project's apps from unsigned commits.
 
