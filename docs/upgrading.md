@@ -8,7 +8,7 @@
 - [From Zalando postgres-operator to CloudNativePG](#from-zalando-postgres-operator-to-cloudnativepg) ([#249](https://github.com/hyperspike/pivot/issues/249))
 - [Syncing with server-side apply](#syncing-with-server-side-apply), needed before upgrading Argo CD or CloudNativePG through git
 
-A `pivot upgrade` command that pushes new charts, bumps their digests and applies migrations like these for you is proposed in [#235](https://github.com/hyperspike/pivot/issues/235). Renovate pull requests are another option discussed in #229.
+`pivot upgrade` ([#235](https://github.com/hyperspike/pivot/issues/235)) moves the components to the releases a newer pivot pins. It doesn't do the migrations below. Renovate pull requests are another option discussed in [#229](https://github.com/hyperspike/pivot/issues/229).
 
 ## Upgrading a component
 
@@ -16,7 +16,43 @@ Since [#164](https://github.com/hyperspike/pivot/issues/164), each component is 
 
 Repos bootstrapped before #164 vendor each release manifest instead; see [Repos with vendored manifests](#repos-with-vendored-manifests).
 
-Read the component's release notes first, and upgrade one component per pull request, so a failed sync points at one change. `pivot upgrade` ([#235](https://github.com/hyperspike/pivot/issues/235)) is meant to do the first three steps for you.
+Read the component's release notes first, and upgrade one component per pull request, so a failed sync points at one change.
+
+### With `pivot upgrade`
+
+Install the newer pivot, then run `pivot upgrade` from the directory that holds `infra/`, with the same `--context`, `-n` and `-u` you bootstrapped with:
+
+```text
+$ pivot upgrade --dry-run
+argo-cd: v3.6.4 → v3.7.0 (chart 10.21.0)
+cert-manager: up to date, chart v1.21.3
+...
+$ pivot upgrade argo-cd
+argo-cd: v3.6.4 → v3.7.0 (chart 10.21.0)
+
+Committed to branch pivot-upgrade in infra/. Review it, then push it and open a pull request:
+...
+```
+
+For each component named, or every component if none is, it:
+
+1. pulls the chart this pivot pins and checks it against the pinned digest and the publisher's signature, as `pivot run` does
+2. renders it with the repo's `<component>/values.yaml`, for the cluster's Kubernetes version and APIs, so a chart that needs different values fails now and not in Argo CD
+3. pushes it to the `infra` org's registry through a port-forward, as the admin user. The password comes from `--password-file` or `PIVOT_PASSWD`, or else from the cluster, as `pivot password` reads it.
+4. on a new branch (`--branch`, default `pivot-upgrade`), commits a change per component: the new digest in the `charts` ApplicationSet, any cluster-scoped kinds or namespaces the new chart needs added to the `pivot` AppProject, and the version in `README.md`
+
+Nothing changes in the cluster until you merge, since Argo CD pulls each chart by the digest in git. Push the branch and merge it through a pull request as in step 4 of [By hand](#by-hand).
+
+It skips components that are already up to date. It also skips a component when the repo's `README.md` lists a newer release than this pivot pins, so an older pivot doesn't downgrade it. `--dry-run` reports what would change, and doesn't push or commit. It needs no cluster, and renders for the Kubernetes version a dry `pivot run` uses.
+
+What it leaves to you:
+
+- **`values.yaml`.** It never changes them. If a component's values differ from what this pivot would generate, because you edited them or pivot's defaults changed, it says so. Compare the file with `internal/chart/values/<component>.yaml` in the new pivot's source.
+- **The order.** Upgrade Argo CD and forge-operator one at a time (`pivot upgrade argo-cd`), and watch them sync before the next, since they manage themselves and Gitea. See the list below.
+- **Migrations** like the ones further down this page, and repos with vendored manifests.
+- **A pull request.** It commits on a branch and doesn't push it. Its commits aren't signed. Argo CD checks only the commit at the head of `main`, which is the merge commit Gitea signs.
+
+### By hand
 
 1. **Pull the chart and check its signature.** Every chart pivot installs is signed with a `.prov` file, and pivot carries the keys, with where each comes from, in [`internal/chart/keys`](../internal/chart/keys/README.md). Import the publisher's key into a keyring, then:
 

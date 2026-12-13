@@ -72,10 +72,6 @@ const pullTries = 5
 // check. All of them are reported, and the charts that were pulled are
 // returned too, for a dry run to carry on with.
 func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) (map[string]*chart.Chart, error) {
-	sources, err := chart.Sources()
-	if err != nil {
-		return nil, err
-	}
 	var errs []error
 	pins, unpinned := pinnedCharts(v)
 	versions := componentVersions(v)
@@ -86,6 +82,19 @@ func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) (ma
 		}
 		errs = append(errs, fmt.Errorf("%s %s: %w%s", name, versions[name], errUnpinned, want))
 	}
+	charts, err := pullPins(ctx, log, pins)
+	return charts, errors.Join(append(errs, err)...)
+}
+
+// pullPins pulls and checks the charts pins pin, by component. Every chart
+// that couldn't be pulled or failed its check is reported, and the charts
+// that were pulled are returned too.
+func pullPins(ctx context.Context, log *zap.SugaredLogger, pins map[string]chart.Pin) (map[string]*chart.Chart, error) {
+	sources, err := chart.Sources()
+	if err != nil {
+		return nil, err
+	}
+	var errs []error
 	names := make([]string, 0, len(pins))
 	for name := range pins {
 		names = append(names, name)

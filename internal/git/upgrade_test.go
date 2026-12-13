@@ -1,0 +1,177 @@
+package git
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.uber.org/zap"
+)
+
+// testdata/init.yaml and README.md are from pivot run --dry-run.
+func readTestdata(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+const argoDigest = "sha256:aac1f041ec9a3aedbc63fb12f7f7255e69fedb5dda6c851619e797e60aadd63b"
+
+func TestChartElements(t *testing.T) {
+	els, err := ChartElements(readTestdata(t, "init.yaml"), "charts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(els) != 5 {
+		t.Fatalf("got %d elements, want 5: %+v", len(els), els)
+	}
+	argo := els[0]
+	if argo.Path != "argocd" || argo.Namespace != "argocd" || argo.Digest != argoDigest ||
+		argo.ChartURL != "oci://gitea.pivot.svc/infra/argo-cd" {
+		t.Errorf("first element %+v", argo)
+	}
+	if _, err := ChartElements(readTestdata(t, "init.yaml"), "nope"); !errors.Is(err, ErrNoCharts) {
+		t.Errorf("missing ApplicationSet: %v, want ErrNoCharts", err)
+	}
+}
+
+func TestSetDigest(t *testing.T) {
+	in := readTestdata(t, "init.yaml")
+	const next = "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+	out, err := SetDigest(in, argoDigest, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Replace(string(in), argoDigest, next, 1); string(out) != want {
+		t.Error("SetDigest changed more than the digest")
+	}
+	els, err := ChartElements(out, "charts")
+	if err != nil || els[0].Digest != next {
+		t.Errorf("after SetDigest: %+v, %v", els, err)
+	}
+	if _, err := SetDigest(in, next, argoDigest); err == nil {
+		t.Error("a digest that isn't there should be an error")
+	}
+	twice := append(append([]byte{}, in...), []byte("        digest: "+argoDigest+"\n")...)
+	if _, err := SetDigest(twice, argoDigest, next); err == nil {
+		t.Error("a digest that's there twice should be an error")
+	}
+}
+
+func TestAllowInProject(t *testing.T) {
+	in := readTestdata(t, "init.yaml")
+	same, added, err := AllowInProject(in, "pivot", Allowed{
+		Kinds:      []GroupKind{{"rbac.authorization.k8s.io", "ClusterRole"}},
+		Namespaces: []string{"argocd"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !added.Empty() || string(same) != string(in) {
+		t.Errorf("allowing what's allowed changed the file, added %+v", added)
+	}
+
+	out, added, err := AllowInProject(in, "pivot", Allowed{
+		Kinds:      []GroupKind{{"scheduling.k8s.io", "PriorityClass"}, {"", "Namespace"}},
+		Namespaces: []string{"kube-system"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(added.Kinds) != 1 || added.Kinds[0].Kind != "PriorityClass" ||
+		len(added.Namespaces) != 1 || added.Namespaces[0] != "kube-system" {
+		t.Errorf("added %+v", added)
+	}
+	// Only lines added: the rest of the file reads as pivot run wrote it.
+	inLines, outLines := strings.Split(string(in), "\n"), strings.Split(string(out), "\n")
+	j := 0
+	for _, l := range outLines {
+		if j < len(inLines) && l == inLines[j] {
+			j++
+		}
+	}
+	if j != len(inLines) {
+		t.Errorf("rewriting the AppProject changed line %d, %q:\n%s", j+1, inLines[j], out)
+	}
+	if extra := len(outLines) - len(inLines); extra != 4 {
+		t.Errorf("added %d lines, want 4:\n%s", extra, out)
+	}
+	for _, want := range []string{"  - group: scheduling.k8s.io\n    kind: PriorityClass\n",
+		"  - namespace: kube-system\n    server: https://kubernetes.default.svc\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q", want)
+		}
+	}
+	if _, _, err := AllowInProject(in, "other", Allowed{}); err == nil {
+		t.Error("a missing AppProject should be an error")
+	}
+}
+
+func TestSetReadmeVersion(t *testing.T) {
+	in := readTestdata(t, "README.md")
+	out, ok := SetReadmeVersion(in, "argoproj/argo-cd", "v3.7.0")
+	if !ok {
+		t.Fatal("no Argo CD row")
+	}
+	want := "| [Argo CD](https://github.com/argoproj/argo-cd) | [v3.7.0](https://github.com/argoproj/argo-cd/releases/tag/v3.7.0) |"
+	if !strings.Contains(string(out), want) || strings.Count(string(out), "v3.6.4") != 0 {
+		t.Errorf("README:\n%s", out)
+	}
+	if strings.Replace(string(out), "v3.7.0", "v3.6.4", 2) != string(in) {
+		t.Error("changed more than the Argo CD row")
+	}
+	if _, ok := SetReadmeVersion(in, "zalando/postgres-operator", "v1"); ok {
+		t.Error("found a row that isn't there")
+	}
+}
+
+func TestOpenRepoBranchCommit(t *testing.T) {
+	dir := t.TempDir()
+	log := zap.NewNop().Sugar()
+	created, err := CreateRepo(context.Background(), log, dir, DefaultVersions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = created
+	s, err := OpenRepo(context.Background(), log, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clean(); err != nil {
+		t.Errorf("fresh repo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clean(); err == nil || !strings.Contains(err.Error(), "README.md") {
+		t.Errorf("edited README: %v", err)
+	}
+	if err := s.Commit("edit", map[string][]byte{"README.md": []byte("edited"), "init/init.yaml": []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.NewBranch("pivot-upgrade"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit("on the branch", map[string][]byte{"init/init.yaml": []byte("y")}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := s.Repo.Head()
+	if err != nil || head.Name().Short() != "pivot-upgrade" {
+		t.Errorf("HEAD %v, %v", head, err)
+	}
+	if b, err := s.ReadFile("init/init.yaml"); err != nil || string(b) != "y" {
+		t.Errorf("ReadFile: %q, %v", b, err)
+	}
+	if err := s.NewBranch("pivot-upgrade"); !errors.Is(err, ErrBranchExists) {
+		t.Errorf("existing branch: %v", err)
+	}
+	if _, err := s.ReadFile("../escape"); err == nil {
+		t.Error("ReadFile outside the repo should fail")
+	}
+}

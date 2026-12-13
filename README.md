@@ -20,6 +20,7 @@ Available Commands:
   password    fetch the generated pivot password
   proxy       proxy a service
   run         start pivoting
+  upgrade     upgrade the components in an infra repo to the charts this pivot pins
   version     print the version of the application
 
 Flags:
@@ -183,7 +184,7 @@ pivot records the versions it installed in the `infra` repo's `README.md` and in
 
 ## Upgrading
 
-To upgrade a component in an existing `infra` repo, see [Upgrading a component](docs/upgrading.md#upgrading-a-component). `infra` repos bootstrapped before pivot moved to forge-operator need a one-time migration; see [docs/upgrading.md](docs/upgrading.md).
+After installing a newer pivot, `pivot upgrade` moves an existing `infra` repo to the releases it pins. It pushes the new charts to Gitea and commits their digests to a branch, and Argo CD rolls them out once you merge that branch through a pull request. Run `pivot upgrade --dry-run` first to see what would change. See [Upgrading a component](docs/upgrading.md#upgrading-a-component), which also covers doing it by hand. `infra` repos bootstrapped before pivot moved to forge-operator need a one-time migration; see [docs/upgrading.md](docs/upgrading.md).
 
 ## Installation
 

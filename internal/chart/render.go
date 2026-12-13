@@ -83,10 +83,12 @@ func (r Release) ValuesWith(settings map[string]interface{}) ([]byte, error) {
 		// Only comments, and maybe "{}", which can't be followed by keys.
 		text = comments(text)
 	}
-	out := strings.TrimRight(text, "\n") + "\n\n" +
-		"# Set by pivot run for this cluster.\n"
+	out := strings.TrimRight(text, "\n") + "\n\n" + SettingsComment
 	return append([]byte(out), gen...), nil
 }
+
+// SettingsComment starts the values ValuesWith adds for the cluster.
+const SettingsComment = "# Set by pivot run for this cluster.\n"
 
 // comments returns only the comment lines of a YAML file.
 func comments(s string) string {
