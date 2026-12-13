@@ -291,6 +291,11 @@ func planUpgrades(out io.Writer, charts map[string]*chart.Chart, byPath map[stri
 			return nil, err
 		}
 		from := byPath[r.Name]
+		// Argo CD installs into the element's namespace, so render and
+		// size up the chart for that one, should it differ from pivot's.
+		if from.Namespace != "" {
+			r.Namespace = from.Namespace
+		}
 		if from.Digest == a.Digest.String() {
 			printf(out, "%s: up to date, chart %s\n", name, c.Version)
 			continue

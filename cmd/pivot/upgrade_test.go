@@ -423,3 +423,43 @@ func TestDescribeAllow(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// TestUpgradeElementNamespace checks that a chart is rendered and sized up
+// for the namespace its charts ApplicationSet element installs it in, which
+// is Argo CD's destination, not the one pivot would pick.
+func TestUpgradeElementNamespace(t *testing.T) {
+	dir := upgradeRepo(t)
+	stubbed := pullPinned
+	pullPinned = func(ctx context.Context, src chart.Source, p chart.Pin) (*chart.Chart, error) {
+		if src.Chart == chart.ArgoCD {
+			return chartWith(t, chart.ArgoCD, "2.0.0", map[string]string{
+				"templates/cm.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" +
+					"  namespace: '{{ .Release.Namespace }}'\n",
+			}), nil
+		}
+		return stubbed(ctx, src, p)
+	}
+	repo, err := git.OpenRepo(context.Background(), zap.NewNop().Sugar(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initYAML, err := repo.ReadFile(git.InitFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := bytes.Replace(initYAML, []byte("        namespace: argocd\n        path: argocd\n"),
+		[]byte("        namespace: argo-alt\n        path: argocd\n"), 1)
+	if bytes.Equal(moved, initYAML) {
+		t.Fatal("no argocd element to move")
+	}
+	if err := repo.Commit("Argo CD in another namespace", map[string][]byte{git.InitFile: moved}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := upgrade(context.Background(), zap.NewNop().Sugar(), &out, upgradeOptions{dir: dir, dryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "the pivot AppProject now allows argo-alt") {
+		t.Errorf("element namespace:\n%s", out.String())
+	}
+}
