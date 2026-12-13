@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +18,6 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"go.uber.org/zap"
 	kusttypes "sigs.k8s.io/kustomize/api/types"
-	"sigs.k8s.io/kustomize/kyaml/resid"
 	sigsyaml "sigs.k8s.io/yaml"
 )
 
@@ -93,105 +90,7 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 	if err = s.readme(v); err != nil {
 		return nil, err
 	}
-	if err = s.addUrl(
-		"https://raw.githubusercontent.com/argoproj/argo-cd/"+v.ArgoCD+"/manifests/install.yaml",
-		"argocd/argocd.yaml",
-		"adding argo-cd "+v.ArgoCD); err != nil {
-		return nil, err
-	}
-	if err = s.addNamespace("argocd", "adding argo-cd namespace"); err != nil {
-		s.log.Errorw("failed to add argo-cd namespace", "error", err)
-		return nil, err
-	}
-	if err = s.createKustomization("argocd", "adding argo-cd kustomization"); err != nil {
-		return nil, err
-	}
-	if err = s.addUrl(
-		"https://github.com/cert-manager/cert-manager/releases/download/"+v.CertManager+"/cert-manager.yaml",
-		"cert-manager/cert-manager.yaml",
-		"adding cert-manager "+v.CertManager); err != nil {
-		return nil, err
-	}
-	if err = s.createKustomization(certManagerDir, "adding cert-manager kustomization"); err != nil {
-		return nil, err
-	}
-	if err = s.fixCertManagerLeaderElection(); err != nil {
-		return nil, err
-	}
-	if err = s.addUrl(
-		"https://github.com/hyperspike/valkey-operator/releases/download/"+v.ValkeyOperator+"/install.yaml",
-		"valkey-operator/valkey-operator.yaml",
-		"adding valkey-operator "+v.ValkeyOperator); err != nil {
-		return nil, err
-	}
-	if err = s.createKustomization("valkey-operator", "adding valkey kustomization"); err != nil {
-		return nil, err
-	}
-	// CloudNativePG runs Gitea's database. Its release manifest creates
-	// and uses the cnpg-system namespace, so the kustomization keeps it
-	// there rather than moving it to one named after the directory.
-	if err = s.addUrl(CNPGManifestURL(v.CNPG), CNPGDir+"/"+CNPGDir+".yaml",
-		"adding cloudnative-pg "+v.CNPG); err != nil {
-		return nil, err
-	}
-	if err = s.createKustomizationWithNamespace(CNPGDir, CNPGNamespace,
-		"adding cloudnative-pg kustomization"); err != nil {
-		return nil, err
-	}
-	if err = s.addUrl(
-		"https://github.com/hyperspike/forge-operator/releases/download/"+v.ForgeOperator+"/install.yaml",
-		"forge-operator/forge-operator.yaml",
-		"adding forge-operator "+v.ForgeOperator); err != nil {
-		return nil, err
-	}
-	if err = s.createKustomization("forge-operator", "adding forge-operator kustomization"); err != nil {
-		return nil, err
-	}
 	return s, nil
-}
-
-// certManagerDir is the infra directory, and the namespace, cert-manager is
-// installed in.
-const certManagerDir = "cert-manager"
-
-// certManagerLeaderElection appends a flag to the first container. The
-// release manifest already sets it to kube-system, and the last one wins.
-// Appending needs neither the flag's position nor the other arguments, so
-// it still applies when the manifest is upgraded.
-const certManagerLeaderElection = `- op: add
-  path: /spec/template/spec/containers/0/args/-
-  value: --leader-election-namespace=` + certManagerDir + "\n"
-
-// fixCertManagerLeaderElection has cert-manager and its cainjector take
-// their leader-election leases in cert-manager's namespace. The release
-// manifest uses kube-system, with Roles there that allow it, but the
-// kustomization's namespace moves those Roles to cert-manager. Without
-// this neither can become leader, and no certificate is issued.
-func (s *Spool) fixCertManagerLeaderElection() error {
-	return s.addToKustomization(certManagerDir, "leader-election.yaml", "patches",
-		[]byte(certManagerLeaderElection), &kusttypes.Selector{
-			ResId: resid.ResId{
-				Gvk: resid.Gvk{Group: "apps", Kind: "Deployment"},
-				// A regular expression, which kustomize anchors.
-				Name: "cert-manager|cert-manager-cainjector",
-			},
-		})
-}
-
-const (
-	// CNPGDir is the infra directory, and the Argo CD Application, that
-	// installs CloudNativePG.
-	CNPGDir = "cloudnative-pg"
-	// CNPGNamespace is where CloudNativePG's release manifest installs the
-	// operator.
-	CNPGNamespace = "cnpg-system"
-)
-
-// CNPGManifestURL is the release manifest of CloudNativePG version, a tag
-// such as v1.30.2. Its file name has the version without the "v".
-func CNPGManifestURL(version string) string {
-	return "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/" +
-		version + "/cnpg-" + strings.TrimPrefix(version, "v") + ".yaml"
 }
 
 // Add a README.md file to the repository
@@ -343,83 +242,85 @@ func (s *Spool) AddExisting(path string) error {
 	return nil
 }
 
-func (s *Spool) addUrl(url, filePath, msg string) error {
+// ValuesFile is the file in a component's directory that holds the values
+// its chart is rendered with.
+const ValuesFile = "values.yaml"
+
+// AddComponent adds dir, the directory of a component installed from its
+// chart, and commits it. It holds the chart's values, and a kustomization
+// of the objects pivot adds beside the chart: to start with, the namespace
+// the chart is installed in. Argo CD renders the chart with the values, and
+// applies the kustomization as well.
+func (s *Spool) AddComponent(dir, namespace string, values []byte) error {
 	w, err := s.Repo.Worktree()
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	ns, err := sigsyaml.Marshal(map[string]interface{}{
+		"apiVersion": "v1",
+		"kind":       "Namespace",
+		"metadata":   map[string]interface{}{"name": namespace},
+	})
 	if err != nil {
 		return err
 	}
-	res, err := http.DefaultClient.Do(req)
+	k, err := sigsyaml.Marshal(&kusttypes.Kustomization{
+		Namespace: namespace,
+		Resources: []string{"namespace.yaml"},
+	})
 	if err != nil {
 		return err
 	}
-	readBody, err := io.ReadAll(res.Body)
-	if err != nil {
-		return err
-	}
-	if err := res.Body.Close(); err != nil {
-		return err
-	}
-	// A wrong version tag is a 404 here; don't commit the error page.
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", url, res.Status)
-	}
-	f := filepath.Join(s.Path, filePath)
-	if strings.Count(f, "/") > 1 {
-		if err := os.MkdirAll(filepath.Dir(f), 0750); err != nil {
+	files := []struct {
+		name    string
+		content []byte
+	}{{"namespace.yaml", ns}, {"kustomization.yaml", k}, {ValuesFile, values}}
+	for _, f := range files {
+		if err := s.writeFile(dir, f.name, f.content); err != nil {
+			return err
+		}
+		if _, err = w.Add(filepath.Join(dir, f.name)); err != nil {
 			return err
 		}
 	}
-	if err = os.WriteFile(f, readBody, 0600); err != nil {
-		return err
-	}
-	s.log.Infow("added file", "file", f)
-	if _, err = w.Add(filePath); err != nil {
-		return err
-	}
-	if err = s.commit(msg); err != nil {
-		return err
-	}
-	return nil
+	return s.commit("adding " + dir)
 }
 
-func (s *Spool) addNamespace(path, msg string) error {
+// WriteValues replaces dir's values.yaml with values and commits it, if
+// that changes it.
+func (s *Spool) WriteValues(dir string, values []byte) error {
 	w, err := s.Repo.Worktree()
 	if err != nil {
 		return err
 	}
-	f := filepath.Join(s.Path, path, "namespace.yaml")
-	if strings.Count(f, "/") > 1 {
-		if err := os.MkdirAll(filepath.Dir(f), 0750); err != nil {
-			return err
-		}
+	if err := s.writeFile(dir, ValuesFile, values); err != nil {
+		return err
 	}
-	if !strings.HasPrefix(f, s.Path) {
-		return fmt.Errorf("invalid file path %s", f)
+	file := filepath.Join(dir, ValuesFile)
+	if _, err = w.Add(file); err != nil {
+		return err
 	}
-	fh, err := os.OpenFile(filepath.Clean(f), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	status, err := w.Status()
 	if err != nil {
 		return err
 	}
-	defer func() {
-		err := fh.Close()
-		if err != nil {
-			s.log.Errorw("error closing file", "error", err)
-		}
-	}()
-	if _, err = fh.Write([]byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: " + path + "\n")); err != nil {
+	if fs, ok := status[filepath.ToSlash(file)]; !ok || fs.Staging == git.Unmodified {
+		return nil
+	}
+	return s.commit("updating " + file)
+}
+
+// writeFile writes content to dir/name in the repository, making dir if
+// it isn't there.
+func (s *Spool) writeFile(dir, name string, content []byte) error {
+	f := filepath.Join(s.Path, dir, name)
+	if !strings.HasPrefix(filepath.Clean(f), filepath.Clean(s.Path)+string(filepath.Separator)) {
+		return fmt.Errorf("invalid file path %s", f)
+	}
+	if err := os.MkdirAll(filepath.Dir(f), 0750); err != nil {
 		return err
 	}
-	if _, err = w.Add(path + "/namespace.yaml"); err != nil {
-		return err
-	}
-	if err = s.commit(msg); err != nil {
-		return err
-	}
-	return nil
+	return os.WriteFile(f, content, 0600)
 }
 
 func dirIncludes(files []os.DirEntry, name string) bool {

@@ -86,8 +86,8 @@ Once installed, you can start the bootstrapping process.
     *   `-r, --remote string`: Set the remote repository domain (default "git.local.net").
     *   `--argocd-host string`: Host Argo CD is served at, for SSO through Gitea (default "argocd.local.net").
     *   `-c, --context string`: Use an explicit Kubernetes context (env `PIVOT_CONTEXT`) instead of the current one. A global flag: `pivot proxy` and `pivot password` honor it too.
-    *   `-d, --dry-run`: Generate `infra/` locally without touching the cluster. It still downloads the manifests and commits. Delete `infra/` before the real run. See [What `--dry-run` does](docs/prerequisites.md#what---dry-run-does).
-    *   `--argocd-version`, `--cert-manager-version`, `--valkey-operator-version`, `--cnpg-version`, `--forge-operator-version`: Install a different release of a component than the one this pivot release pins, or `latest` for its newest GitHub release. See [Component versions](README.md#component-versions).
+    *   `-d, --dry-run`: Generate `infra/` locally without touching the cluster. It still pulls the charts and commits. Delete `infra/` before the real run. See [What `--dry-run` does](docs/prerequisites.md#what---dry-run-does).
+    *   `--argocd-version`, `--cert-manager-version`, `--valkey-operator-version`, `--cnpg-version`, `--forge-operator-version`: The release of each component to install. pivot installs components from Helm charts it pins, so only the release this pivot pins is accepted; anything else stops the run. See [Component versions](README.md#component-versions).
 
 ### Re-running pivot
 
@@ -180,12 +180,14 @@ To have ArgoCD sync commits you sign yourself, for example to push to `main` in 
     gpg --list-keys --keyid-format long you@example.com   # the ID follows "ed25519/" or "rsa4096/"
     gpg --armor --export <KEY_ID>
     ```
-2.  Add it to `argocd/gpg-keys.yaml`, under `data`, keyed by its ID:
+2.  Add it to `argocd/values.yaml`, under `configs.gpg.keys`, keyed by its ID:
     ```yaml
-    data:
-      <KEY_ID>: |
-        -----BEGIN PGP PUBLIC KEY BLOCK-----
-        ...
+    configs:
+      gpg:
+        keys:
+          <KEY_ID>: |
+            -----BEGIN PGP PUBLIC KEY BLOCK-----
+            ...
     ```
 3.  Add the ID to the `keys` of the `pivot` AppProject's `sourceIntegrity` policy in `init/init.yaml`. If your key has a signing subkey (`gpg --list-keys --keyid-format long` shows a `sub` line marked `[S]`), git signs with that subkey, so add its ID too.
 4.  To push to `main` directly, edit the `infra` `Repo` in `gitea/gitea.yaml`: under `branchProtections`, set `enablePush: true` and list your Gitea user in `pushAllowlistUsers`.
@@ -236,4 +238,4 @@ If forge-operator generates a new signing key, for example because the Forge was
     kubectl -n argocd patch appproject pivot --type json \
       -p '[{"op": "add", "path": "/spec/sourceIntegrity/git/policies/0/gpg/keys/-", "value": "<ID>"}]'
     ```
-3.  Make the same change in the repo through a pull request: the key in `argocd/gpg-keys.yaml` and the IDs in `init/init.yaml`, as in [Trusting your own signing key](#trusting-your-own-signing-key). You can drop the old key's entries in the same pull request. Gitea signs the merge with the new key, which ArgoCD now trusts.
+3.  Make the same change in the repo through a pull request: the key under `configs.gpg.keys` in `argocd/values.yaml` and the IDs in `init/init.yaml`, as in [Trusting your own signing key](#trusting-your-own-signing-key). You can drop the old key's entries in the same pull request. Gitea signs the merge with the new key, which ArgoCD now trusts.

@@ -177,6 +177,49 @@ func TestRenderErrors(t *testing.T) {
 }
 
 // TestReleases checks every component has a release with a values file.
+func TestValuesWith(t *testing.T) {
+	settings := map[string]interface{}{
+		"global": map[string]interface{}{"domain": "argocd.example.com"},
+		// A GPG key ID of only digits must stay a string.
+		"configs": map[string]interface{}{"gpg": map[string]interface{}{"keys": map[string]interface{}{"1234567890123456": "k"}}},
+	}
+	for _, name := range []string{ArgoCD, ValkeyOperator} {
+		r := Releases[name]
+		out, err := r.ValuesWith(settings)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := map[string]interface{}{}
+		if err := yaml.UnmarshalStrict(out, &got); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		base, _ := r.Values()
+		want := map[string]interface{}{}
+		if err := yaml.Unmarshal(base, &want); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range settings {
+			want[k] = v
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: values = %v, want %v", name, got, want)
+		}
+		if !strings.HasPrefix(string(out), string(base[:20])) {
+			t.Errorf("%s: the base values' comments are gone:\n%s", name, out)
+		}
+	}
+	if _, err := Releases[ArgoCD].ValuesWith(map[string]interface{}{"crds": "x"}); err == nil {
+		t.Error("settings that override pivot's values should be refused")
+	}
+	same, err := Releases[CertManager].ValuesWith(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base, _ := Releases[CertManager].Values(); string(same) != string(base) {
+		t.Error("no settings should leave the values as they are")
+	}
+}
+
 func TestReleases(t *testing.T) {
 	for name := range DefaultPins {
 		r, ok := Releases[name]
@@ -204,7 +247,8 @@ var releaseManifests = map[string]string{
 	ArgoCD: "https://raw.githubusercontent.com/argoproj/argo-cd/" + git.DefaultVersions.ArgoCD + "/manifests/install.yaml",
 	CertManager: "https://github.com/cert-manager/cert-manager/releases/download/" +
 		git.DefaultVersions.CertManager + "/cert-manager.yaml",
-	CloudNativePG: git.CNPGManifestURL(git.DefaultVersions.CNPG),
+	CloudNativePG: "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/" +
+		git.DefaultVersions.CNPG + "/cnpg-" + strings.TrimPrefix(git.DefaultVersions.CNPG, "v") + ".yaml",
 	ValkeyOperator: "https://github.com/hyperspike/valkey-operator/releases/download/" +
 		git.DefaultVersions.ValkeyOperator + "/install.yaml",
 	ForgeOperator: "https://github.com/hyperspike/forge-operator/releases/download/" +

@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"sort"
+
+	"go.uber.org/zap"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"hyperspike.io/pivot/internal/chart"
+	"hyperspike.io/pivot/internal/git"
+	"hyperspike.io/pivot/internal/kubernetes"
+)
+
+// installer adds components to the infra repo and installs them from their
+// charts, rendered with the values it commits: what Argo CD renders once it
+// takes over, so its first sync has nothing to change.
+type installer struct {
+	log    *zap.SugaredLogger
+	k8s    *kubernetes.K8s
+	repo   *git.Spool
+	charts map[string]*chart.Chart
+	dryRun bool
+}
+
+// install commits the directory of name, a component, with values, then
+// renders its chart with them and applies it. The chart is rendered for the
+// cluster's APIs as they are now, with the CRDs of the components installed
+// before it, as Argo CD will render it. A dry run skips a chart that wasn't
+// pulled.
+func (in *installer) install(ctx context.Context, name string, values []byte) error {
+	r, ok := chart.Releases[name]
+	if !ok {
+		return fmt.Errorf("%s has no release", name)
+	}
+	if err := in.repo.AddComponent(r.Name, r.Namespace, values); err != nil {
+		return fmt.Errorf("adding %s to the repo: %w", r.Name, err)
+	}
+	c, ok := in.charts[name]
+	if !ok {
+		if in.dryRun {
+			in.log.Warnw("dry run: no chart pulled, so it isn't rendered", "component", name)
+			return nil
+		}
+		return fmt.Errorf("%s: no chart pulled", name)
+	}
+	kubeVersion, apiVersions, err := in.k8s.Server()
+	if err != nil {
+		return fmt.Errorf("reading the cluster's version and APIs for %s: %w", name, err)
+	}
+	cluster := chart.Cluster{KubeVersion: kubeVersion, APIVersions: apiVersions}
+	m, err := c.Render(ctx, r, cluster, values)
+	if err != nil {
+		return err
+	}
+	// The namespace first, as the directory's kustomization has it: the
+	// charts don't create their own.
+	ns := []*unstructured.Unstructured{{Object: map[string]interface{}{
+		"apiVersion": "v1",
+		"kind":       "Namespace",
+		"metadata":   map[string]interface{}{"name": r.Namespace},
+	}}}
+	return in.k8s.ApplyRelease(r.Namespace, ns, m.PreInstall, m.Objects, m.PostInstall)
+}
+
+// argoValues are the values Argo CD is installed with: pivot's, and the
+// settings it generates for the cluster.
+func argoValues(s kubernetes.ArgoSettings) ([]byte, error) {
+	settings, err := s.Values()
+	if err != nil {
+		return nil, err
+	}
+	return chart.Releases[chart.ArgoCD].ValuesWith(settings)
+}
+
+// componentNames returns the names of charts' components, sorted.
+func componentNames(charts map[string]*chart.Chart) []string {
+	names := make([]string, 0, len(charts))
+	for name := range charts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// sortedCharts returns charts in component name order.
+func sortedCharts(charts map[string]*chart.Chart) []*chart.Chart {
+	out := make([]*chart.Chart, 0, len(charts))
+	for _, name := range componentNames(charts) {
+		out = append(out, charts[name])
+	}
+	return out
+}
+
+// chartApps returns the Applications that install charts, in component
+// name order, each pinned to the digest of the OCI artifact pivot pushes.
+func chartApps(charts map[string]*chart.Chart) ([]kubernetes.ChartApp, error) {
+	apps := make([]kubernetes.ChartApp, 0, len(charts))
+	for _, name := range componentNames(charts) {
+		c, r := charts[name], chart.Releases[name]
+		a, err := c.Artifact()
+		if err != nil {
+			return nil, err
+		}
+		apps = append(apps, kubernetes.ChartApp{
+			Name:      r.Name,
+			Namespace: r.Namespace,
+			Chart:     c.Name,
+			Digest:    a.Digest.String(),
+		})
+	}
+	return apps, nil
+}

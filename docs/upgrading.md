@@ -8,23 +8,75 @@
 - [From Zalando postgres-operator to CloudNativePG](#from-zalando-postgres-operator-to-cloudnativepg) ([#249](https://github.com/hyperspike/pivot/issues/249))
 - [Syncing with server-side apply](#syncing-with-server-side-apply), needed before upgrading Argo CD or CloudNativePG through git
 
-A `pivot upgrade` command that refreshes the vendored manifests and applies migrations like these for you is proposed in [#235](https://github.com/hyperspike/pivot/issues/235). Renovate pull requests are another option discussed in #229.
+A `pivot upgrade` command that pushes new charts, bumps their digests and applies migrations like these for you is proposed in [#235](https://github.com/hyperspike/pivot/issues/235). Renovate pull requests are another option discussed in #229.
 
 ## Upgrading a component
 
-Each component's release manifest is vendored into its own directory of `infra`, at the version pivot pinned ([#224](https://github.com/hyperspike/pivot/issues/224)). `infra/README.md` records which. To upgrade one, replace that file on a branch and merge it through a pull request. Argo CD then applies it like any other change.
+Since [#164](https://github.com/hyperspike/pivot/issues/164), each component is installed from its Helm chart. The chart is in the `infra` org's package registry in Gitea, and the `charts` ApplicationSet in `init/init.yaml` pins it by the digest of its OCI manifest. The component's directory holds only `values.yaml` and a kustomization. To upgrade one, push the new chart to the registry, then change its digest, and its values if the new release needs that, in a pull request. Argo CD installs the new chart once the pull request is merged. Pushing a chart alone changes nothing, since Argo CD pulls by digest.
 
-Read the component's release notes first, and upgrade one component per pull request, so a failed sync points at one change.
+Repos bootstrapped before #164 vendor each release manifest instead; see [Repos with vendored manifests](#repos-with-vendored-manifests).
+
+Read the component's release notes first, and upgrade one component per pull request, so a failed sync points at one change. `pivot upgrade` ([#235](https://github.com/hyperspike/pivot/issues/235)) is meant to do the first three steps for you.
+
+1. **Pull the chart and check its signature.** Every chart pivot installs is signed with a `.prov` file, and pivot carries the keys, with where each comes from, in [`internal/chart/keys`](../internal/chart/keys/README.md). Import the publisher's key into a keyring, then:
+
+   ```bash
+   helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$chart_version" --verify --keyring ~/.gnupg/pubring.gpg
+   ```
+
+   | Component | Chart |
+   |---|---|
+   | Argo CD | `oci://ghcr.io/argoproj/argo-helm/argo-cd` |
+   | cert-manager | `oci://quay.io/jetstack/charts/cert-manager` |
+   | CloudNativePG | `oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg` |
+   | valkey-operator | `oci://ghcr.io/hyperspike/charts/valkey-operator` |
+   | forge-operator | `oci://ghcr.io/hyperspike/charts/forge-operator` |
+
+   A chart's version isn't its component's: check the chart's `appVersion`.
+2. **Push it to the registry** as a member of the `infra` org's `admin` team. Gitea sends clients to its public address (`--remote`) for a token, so push there, trusting the pivot CA:
+
+   ```bash
+   kubectl -n cert-manager get secret pivot-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > pivot-ca.crt
+   helm registry login git.local.net --ca-file pivot-ca.crt -u pivot
+   helm push argo-cd-"$chart_version".tgz oci://git.local.net/infra --ca-file pivot-ca.crt
+   ```
+
+   `helm push` prints the manifest's digest. It differs from what `pivot run` would push for the same chart, since Helm adds a timestamp. That's fine: what matters is the digest you pin.
+3. **Change the digest.** On a branch, set the component's `digest` in the `charts` ApplicationSet's list in `init/init.yaml` to the one `helm push` printed. Compare the new chart's default values with the old one's (`helm show values`), change `<component>/values.yaml` if you need to, and update the version in `infra/README.md`.
+4. **Merge it.**
+
+   ```bash
+   git commit -am "Upgrade Argo CD to $chart_version"
+   pivot proxy &
+   git push local upgrade-argocd
+   # open a pull request at https://localhost:3000/infra/infra and merge it
+   ```
+
+   Argo CD syncs `init` first, which updates the ApplicationSet, and then the component's Application.
+
+Things to watch:
+
+- **Argo CD and forge-operator manage themselves and Gitea.** If an Argo CD upgrade breaks its sync, it can't fix itself through git. Render the chart from the merged `main` and apply it yourself:
+
+  ```bash
+  helm template argocd oci://git.local.net/infra/argo-cd@"$digest" --ca-file pivot-ca.crt \
+    --namespace argocd --include-crds -f infra/argocd/values.yaml | kubectl apply --server-side -f -
+  kubectl apply --server-side -k infra/argocd
+  ```
+
+  Argo CD has to keep supporting the AppProject's `sourceIntegrity` policy, or it stops syncing anything.
+- **The registry lives in the cluster it serves.** If Gitea is down, Argo CD can't pull any chart, its own included. Pull them from upstream again, as above; see [Disaster recovery](disaster-recovery.md).
+- **forge-operator installs its CRDs when it starts**, not from its chart. After an upgrade, wait for the new operator to be running before you merge changes that use new fields of `Forge`, `Repo` and the others.
+- **New namespaces or cluster-scoped kinds.** If a release adds a cluster-scoped kind (a new CRD, or a new kind of webhook configuration) that the `pivot` AppProject doesn't allow, the sync fails with a permission error. Add the kind to `clusterResourceWhitelist` in `init/init.yaml` first. See [Adding an app](day-2.md#adding-an-app).
+- **No prune.** Objects that a new release no longer ships aren't deleted ([#223](https://github.com/hyperspike/pivot/issues/223)). Find them in the Argo CD UI, where they're marked for pruning, and delete them if the release notes say to.
+
+### Repos with vendored manifests
+
+Repos bootstrapped before #164 keep working as they are: each component's release manifest is vendored into its directory, and the `init` ApplicationSet syncs every directory. To upgrade a component there, replace that file on a branch and merge it through a pull request.
 
 On a repo bootstrapped before server-side apply was turned on, do [Syncing with server-side apply](#syncing-with-server-side-apply) first, or upgrades of Argo CD and CloudNativePG fail to sync.
 
-```bash
-cd infra
-git switch main && git pull --ff-only local main
-git switch -c upgrade-cert-manager
-```
-
-Then fetch the new manifest. Each line uses the same URL that `pivot run` does:
+Fetch the new manifest. Each line uses the URL that `pivot run` used:
 
 | Component | Command |
 |---|---|
@@ -45,21 +97,9 @@ done > postgres-operator/postgres-operator.yaml
 
 CloudNativePG keeps patch releases on more than one minor line, so read its [supported releases](https://cloudnative-pg.io/documentation/current/supported_releases/) before moving to a new minor version.
 
-Update the version in `infra/README.md`, then commit, push the branch and merge it:
+Update the version in `infra/README.md`, then commit, push the branch and merge it. If an Argo CD upgrade breaks its sync, fix it with `kubectl apply --server-side -k infra/argocd` from the merged `main`.
 
-```bash
-git commit -am "Upgrade cert-manager to $tag"
-pivot proxy &
-git push local upgrade-cert-manager
-# open a pull request at https://localhost:3000/infra/infra and merge it
-```
-
-Things to watch:
-
-- **Argo CD and forge-operator manage themselves and Gitea.** If an Argo CD upgrade breaks its sync, it can't fix itself through git. Fix it with `kubectl apply --server-side -k infra/argocd` from the merged `main`. Argo CD has to keep supporting the AppProject's `sourceIntegrity` policy, or it stops syncing anything.
-- **forge-operator installs its CRDs when it starts**, not from its manifest. After an upgrade, wait for the new operator to be running before you merge changes that use new fields of `Forge`, `Repo` and the others.
-- **New namespaces or cluster-scoped kinds.** If a release adds a cluster-scoped kind (a new CRD, or a new kind of webhook configuration) that the `pivot` AppProject doesn't allow, the sync fails with a permission error. Add the kind to `clusterResourceWhitelist` in `init/init.yaml` first. See [Adding an app](day-2.md#adding-an-app).
-- **No prune.** Objects that a new release no longer ships aren't deleted ([#223](https://github.com/hyperspike/pivot/issues/223)). Find them in the Argo CD UI, where they're marked for pruning, and delete them if the release notes say to.
+Moving such a repo to charts isn't automated. It means replacing each vendored manifest with a `values.yaml`, moving the Argo CD patches into `argocd/values.yaml`, pushing the charts, and replacing the components in the `init` ApplicationSet with a `charts` ApplicationSet like the one a new bootstrap generates. A fresh `pivot run --dry-run` shows the layout.
 
 ## From gitea-operator to forge-operator
 
@@ -129,15 +169,20 @@ The two operators must not run at the same time: they take their leader-election
 
 ## Adding ArgoCD SSO through Gitea
 
-New bootstraps sign people in to ArgoCD through Gitea (see the [workflow](workflow.md)). It needs forge-operator with the `OAuthApp` resource, so finish the migration above first. To add it to an older repo, generate the files with a dry run in an empty directory, using the same `--namespace` and `--remote` as the original bootstrap:
+New bootstraps sign people in to ArgoCD through Gitea (see the [workflow](workflow.md)). It needs forge-operator with the `OAuthApp` resource, so finish the migration above first. To add it to an older repo, which still vendors Argo CD's manifest, generate the settings with a dry run in an empty directory, using the same `--namespace` and `--remote` as the original bootstrap:
 
 ```bash
 mkdir /tmp/pivot-sso && cd /tmp/pivot-sso
 pivot run --dry-run --namespace pivot --remote git.example.com --argocd-host argocd.example.com
-cp infra/argocd/oauthapps.yaml infra/argocd/oidc.yaml infra/argocd/rbac.yaml <your infra>/argocd/
+cp infra/argocd/oauthapps.yaml <your infra>/argocd/
 ```
 
-In your repo, add `oauthapps.yaml` to `resources` and `oidc.yaml` and `rbac.yaml` to `patches` in `argocd/kustomization.yaml`. A dry run issues no CA, so add the pivot CA to `oidc.config` in `argocd/oidc.yaml` yourself, as `rootCA`:
+In your repo, add `oauthapps.yaml` to `resources` in `argocd/kustomization.yaml`. A dry run no longer writes the `argocd-cm` and `argocd-rbac-cm` patches older repos use: the same settings are at the end of `infra/argocd/values.yaml`, under `configs.cm` and `configs.rbac`. Write them as patches in your repo:
+
+- `argocd/oidc.yaml`, a `ConfigMap` named `argocd-cm` whose `data` has `url: https://<--argocd-host>` and the `oidc.config` from `values.yaml`
+- `argocd/rbac.yaml`, a `ConfigMap` named `argocd-rbac-cm` whose `data` has the `policy.csv` and `scopes` from `values.yaml`
+
+and list both under `patches`. A dry run issues no CA, so add the pivot CA to `oidc.config` yourself, as `rootCA`:
 
 ```bash
 kubectl -n cert-manager get secret pivot-ca -o jsonpath='{.data.ca\.crt}' | base64 -d

@@ -29,10 +29,22 @@ The same applies to anything that can act as one of those:
 
 ## How Argo CD decides what to sync
 
-1. argocd-repo-server pulls `https://gitea.<namespace>.svc/infra/infra` as the `argocd` user. That user is only in the `readers` team, which can read code and packages and nothing else. TLS is verified against the pivot CA (`argocd/tls-certs.yaml`).
-2. The `pivot` AppProject's `sourceIntegrity` policy (`init/init.yaml`) uses `mode: head`. The commit at the target revision must be signed by a key in `argocd-gpg-keys-cm` (`argocd/gpg-keys.yaml`) whose ID the policy lists. Only the head commit is checked, not its ancestors, because a pull request's own commits are unsigned and only the merge commit is signed.
+1. argocd-repo-server pulls `https://gitea.<namespace>.svc/infra/infra` as the `argocd` user. That user is only in the `readers` team, which can read code and packages and nothing else. TLS is verified against the pivot CA (`configs.tls` in `argocd/values.yaml`).
+2. The `pivot` AppProject's `sourceIntegrity` policy (`init/init.yaml`) uses `mode: head`. The commit at the target revision must be signed by a key in `argocd-gpg-keys-cm` (`configs.gpg` in `argocd/values.yaml`) whose ID the policy lists. Only the head commit is checked, not its ancestors, because a pull request's own commits are unsigned and only the merge commit is signed.
 3. If the check passes, Argo CD applies the commit, but only to the namespaces and cluster-scoped kinds that `pivot run` applied, since those are all the `pivot` AppProject allows. A change that needs a new namespace or kind has to widen the AppProject first. See [Adding an app](day-2.md#adding-an-app).
 4. If the check fails, the Application shows a `ComparisonError` and nothing is synced. See [Troubleshooting](../TUTORIAL.md#troubleshooting).
+
+### Charts
+
+Every component is installed from its Helm chart, which Argo CD pulls from the `infra` org's package registry in Gitea ([#164](https://github.com/hyperspike/pivot/issues/164)). Argo CD 3.6 checks signatures on git only, not on a chart, so the chart is covered another way:
+
+1. **Checked where it comes in.** `pivot run` pulls each chart from upstream and checks it against the digest this pivot release pins and its publisher's `.prov` signature, with the publisher's key that pivot carries ([`internal/chart/keys`](../internal/chart/keys/README.md)). A chart that fails either check stops the run before the cluster changes.
+2. **Pinned by digest in signed git.** The `charts` ApplicationSet in `init/init.yaml` pins each chart by the digest of the OCI manifest pivot pushed, and Argo CD pulls it by that digest. A digest always names the same content, so whoever can push to the registry, or overwrite a tag, still can't change what Argo CD installs. Changing a chart takes a commit that changes its digest, which has to reach `main` like any other change.
+3. **Read-only for Argo CD.** Argo CD pulls the charts as the `argocd` user, whose `readers` team can read packages and nothing more. Writing packages is the `admin` team's, the same people who may merge.
+
+So checking a new chart is part of reviewing the pull request that changes its digest; [Upgrading a component](upgrading.md#upgrading-a-component) shows how. Argo CD can check `.prov` signatures itself once [argoproj/argo-cd#30964](https://github.com/argoproj/argo-cd/pull/30964) and [#30965](https://github.com/argoproj/argo-cd/pull/30965) ship; pivot will then add `sourceIntegrity.helm` policies as a second check. Until then, a required check on pull requests that change a digest is planned with Gitea Actions ([#239](https://github.com/hyperspike/pivot/issues/239)).
+
+The registry runs in Gitea, in the cluster it serves: if Gitea is lost, so are the charts. See [Disaster recovery](disaster-recovery.md).
 
 ### Why only merge commits and squashes
 

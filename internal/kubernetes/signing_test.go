@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	goyaml "gopkg.in/yaml.v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -22,43 +21,6 @@ import (
 var testKeys = []GPGKey{
 	{ID: "BBBB000000000002", Public: []byte("-----BEGIN PGP PUBLIC KEY BLOCK-----\nforge\n")},
 	{ID: "AAAA000000000001", Public: []byte("-----BEGIN PGP PUBLIC KEY BLOCK-----\npivot\n")},
-}
-
-func TestArgoGPGKeysPatch(t *testing.T) {
-	p, err := ArgoGPGKeysPatch(testKeys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := map[string]interface{}{}
-	if err := goyaml.Unmarshal(p, &m); err != nil {
-		t.Fatal(err)
-	}
-	md := m[METADATA].(map[interface{}]interface{})
-	if m[KIND] != "ConfigMap" || md[NAME] != "argocd-gpg-keys-cm" || md[NAMESPACE] != nil {
-		t.Errorf("patch targets the wrong object:\n%s", p)
-	}
-	data := m["data"].(map[interface{}]interface{})
-	if len(data) != 2 {
-		t.Errorf("data has %d keys, want 2:\n%s", len(data), p)
-	}
-	for _, k := range testKeys {
-		if data[k.ID] != string(k.Public) {
-			t.Errorf("data[%s] = %q, want %q", k.ID, data[k.ID], k.Public)
-		}
-	}
-
-	// A key ID of only digits must stay a string, not become a number.
-	p, err = ArgoGPGKeysPatch([]GPGKey{{ID: "1234567890123456", Public: []byte("k")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m = map[string]interface{}{}
-	if err := goyaml.Unmarshal(p, &m); err != nil {
-		t.Fatal(err)
-	}
-	if v := m["data"].(map[interface{}]interface{})["1234567890123456"]; v != "k" {
-		t.Errorf("numeric key ID didn't round-trip as a string:\n%s", p)
-	}
 }
 
 func TestTrustGPGKeysPatchesLiveConfigMap(t *testing.T) {
@@ -98,10 +60,10 @@ func TestTrustGPGKeysPatchesLiveConfigMap(t *testing.T) {
 
 func TestAppProjectSourceIntegrity(t *testing.T) {
 	k := dryK8s(t)
-	if err := k.CreateArgoInit("r", nil); err == nil {
+	if err := k.CreateArgoInit("r", nil, nil); err == nil {
 		t.Error("CreateArgoInit with no signing keys: want an error, not a project that trusts nothing")
 	}
-	if err := k.CreateArgoInit("r", []string{"BBBB000000000002", "AAAA000000000001"}); err != nil {
+	if err := k.CreateArgoInit("r", []string{"BBBB000000000002", "AAAA000000000001"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	project := k.list[ARGOCD][0]

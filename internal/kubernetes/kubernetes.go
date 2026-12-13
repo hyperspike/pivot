@@ -41,6 +41,11 @@ const (
 	GITEA      = "gitea"
 	DATA       = "data"
 
+	kindCRD           = "CustomResourceDefinition"
+	kindClusterIssuer = "ClusterIssuer"
+	// pathTemplate is an ApplicationSet element's path, in its template.
+	pathTemplate = "{{.path}}"
+
 	// DefaultNamespace is where pivot runs Gitea and keeps its secrets.
 	DefaultNamespace = "pivot"
 	// ArgoReader is the Gitea user ArgoCD pulls the infra repo as. It is
@@ -286,6 +291,20 @@ func permanent(err error) bool {
 		apierrors.IsMethodNotSupported(err)
 }
 
+// DryRunKubeVersion is the Kubernetes version a dry run renders charts
+// for, having no cluster to ask.
+const DryRunKubeVersion = "v1.37.3"
+
+// Server returns the API server's version, such as "v1.37.3", and the
+// group versions it serves, for rendering charts.
+// A dry run returns DryRunKubeVersion and no group versions.
+func (k *K8s) Server() (string, []string, error) {
+	if k.dryRun {
+		return DryRunKubeVersion, nil, nil
+	}
+	return k.mapper.server()
+}
+
 // Namespace is the namespace Gitea and pivot's secrets live in.
 func (k *K8s) Namespace() string {
 	return k.namespace
@@ -306,12 +325,12 @@ func (k *K8s) GiteaHost() string {
 // from that CA.
 func CAObjects() []*unstructured.Unstructured {
 	issuerRef := func(name string) map[string]interface{} {
-		return map[string]interface{}{NAME: name, KIND: "ClusterIssuer", "group": "cert-manager.io"}
+		return map[string]interface{}{NAME: name, KIND: kindClusterIssuer, "group": "cert-manager.io"}
 	}
 	return []*unstructured.Unstructured{
 		{Object: map[string]interface{}{
 			APIVERSION: "cert-manager.io/v1",
-			KIND:       "ClusterIssuer",
+			KIND:       kindClusterIssuer,
 			METADATA:   map[string]interface{}{NAME: selfSignedIssuer},
 			SPEC:       map[string]interface{}{"selfSigned": map[string]interface{}{}},
 		}},
@@ -330,7 +349,7 @@ func CAObjects() []*unstructured.Unstructured {
 		}},
 		{Object: map[string]interface{}{
 			APIVERSION: "cert-manager.io/v1",
-			KIND:       "ClusterIssuer",
+			KIND:       kindClusterIssuer,
 			METADATA:   map[string]interface{}{NAME: CAName},
 			SPEC:       map[string]interface{}{"ca": map[string]interface{}{"secretName": CAName}},
 		}},
@@ -369,19 +388,6 @@ func (k *K8s) CreateCA() ([]byte, error) {
 	return ca, err
 }
 
-// ArgoTLSPatch returns a patch for argocd-tls-certs-cm that makes ArgoCD trust
-// ca for host.
-func ArgoTLSPatch(host string, ca []byte) ([]byte, error) {
-	return goyaml.Marshal(map[string]interface{}{
-		APIVERSION: "v1",
-		KIND:       "ConfigMap",
-		// No namespace: the upstream install manifest has none, and the
-		// kustomization's namespace is applied after patches.
-		METADATA: map[string]interface{}{NAME: "argocd-tls-certs-cm"},
-		DATA:     map[string]interface{}{host: string(ca)},
-	})
-}
-
 func secretValue(secret *unstructured.Unstructured, key string) ([]byte, error) {
 	v, found, err := unstructured.NestedString(secret.Object, DATA, key)
 	if err != nil {
@@ -394,9 +400,31 @@ func secretValue(secret *unstructured.Unstructured, key string) ([]byte, error) 
 	return b, errors.Wrap(err, "")
 }
 
+// ChartApp is a component Argo CD installs from its chart in the Forge's
+// registry, with values from the infra repo.
+type ChartApp struct {
+	// Name is the Application's name, the Helm release's, and the infra
+	// directory that holds its values.yaml.
+	Name string
+	// Namespace is the namespace the release is installed in.
+	Namespace string
+	// Chart is the chart's name: its repository in ChartsOwner's registry.
+	Chart string
+	// Digest is the digest of the chart's OCI manifest, which Argo CD
+	// pulls it by. It's in a signed commit, so who can push to the
+	// registry can't change what Argo CD installs.
+	Digest string
+}
+
+// ChartURL is the in-cluster URL Argo CD pulls chart from.
+func (k *K8s) ChartURL(chart string) string {
+	return "oci://" + k.GiteaHost() + "/" + ChartsOwner + "/" + chart
+}
+
 // appProject returns the pivot AppProject. It allows only what pivot
-// applied, and only commits signed by one of keyIDs.
-func (k *K8s) appProject(keyIDs []string) (*unstructured.Unstructured, error) {
+// applied, from the infra repo and charts' repositories, and only commits
+// signed by one of keyIDs.
+func (k *K8s) appProject(keyIDs []string, charts []ChartApp) (*unstructured.Unstructured, error) {
 	integrity, err := k.sourceIntegrity(keyIDs)
 	if err != nil {
 		return nil, err
@@ -413,13 +441,17 @@ func (k *K8s) appProject(keyIDs []string) (*unstructured.Unstructured, error) {
 	for _, gk := range kinds {
 		whitelist = append(whitelist, map[string]interface{}{"group": gk.Group, KIND: gk.Kind})
 	}
+	repos := []interface{}{k.RepoURL()}
+	for _, c := range charts {
+		repos = append(repos, k.ChartURL(c.Chart))
+	}
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: "argoproj.io/v1alpha1",
 		KIND:       "AppProject",
 		METADATA:   map[string]interface{}{NAME: Project, NAMESPACE: ARGOCD},
 		SPEC: map[string]interface{}{
 			"description":              "Pivot's GitOps components",
-			"sourceRepos":              []interface{}{k.RepoURL()},
+			"sourceRepos":              repos,
 			"destinations":             destinations,
 			"clusterResourceWhitelist": whitelist,
 			"sourceIntegrity":          integrity,
@@ -427,23 +459,15 @@ func (k *K8s) appProject(keyIDs []string) (*unstructured.Unstructured, error) {
 	}}, nil
 }
 
-// CreateArgoInit registers the infra repo with ArgoCD using the read-only
-// reader credentials, and creates the pivot AppProject and the Applications
-// that sync the repo. Call it after every ApplyKustomize, CreateCA and
-// CreateGitea, since the AppProject only allows what those applied. Argo CD
-// syncs only commits signed by one of signingKeyIDs, which must already be
-// in argocd-gpg-keys-cm.
-func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) error {
-	project, err := k.appProject(signingKeyIDs)
-	if err != nil {
-		return err
-	}
-	repo := &unstructured.Unstructured{
+// repoSecret returns the Secret that gives Argo CD the reader's
+// credentials for the repository at url, of type kind ("git" or "oci").
+func (k *K8s) repoSecret(name, kind, url, readerPassword string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: "v1",
 			KIND:       "Secret",
 			METADATA: map[string]interface{}{
-				NAME:      "infra-repo",
+				NAME:      name,
 				NAMESPACE: ARGOCD,
 				"annotations": map[string]interface{}{
 					"managed-by": "argocd.argoproj.io",
@@ -454,17 +478,37 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) erro
 			},
 			"type": "Opaque",
 			"stringData": map[string]interface{}{
-				NAME:       "infra",
+				NAME:       name,
 				"username": ArgoReader,
 				"password": readerPassword,
 				"project":  Project,
-				"type":     "git",
-				"url":      k.RepoURL(), // this is the internal url
+				"type":     kind,
+				"url":      url,
 			},
 		},
 	}
-	if err := k.create(secretsGVR, repo); err != nil {
+}
+
+// CreateArgoInit registers the infra repo and the charts' repositories with
+// Argo CD using the read-only reader's credentials, and creates the pivot
+// AppProject and the Applications that sync the repo: init and gitea from
+// their directories, and charts from the Forge's registry. Call it after
+// every ApplyRelease, CreateCA and CreateGitea, since the AppProject only
+// allows what those applied. Argo CD syncs only commits signed by one of
+// signingKeyIDs, which must already be in argocd-gpg-keys-cm.
+func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, charts []ChartApp) error {
+	project, err := k.appProject(signingKeyIDs, charts)
+	if err != nil {
 		return err
+	}
+	secrets := []*unstructured.Unstructured{k.repoSecret("infra-repo", "git", k.RepoURL(), readerPassword)}
+	for _, c := range charts {
+		secrets = append(secrets, k.repoSecret("chart-"+c.Chart, "oci", k.ChartURL(c.Chart), readerPassword))
+	}
+	for _, s := range secrets {
+		if err := k.create(secretsGVR, s); err != nil {
+			return err
+		}
 	}
 
 	k.list[ARGOCD] = []*unstructured.Unstructured{project}
@@ -506,77 +550,120 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string) erro
 	if err := k.create(schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}, argo); err != nil {
 		return err
 	}
+	k.list[ARGOCD] = append(k.list[ARGOCD], k.dirApps(), k.chartApps(charts))
+	return nil
+}
 
-	apps := &unstructured.Unstructured{
+// appMetadata is the metadata of the Applications an ApplicationSet makes.
+func appMetadata() map[string]interface{} {
+	return map[string]interface{}{
+		NAME: pathTemplate,
+		"labels": map[string]interface{}{
+			"app.kubernetes.io/managed-by": "argocd.argoproj.io",
+			"app.kubernetes.io/instance":   pathTemplate,
+		},
+		"annotations": map[string]interface{}{
+			// Only commits that change the Application's directory make
+			// Argo CD render it again.
+			"argocd.argoproj.io/manifest-generate-paths": ".",
+		},
+	}
+}
+
+// applicationSet returns an ApplicationSet of the Applications elements
+// name, made from spec.
+func applicationSet(name string, elements []interface{}, spec map[string]interface{}) *unstructured.Unstructured {
+	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: "argoproj.io/v1alpha1",
 			KIND:       "ApplicationSet",
 			METADATA: map[string]interface{}{
-				NAME:      INIT,
+				NAME:      name,
 				NAMESPACE: ARGOCD,
 			},
 			SPEC: map[string]interface{}{
 				"goTemplate":        true,
-				"goTemplateOptions": []string{"missingkey=error"},
-				"generators": []map[string]interface{}{
-					{
-						"list": map[string]interface{}{
-							"elements": []map[string]interface{}{
-								{
-									PATH: INIT,
-								},
-								{
-									PATH: GITEA,
-								},
-								{
-									PATH: ARGOCD,
-								},
-								{
-									PATH: "cert-manager",
-								},
-								{
-									PATH: "cloudnative-pg",
-								},
-								{
-									PATH: "valkey-operator",
-								},
-								{
-									PATH: "forge-operator",
-								},
-							},
-						},
-					},
+				"goTemplateOptions": []interface{}{"missingkey=error"},
+				"generators": []interface{}{
+					map[string]interface{}{"list": map[string]interface{}{"elements": elements}},
 				},
 				"template": map[string]interface{}{
-					METADATA: map[string]interface{}{
-						NAME: "{{.path}}",
-						"labels": map[string]interface{}{
-							"app.kubernetes.io/managed-by": "argocd.argoproj.io",
-							"app.kubernetes.io/instance":   "{{.path}}",
-						},
-						"annotations": map[string]interface{}{
-							"argocd.argoproj.io/manifest-generate-paths": ".", // this is the path to the kustomization.yaml
-						},
-					},
-					SPEC: map[string]interface{}{
-						"destination": map[string]interface{}{
-							NAMESPACE: ARGOCD,
-							"server":  inClusterServer,
-						},
-						"project": Project,
-						"source": map[string]interface{}{
-							PATH:             "{{.path}}",
-							"repoURL":        k.RepoURL(),
-							"targetRevision": "HEAD",
-						},
-						"syncPolicy": syncPolicy(),
-					},
+					METADATA: appMetadata(),
+					SPEC:     spec,
 				},
 			},
 		},
 	}
-	k.list[ARGOCD] = append(k.list[ARGOCD], apps)
-	return nil
+}
+
+// dirApps is the init ApplicationSet: an Application for each of the
+// infra directories that hold plain manifests, init/ (the AppProject and
+// these ApplicationSets) and gitea/.
+func (k *K8s) dirApps() *unstructured.Unstructured {
+	return applicationSet(INIT, []interface{}{
+		map[string]interface{}{PATH: INIT},
+		map[string]interface{}{PATH: GITEA},
+	}, map[string]interface{}{
+		"destination": map[string]interface{}{
+			NAMESPACE: ARGOCD,
+			"server":  inClusterServer,
+		},
+		"project": Project,
+		"source": map[string]interface{}{
+			PATH:             pathTemplate,
+			"repoURL":        k.RepoURL(),
+			"targetRevision": "HEAD",
+		},
+		"syncPolicy": syncPolicy(),
+	})
+}
+
+// ChartsAppSet names the ApplicationSet of the components installed from
+// their charts.
+const ChartsAppSet = "charts"
+
+// chartApps is the charts ApplicationSet: an Application for each chart,
+// with two sources. One is the chart, pulled from the Forge's registry by
+// digest and rendered with the values in the infra repo. The other is the
+// chart's directory in the infra repo, which holds that values.yaml (the
+// $values ref) and a kustomization of whatever pivot adds beside the chart,
+// such as its namespace and the pivot CA.
+func (k *K8s) chartApps(charts []ChartApp) *unstructured.Unstructured {
+	elements := make([]interface{}, 0, len(charts))
+	for _, c := range charts {
+		elements = append(elements, map[string]interface{}{
+			PATH:       c.Name,
+			NAMESPACE:  c.Namespace,
+			"chartURL": k.ChartURL(c.Chart),
+			"digest":   c.Digest,
+		})
+	}
+	return applicationSet(ChartsAppSet, elements, map[string]interface{}{
+		"destination": map[string]interface{}{
+			NAMESPACE: "{{.namespace}}",
+			"server":  inClusterServer,
+		},
+		"project": Project,
+		"sources": []interface{}{
+			map[string]interface{}{
+				"repoURL":        "{{.chartURL}}",
+				"targetRevision": "{{.digest}}",
+				// A chart in an OCI artifact is always at its root.
+				PATH: ".",
+				"helm": map[string]interface{}{
+					"releaseName": pathTemplate,
+					"valueFiles":  []interface{}{"$values/{{.path}}/values.yaml"},
+				},
+			},
+			map[string]interface{}{
+				"repoURL":        k.RepoURL(),
+				"targetRevision": "HEAD",
+				PATH:             pathTemplate,
+				"ref":            "values",
+			},
+		},
+		"syncPolicy": syncPolicy(),
+	})
 }
 
 // syncPolicy is the sync policy of every Application pivot creates:
@@ -672,7 +759,7 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 				// database rather than Zalando's postgres-operator.
 				"postgres":       map[string]interface{}{"provider": PostgresProvider},
 				"certIssuer":     CAName,
-				"certIssuerType": "ClusterIssuer",
+				"certIssuerType": kindClusterIssuer,
 				"ingress": map[string]interface{}{
 					"host": domain,
 				},

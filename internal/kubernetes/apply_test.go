@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -14,8 +12,10 @@ import (
 
 	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 // STATUS is an object's status field.
@@ -77,7 +77,7 @@ func (s *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		obj := map[string]interface{}{}
 		_ = json.NewDecoder(r.Body).Decode(&obj)
-		if obj[KIND] == "CustomResourceDefinition" {
+		if obj[KIND] == kindCRD {
 			s.crdApplied = true
 		}
 		s.applies = append(s.applies, r.URL.Path)
@@ -109,7 +109,7 @@ func markReady(obj map[string]interface{}) {
 		return map[string]interface{}{"type": t, "status": "True"}
 	}
 	switch obj[KIND] {
-	case "CustomResourceDefinition":
+	case kindCRD:
 		obj[STATUS] = map[string]interface{}{
 			"conditions": []interface{}{cond("Established"), cond("NamesAccepted")},
 		}
@@ -146,21 +146,18 @@ func applyK8s(t *testing.T, notReadyGets int) (*K8s, *apiServer) {
 	return k, s
 }
 
-func writeKustomization(t *testing.T, files map[string]string) string {
+// objs decodes YAML documents into objects.
+func objs(t *testing.T, docs ...string) []*unstructured.Unstructured {
 	t.Helper()
-	dir := t.TempDir()
-	names := make([]string, 0, len(files))
-	for name, body := range files {
-		names = append(names, name)
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+	out := make([]*unstructured.Unstructured, 0, len(docs))
+	for _, d := range docs {
+		obj := &unstructured.Unstructured{}
+		if err := sigsyaml.Unmarshal([]byte(d), &obj.Object); err != nil {
 			t.Fatal(err)
 		}
+		out = append(out, obj)
 	}
-	k := "resources:\n- " + strings.Join(names, "\n- ") + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte(k), 0600); err != nil {
-		t.Fatal(err)
-	}
-	return dir
+	return out
 }
 
 const (
@@ -187,16 +184,13 @@ metadata: {name: demo}
 `
 )
 
-func TestApplyKustomize(t *testing.T) {
+func TestApplyRelease(t *testing.T) {
 	k, s := applyK8s(t, 2)
-	dir := writeKustomization(t, map[string]string{
-		"a-widget.yaml":  widgetYAML,
-		"b-ingress.yaml": ingressYAML,
-		"c-deploy.yaml":  deploymentYAML,
-		"d-crd.yaml":     crdYAML,
-		"e-ns.yaml":      namespaceYAML,
-	})
-	if err := k.ApplyKustomize(dir); err != nil {
+	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: after}\n"
+	if err := k.ApplyRelease("demo",
+		objs(t, widgetYAML, ingressYAML, deploymentYAML, crdYAML, namespaceYAML),
+		objs(t, cm),
+	); err != nil {
 		t.Fatal(err)
 	}
 	pos := map[string]int{}
@@ -209,8 +203,9 @@ func TestApplyKustomize(t *testing.T) {
 		widget = "/apis/example.com/v1/namespaces/demo/widgets/w"
 		ing    = "/apis/networking.k8s.io/v1/namespaces/demo/ingresses/web"
 		deploy = "/apis/apps/v1/namespaces/demo/deployments/web"
+		after  = "/api/v1/namespaces/demo/configmaps/after"
 	)
-	for _, p := range []string{ns, crd, widget, ing, deploy} {
+	for _, p := range []string{ns, crd, widget, ing, deploy, after} {
 		if _, ok := pos[p]; !ok {
 			t.Errorf("%s was not applied; applied %v", p, s.applies)
 		}
@@ -218,7 +213,10 @@ func TestApplyKustomize(t *testing.T) {
 	if pos[ns] > pos[widget] || pos[crd] > pos[widget] {
 		t.Errorf("namespace and CRD should be applied before the widget: %v", s.applies)
 	}
-	// The CRD and Deployment were read until ready.
+	if pos[after] < pos[deploy] {
+		t.Errorf("the second stage was applied before the first: %v", s.applies)
+	}
+	// The CRD and Deployment were read until ready, before the next stage.
 	for _, p := range []string{crd, deploy} {
 		if s.gets[p] != 3 {
 			t.Errorf("%s read %d times, want 3", p, s.gets[p])
@@ -227,13 +225,21 @@ func TestApplyKustomize(t *testing.T) {
 }
 
 func TestApplyNamespacedWithoutNamespace(t *testing.T) {
-	k, _ := applyK8s(t, 0)
-	dir := writeKustomization(t, map[string]string{
-		"cm.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\n",
-	})
-	err := k.ApplyKustomize(dir)
+	k, s := applyK8s(t, 0)
+	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\n"
+	err := k.ApplyRelease("", objs(t, cm))
 	if err == nil || !strings.Contains(err.Error(), "no namespace") {
 		t.Errorf("want a missing namespace error, got %v", err)
+	}
+	// The release's namespace, but not for a cluster-scoped object.
+	if err := k.ApplyRelease("demo", objs(t, cm, crdYAML)); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/api/v1/namespaces/demo/configmaps/c",
+		"/apis/apiextensions.k8s.io/v1/customresourcedefinitions/widgets.example.com"} {
+		if _, ok := s.objs[p]; !ok {
+			t.Errorf("%s not applied: %v", p, s.applies)
+		}
 	}
 }
 
@@ -242,8 +248,7 @@ func TestApplyUnknownKind(t *testing.T) {
 	retryAttempts = 3
 	t.Cleanup(func() { retryAttempts = old })
 	k, s := applyK8s(t, 0)
-	dir := writeKustomization(t, map[string]string{"w.yaml": widgetYAML})
-	if err := k.ApplyKustomize(dir); err == nil {
+	if err := k.ApplyRelease("demo", objs(t, widgetYAML)); err == nil {
 		t.Error("want an error for a kind the server doesn't serve")
 	}
 	if len(s.applies) != 0 {
@@ -251,14 +256,24 @@ func TestApplyUnknownKind(t *testing.T) {
 	}
 }
 
-func TestApplyKustomizeDryRun(t *testing.T) {
+func TestApplyReleaseDryRun(t *testing.T) {
 	k := dryK8s(t)
-	dir := writeKustomization(t, map[string]string{"ns.yaml": namespaceYAML, "ing.yaml": ingressYAML})
-	if err := k.ApplyKustomize(dir); err != nil {
+	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\n"
+	if err := k.ApplyRelease("other", objs(t, namespaceYAML, ingressYAML, cm, crdYAML)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := k.namespaces["demo"]; !ok {
-		t.Error("dry run should still record the demo namespace")
+	for _, ns := range []string{"demo", "other"} {
+		if _, ok := k.namespaces[ns]; !ok {
+			t.Errorf("dry run should still record the %s namespace", ns)
+		}
+	}
+	for _, gk := range []schema.GroupKind{{Kind: "Namespace"}, {Group: "apiextensions.k8s.io", Kind: kindCRD}} {
+		if _, ok := k.clusterKinds[gk]; !ok {
+			t.Errorf("dry run should record %s as cluster-scoped", gk)
+		}
+	}
+	if len(k.clusterKinds) != 2 {
+		t.Errorf("cluster kinds = %v", k.clusterKinds)
 	}
 }
 
@@ -266,12 +281,14 @@ func TestPartition(t *testing.T) {
 	obj := func(apiVersion, kind string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]interface{}{APIVERSION: apiVersion, KIND: kind}}
 	}
-	first, rest := partition([]*unstructured.Unstructured{
+	first, rest, last := partition([]*unstructured.Unstructured{
+		obj("admissionregistration.k8s.io/v1", "ValidatingWebhookConfiguration"),
 		obj("v1", "ConfigMap"),
-		obj("apiextensions.k8s.io/v1", "CustomResourceDefinition"),
+		obj("apiextensions.k8s.io/v1", kindCRD),
 		obj("example.com/v1", "Namespace"), // not core: stays in rest
 		obj("v1", "Namespace"),
 		obj("apps/v1", "Deployment"),
+		obj("admissionregistration.k8s.io/v1", "MutatingWebhookConfiguration"),
 	})
 	kinds := func(objs []*unstructured.Unstructured) string {
 		s := make([]string, 0, len(objs))
@@ -285,5 +302,9 @@ func TestPartition(t *testing.T) {
 	}
 	if got, want := kinds(rest), "v1/ConfigMap,example.com/v1/Namespace,apps/v1/Deployment"; got != want {
 		t.Errorf("rest = %s, want %s", got, want)
+	}
+	if got, want := kinds(last), "admissionregistration.k8s.io/v1/ValidatingWebhookConfiguration,"+
+		"admissionregistration.k8s.io/v1/MutatingWebhookConfiguration"; got != want {
+		t.Errorf("last = %s, want %s", got, want)
 	}
 }

@@ -1,0 +1,75 @@
+package kubernetes
+
+import (
+	"github.com/pkg/errors"
+	goyaml "gopkg.in/yaml.v2"
+)
+
+// ArgoSettings are the Argo CD settings pivot generates for this cluster.
+// Values turns them into values for the Argo CD chart, which pivot installs
+// Argo CD with and commits to argocd/values.yaml.
+type ArgoSettings struct {
+	// ArgoHost is the host Argo CD is served at.
+	ArgoHost string
+	// GiteaHost is Gitea's public host (--remote). It's the OIDC issuer,
+	// and the realm Gitea's registry sends clients to for a token.
+	GiteaHost string
+	// InClusterHost is Gitea's in-cluster host, which Argo CD pulls the
+	// infra repo and the charts from.
+	InClusterHost string
+	// CA is the pivot CA, which Gitea's certificates are issued from. It's
+	// nil in a dry run.
+	CA []byte
+	// Keys are the keys Argo CD trusts to sign the infra repo's commits.
+	Keys []GPGKey
+}
+
+// Values returns s as Argo CD chart values:
+//   - global.domain, which sets argocd-cm's url
+//   - SSO through Gitea at https://GiteaHost, in argocd-cm's oidc.config.
+//     The client credentials are references to the OAuthApps' Secrets, not
+//     values. The local admin account is left enabled as a break-glass
+//     login.
+//   - RBAC in argocd-rbac-cm: the infra org's admin team are Argo CD
+//     admins, its readers team read-only, and anyone else who signs in has
+//     no access.
+//   - argocd-tls-certs-cm, trusting the pivot CA for Gitea's hosts
+//   - argocd-gpg-keys-cm, holding Keys
+func (s ArgoSettings) Values() (map[string]interface{}, error) {
+	// #nosec G117 -- clientSecret is a $secret:key reference Argo CD resolves, not a value
+	oidc, err := goyaml.Marshal(oidcConfig{
+		Name: "Gitea",
+		// Gitea's issuer is its ROOT_URL, with a trailing slash, and Argo
+		// CD compares it exactly.
+		Issuer:          "https://" + s.GiteaHost + "/",
+		ClientID:        "$" + ArgoOAuthSecret + ":clientID",
+		ClientSecret:    "$" + ArgoOAuthSecret + ":clientSecret",
+		CLIClientID:     "$" + ArgoCLIOAuthSecret + ":clientID",
+		RequestedScopes: []string{"openid", "profile", "email", "groups"},
+		RootCA:          string(s.CA),
+	})
+	if err != nil {
+		return nil, errors.Wrap(err, "")
+	}
+	configs := map[string]interface{}{
+		"cm": map[string]interface{}{"oidc.config": string(oidc)},
+		"rbac": map[string]interface{}{
+			"scopes": "[groups]",
+			"policy.csv": "g, " + infraOrg + ":" + AdminTeam + ", role:admin\n" +
+				"g, " + infraOrg + ":" + ReadersTeam + ", role:readonly\n",
+		},
+	}
+	if len(s.CA) > 0 {
+		configs["tls"] = map[string]interface{}{"certificates": map[string]interface{}{
+			s.InClusterHost: string(s.CA),
+			s.GiteaHost:     string(s.CA),
+		}}
+	}
+	if len(s.Keys) > 0 {
+		configs["gpg"] = map[string]interface{}{"keys": gpgKeyData(s.Keys)}
+	}
+	return map[string]interface{}{
+		"global":  map[string]interface{}{"domain": s.ArgoHost},
+		"configs": configs,
+	}, nil
+}

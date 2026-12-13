@@ -276,7 +276,7 @@ func TestPullBackoff(t *testing.T) {
 	}
 }
 
-func TestPullChartsSkipsUnreachable(t *testing.T) {
+func TestPullChartsReportsMissing(t *testing.T) {
 	fastRetries(t)
 	old := pullPinned
 	t.Cleanup(func() { pullPinned = old })
@@ -287,14 +287,14 @@ func TestPullChartsSkipsUnreachable(t *testing.T) {
 			Err: &net.OpError{Op: "dial", Err: errors.New("refused")}}}
 	}
 	charts, err := pullCharts(context.Background(), log, git.DefaultVersions)
-	if err != nil || len(charts) != 0 {
+	if !errors.Is(err, errUnreachable) || len(charts) != 0 {
 		t.Errorf("unreachable registries: %d charts, %v", len(charts), err)
 	}
 
 	pullPinned = func(context.Context, chart.Source, chart.Pin) (*chart.Chart, error) {
 		return nil, &chart.FetchError{Err: errdef.ErrNotFound}
 	}
-	if charts, err := pullCharts(context.Background(), log, git.DefaultVersions); err != nil || len(charts) != 0 {
+	if charts, err := pullCharts(context.Background(), log, git.DefaultVersions); !missing(err) || len(charts) != 0 {
 		t.Errorf("charts missing upstream: %d charts, %v", len(charts), err)
 	}
 
@@ -303,6 +303,20 @@ func TestPullChartsSkipsUnreachable(t *testing.T) {
 	}
 	if _, err := pullCharts(context.Background(), log, git.DefaultVersions); !errors.Is(err, chart.ErrUnsigned) {
 		t.Errorf("a failed check: %v", err)
+	}
+
+	// The charts that were pulled come back with the errors.
+	pullPinned = func(_ context.Context, src chart.Source, _ chart.Pin) (*chart.Chart, error) {
+		return testChart(t, src.Chart), nil
+	}
+	v := git.DefaultVersions
+	v.ArgoCD = "v9.9.9"
+	charts, err = pullCharts(context.Background(), log, v)
+	if !errors.Is(err, errUnpinned) || !strings.Contains(err.Error(), chart.DefaultPins[chart.ArgoCD].AppVersion) {
+		t.Errorf("an unpinned version: %v", err)
+	}
+	if _, ok := charts[chart.ArgoCD]; ok || len(charts) != len(chart.DefaultPins)-1 {
+		t.Errorf("pulled %d charts with Argo CD unpinned", len(charts))
 	}
 }
 

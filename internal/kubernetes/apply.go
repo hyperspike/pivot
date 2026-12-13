@@ -8,90 +8,63 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/runtime/serializer/yaml"
 	"k8s.io/client-go/dynamic"
 
 	"sigs.k8s.io/cli-utils/pkg/kstatus/status"
-	"sigs.k8s.io/kustomize/api/krusty"
-	"sigs.k8s.io/kustomize/api/resource"
-	"sigs.k8s.io/kustomize/kyaml/filesys"
 )
 
 // fieldManager owns the fields pivot sets with server-side apply.
 const fieldManager = "pivot"
 
-// ApplyKustomize builds the kustomization at path and server-side applies
-// it. Namespaces and CRDs go first and are waited on, so custom resources in
-// the same build can be mapped. Then everything else is applied and waited
-// on until kstatus reports it current, so the next step starts against a
-// running component.
-func (k *K8s) ApplyKustomize(path string) error {
-	opts := krusty.MakeDefaultOptions()
-	// Use kustomize's legacy kind order (namespaces and CRDs first, webhook
-	// configurations last) unless the kustomization sets sortOptions.
-	opts.Reorder = krusty.ReorderOptionUnspecified
-	m, err := krusty.MakeKustomizer(opts).Run(filesys.MakeFsOnDisk(), path)
-	if err != nil {
-		k.log.Errorw("failed to run kustomize", "error", err)
-		return errors.Wrap(err, "")
-	}
-	objs := make([]*unstructured.Unstructured, 0, len(m.Resources()))
-	for _, r := range m.Resources() {
-		obj, err := toUnstructured(r)
-		if err != nil {
+// ApplyRelease server-side applies a rendered chart's objects a stage at a
+// time: its pre-install hooks, then its objects, then its post-install
+// hooks. Each stage is waited on until kstatus reports every object in it
+// current, so a hook Job has finished before the objects after it are
+// applied, and the next step starts against a running component. Within a
+// stage, namespaces and CRDs go first and are waited on, so custom
+// resources in the same stage can be mapped. Admission webhook
+// configurations go last, once the rest of the stage, their backend among
+// it, is ready, so they can't reject the stage's own objects while it
+// starts. A namespaced object without a namespace is put in namespace, the
+// release's, as Helm and Argo CD do.
+func (k *K8s) ApplyRelease(namespace string, stages ...[]*unstructured.Unstructured) error {
+	for _, objs := range stages {
+		first, rest, last := partition(objs)
+		if err := k.applyAndWait(namespace, first); err != nil {
 			return err
 		}
-		objs = append(objs, obj)
+		if len(first) > 0 && k.mapper != nil {
+			// New CRDs are established; drop the cached discovery so their
+			// kinds map.
+			k.mapper.Reset()
+		}
+		if err := k.applyAndWait(namespace, rest); err != nil {
+			return err
+		}
+		if err := k.applyAndWait(namespace, last); err != nil {
+			return err
+		}
 	}
-	first, rest := partition(objs)
-	if err := k.applyAndWait(first); err != nil {
-		return err
-	}
-	if len(first) > 0 && k.mapper != nil {
-		// New CRDs are established; drop the cached discovery so their
-		// kinds map.
-		k.mapper.Reset()
-	}
-	return k.applyAndWait(rest)
-}
-
-// ApplyResource server-side applies one kustomize resource. It doesn't wait
-// for it to become ready.
-func (k *K8s) ApplyResource(res *resource.Resource) error {
-	obj, err := toUnstructured(res)
-	if err != nil {
-		return err
-	}
-	_, err = k.apply(obj)
-	return err
-}
-
-func toUnstructured(res *resource.Resource) (*unstructured.Unstructured, error) {
-	y, err := res.AsYAML()
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to convert resource to yaml")
-	}
-	obj := &unstructured.Unstructured{}
-	decoder := yaml.NewDecodingSerializer(unstructured.UnstructuredJSONScheme)
-	if _, _, err := decoder.Decode(y, nil, obj); err != nil {
-		return nil, errors.Wrap(err, "failed to decode resource")
-	}
-	return obj, nil
+	return nil
 }
 
 // partition splits objs, keeping their order, into the namespaces and CRDs
-// that everything else may depend on, and the rest.
-func partition(objs []*unstructured.Unstructured) (first, rest []*unstructured.Unstructured) {
+// that everything else may depend on, the admission webhook configurations
+// that could reject everything else until their backend is up, and the rest.
+func partition(objs []*unstructured.Unstructured) (first, rest, last []*unstructured.Unstructured) {
 	for _, obj := range objs {
 		switch obj.GroupVersionKind().GroupKind() {
 		case schema.GroupKind{Kind: "Namespace"},
-			schema.GroupKind{Group: "apiextensions.k8s.io", Kind: "CustomResourceDefinition"}:
+			schema.GroupKind{Group: "apiextensions.k8s.io", Kind: kindCRD}:
 			first = append(first, obj)
+		case schema.GroupKind{Group: "admissionregistration.k8s.io", Kind: "MutatingWebhookConfiguration"},
+			schema.GroupKind{Group: "admissionregistration.k8s.io", Kind: "ValidatingWebhookConfiguration"}:
+			last = append(last, obj)
 		default:
 			rest = append(rest, obj)
 		}
 	}
-	return first, rest
+	return first, rest, last
 }
 
 // applied is an object pivot applied and the client to read it back with.
@@ -100,10 +73,10 @@ type applied struct {
 	client dynamic.ResourceInterface
 }
 
-func (k *K8s) applyAndWait(objs []*unstructured.Unstructured) error {
+func (k *K8s) applyAndWait(namespace string, objs []*unstructured.Unstructured) error {
 	done := make([]applied, 0, len(objs))
 	for _, obj := range objs {
-		a, err := k.apply(obj)
+		a, err := k.apply(namespace, obj)
 		if err != nil {
 			return err
 		}
@@ -120,32 +93,54 @@ func (k *K8s) applyAndWait(objs []*unstructured.Unstructured) error {
 }
 
 // apply server-side applies obj as pivot, taking ownership of conflicting
-// fields. It returns nil in a dry run.
-func (k *K8s) apply(obj *unstructured.Unstructured) (*applied, error) {
-	kind, name, namespace := obj.GetKind(), obj.GetName(), obj.GetNamespace()
-	k.record(obj)
+// fields, in namespace if it's namespaced and has none. It returns nil in a
+// dry run.
+func (k *K8s) apply(namespace string, obj *unstructured.Unstructured) (*applied, error) {
 	if k.dryRun {
-		k.log.Infow("Dry run: Applying resource", NAMESPACE, namespace, KIND, kind, NAME, name)
+		// No discovery to ask, so the kind decides.
+		if obj.GetNamespace() == "" && !clusterScoped[obj.GroupVersionKind().GroupKind()] {
+			obj.SetNamespace(namespace)
+		}
+		k.record(obj)
+		k.log.Infow("Dry run: Applying resource", NAMESPACE, obj.GetNamespace(), KIND, obj.GetKind(), NAME, obj.GetName())
 		return nil, nil
 	}
-	client, err := k.resourceClient(obj)
+	client, err := k.resourceClient(namespace, obj)
 	if err != nil {
-		k.log.Errorw("failed to map resource", "error", err, NAMESPACE, namespace, KIND, kind, NAME, name)
+		k.log.Errorw("failed to map resource", "error", err, NAMESPACE, obj.GetNamespace(),
+			KIND, obj.GetKind(), NAME, obj.GetName())
 		return nil, err
 	}
-	k.log.Infow("Applying resource", NAMESPACE, namespace, KIND, kind, NAME, name)
+	kind, name, ns := obj.GetKind(), obj.GetName(), obj.GetNamespace()
+	k.record(obj)
+	k.log.Infow("Applying resource", NAMESPACE, ns, KIND, kind, NAME, name)
 	live, err := client.Apply(k.ctx, name, obj, metav1.ApplyOptions{FieldManager: fieldManager, Force: true})
 	if err != nil {
-		k.log.Errorw("failed to apply resource", "error", err, NAMESPACE, namespace, KIND, kind, NAME, name)
-		return nil, errors.Wrapf(err, "applying %s %s/%s", kind, namespace, name)
+		k.log.Errorw("failed to apply resource", "error", err, NAMESPACE, ns, KIND, kind, NAME, name)
+		return nil, errors.Wrapf(err, "applying %s %s/%s", kind, ns, name)
 	}
 	return &applied{obj: live, client: client}, nil
 }
 
+// clusterScoped are the cluster-scoped kinds pivot applies, for a dry run,
+// which has no discovery to ask.
+var clusterScoped = map[schema.GroupKind]bool{
+	{Kind: "Namespace"}:                                                             true,
+	{Group: "apiextensions.k8s.io", Kind: kindCRD}:                                  true,
+	{Group: "rbac.authorization.k8s.io", Kind: "ClusterRole"}:                       true,
+	{Group: "rbac.authorization.k8s.io", Kind: "ClusterRoleBinding"}:                true,
+	{Group: "admissionregistration.k8s.io", Kind: "MutatingWebhookConfiguration"}:   true,
+	{Group: "admissionregistration.k8s.io", Kind: "ValidatingWebhookConfiguration"}: true,
+	{Group: "apiregistration.k8s.io", Kind: "APIService"}:                           true,
+	{Group: "scheduling.k8s.io", Kind: "PriorityClass"}:                             true,
+	{Group: "cert-manager.io", Kind: kindClusterIssuer}:                             true,
+}
+
 // resourceClient returns a client for obj's API resource, looked up from
-// discovery. A kind that doesn't map yet, such as one whose CRD an operator
-// is still installing, is retried with fresh discovery.
-func (k *K8s) resourceClient(obj *unstructured.Unstructured) (dynamic.ResourceInterface, error) {
+// discovery, and puts obj in namespace if it's namespaced and has none. A
+// kind that doesn't map yet, such as one whose CRD an operator is still
+// installing, is retried with fresh discovery.
+func (k *K8s) resourceClient(namespace string, obj *unstructured.Unstructured) (dynamic.ResourceInterface, error) {
 	gvk := obj.GroupVersionKind()
 	var gvr schema.GroupVersionResource
 	var namespaced bool
@@ -161,7 +156,10 @@ func (k *K8s) resourceClient(obj *unstructured.Unstructured) (dynamic.ResourceIn
 		return k.client.Resource(gvr), nil
 	}
 	if obj.GetNamespace() == "" {
-		return nil, fmt.Errorf("%s %s is namespaced but has no namespace", gvk.Kind, obj.GetName())
+		if namespace == "" {
+			return nil, fmt.Errorf("%s %s is namespaced but has no namespace", gvk.Kind, obj.GetName())
+		}
+		obj.SetNamespace(namespace)
 	}
 	return k.client.Resource(gvr).Namespace(obj.GetNamespace()), nil
 }

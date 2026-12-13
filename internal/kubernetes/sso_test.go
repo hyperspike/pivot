@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	goyaml "gopkg.in/yaml.v2"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
@@ -133,68 +132,5 @@ func TestCreateArgoSSODoesNotRetryInvalid(t *testing.T) {
 func TestArgoSSOYAMLNeedsCreate(t *testing.T) {
 	if _, err := dryK8s(t).ArgoSSOYAML(); err == nil {
 		t.Error("expected an error before CreateArgoSSO")
-	}
-}
-
-func TestArgoOIDCPatch(t *testing.T) {
-	ca := "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n"
-	p, err := ArgoOIDCPatch("argocd.example.com", "git.example.com", []byte(ca))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := map[string]interface{}{}
-	if err := goyaml.Unmarshal(p, &m); err != nil {
-		t.Fatal(err)
-	}
-	if name := m[METADATA].(map[interface{}]interface{})[NAME]; name != "argocd-cm" {
-		t.Errorf("patches %v", name)
-	}
-	data := m["data"].(map[interface{}]interface{})
-	if data["url"] != "https://argocd.example.com" {
-		t.Errorf("url = %v", data["url"])
-	}
-	cfg := oidcConfig{}
-	if err := goyaml.Unmarshal([]byte(data["oidc.config"].(string)), &cfg); err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Issuer != "https://git.example.com/" {
-		t.Errorf("issuer = %q", cfg.Issuer)
-	}
-	if cfg.ClientID != "$argocd-gitea-oauth:clientID" || cfg.ClientSecret != "$argocd-gitea-oauth:clientSecret" {
-		t.Errorf("client = %q / %q", cfg.ClientID, cfg.ClientSecret)
-	}
-	if cfg.CLIClientID != "$argocd-cli-gitea-oauth:clientID" {
-		t.Errorf("cliClientID = %q", cfg.CLIClientID)
-	}
-	if cfg.RootCA != ca {
-		t.Errorf("rootCA = %q", cfg.RootCA)
-	}
-	if !strings.Contains(strings.Join(cfg.RequestedScopes, ","), "groups") {
-		t.Errorf("scopes = %v", cfg.RequestedScopes)
-	}
-
-	p, err = ArgoOIDCPatch("argocd.example.com", "git.example.com", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(p), "rootCA") {
-		t.Errorf("rootCA set without a CA:\n%s", p)
-	}
-}
-
-func TestArgoRBACPatch(t *testing.T) {
-	p, err := ArgoRBACPatch()
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := map[string]interface{}{}
-	if err := goyaml.Unmarshal(p, &m); err != nil {
-		t.Fatal(err)
-	}
-	policy := m["data"].(map[interface{}]interface{})["policy.csv"].(string)
-	for _, line := range []string{"g, infra:admin, role:admin", "g, infra:readers, role:readonly"} {
-		if !strings.Contains(policy, line) {
-			t.Errorf("policy.csv has no %q:\n%s", line, policy)
-		}
 	}
 }
