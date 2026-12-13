@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,7 +105,8 @@ func TestCheckRepo(t *testing.T) {
 	first := commit(t, repo, dir, "first")
 	commit(t, repo, dir, "second")
 	// Nothing pushed yet: both are unpushed.
-	if c := checkRepo(dir); c.Outcome != kubernetes.Warn || !strings.Contains(c.Detail, "2 commit(s)") {
+	if c := checkRepo(dir); c.Outcome != kubernetes.Warn || !strings.Contains(c.Detail, "2 commit(s)") ||
+		!strings.Contains(c.Detail, "never pushed") || strings.Contains(c.Detail, "second") {
 		t.Errorf("nothing pushed: %s %q", c.Outcome, c.Detail)
 	}
 	ref := plumbing.NewHashReference(plumbing.NewRemoteReferenceName("local", "main"), first)
@@ -125,6 +127,14 @@ func TestCheckRepo(t *testing.T) {
 	}
 	if c := checkRepo(dir); c.Outcome != kubernetes.Pass {
 		t.Errorf("all pushed: %s %q", c.Outcome, c.Detail)
+	}
+	for i := 0; i < maxListed+2; i++ {
+		commit(t, repo, dir, fmt.Sprintf("more %d", i))
+	}
+	c := checkRepo(dir)
+	if c.Outcome != kubernetes.Warn || !strings.Contains(c.Detail, fmt.Sprintf("%d commit(s)", maxListed+2)) ||
+		!strings.Contains(c.Detail, "and 2 more") || strings.Contains(c.Detail, "more 0") {
+		t.Errorf("many unpushed: %s %q", c.Outcome, c.Detail)
 	}
 }
 

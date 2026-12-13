@@ -274,8 +274,16 @@ func TestApplicationProgressing(t *testing.T) {
 	if c := application(app); c.Outcome != Warn || !strings.Contains(c.Detail, "waiting for rollout") {
 		t.Errorf("progressing: %s %q, want warn with the health message", c.Outcome, c.Detail)
 	}
+	app.Object[STATUS].(map[string]interface{})["sync"] = map[string]interface{}{STATUS: "OutOfSync"}
+	app.Object[STATUS].(map[string]interface{})["health"] = map[string]interface{}{STATUS: "Healthy"}
+	if c := application(app); c.Outcome != Warn {
+		t.Errorf("out of sync but healthy: %s %q, want warn", c.Outcome, c.Detail)
+	}
 	app.Object[STATUS].(map[string]interface{})["operationState"] = map[string]interface{}{
 		"phase": "Failed", "message": "one or more objects failed to apply",
+	}
+	if c := application(app); c.Outcome != Fail {
+		t.Errorf("out of sync after a failed sync: %s %q, want fail", c.Outcome, c.Detail)
 	}
 	app.Object[STATUS].(map[string]interface{})["health"] = map[string]interface{}{STATUS: "Degraded"}
 	if c := application(app); c.Outcome != Fail || !strings.Contains(c.Detail, "last sync Failed") {

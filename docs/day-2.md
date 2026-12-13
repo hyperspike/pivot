@@ -35,7 +35,7 @@ git switch main && git pull --ff-only local main
 - the `Forge` is ready, and its `SigningReady` condition is true. If it isn't, Gitea doesn't sign merge commits and Argo CD won't sync them.
 - Argo CD's two `OAuthApp`s are ready
 - the `pivot` AppProject and the `init` and `charts` ApplicationSets exist. A repo bootstrapped before [#164](https://github.com/hyperspike/pivot/issues/164) has no `charts` ApplicationSet, so that's only a warning.
-- every Application in the `pivot` AppProject is `Synced` and `Healthy`. Otherwise the check gives Argo CD's reason: a `ComparisonError` such as an untrusted signature, a failed sync, or the health message. `Progressing` with no error is only a warning, since it's normal right after a merge.
+- every Application in the `pivot` AppProject is `Synced` and `Healthy`. Otherwise the check gives Argo CD's reason: a `ComparisonError` such as an untrusted signature, a failed sync, or the health message. `Progressing`, or `OutOfSync` but `Healthy`, with no error is only a warning, since it's normal right after a merge.
 - `infra/` in the working directory has no commits on its branch that `local/main` lacks. This uses what the last push or fetch knows. Commits that exist only on your workstation are lost with it.
 
 Run it right after `pivot run`, and again after a merge if an Application doesn't change. Pass `-n` if you bootstrapped with a different `--namespace`.
