@@ -75,17 +75,12 @@ var runCmd = &cobra.Command{
 		} else if err != nil {
 			log.Fatalw("failed to pull the components' charts"+removeHint(repoDir), "error", err)
 		}
-		kubeVersion, apiVersions, err := k8s.Server()
-		if err != nil {
-			log.Fatalw("failed to read the cluster's version and APIs"+removeHint(repoDir), "error", err)
-		}
 		in := &installer{
-			log:     log,
-			k8s:     k8s,
-			repo:    r,
-			charts:  charts,
-			cluster: chart.Cluster{KubeVersion: kubeVersion, APIVersions: apiVersions},
-			dryRun:  dryRun,
+			log:    log,
+			k8s:    k8s,
+			repo:   r,
+			charts: charts,
+			dryRun: dryRun,
 		}
 		readerPass, err := randString(32)
 		if err != nil {

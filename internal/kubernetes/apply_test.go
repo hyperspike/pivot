@@ -281,12 +281,14 @@ func TestPartition(t *testing.T) {
 	obj := func(apiVersion, kind string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]interface{}{APIVERSION: apiVersion, KIND: kind}}
 	}
-	first, rest := partition([]*unstructured.Unstructured{
+	first, rest, last := partition([]*unstructured.Unstructured{
+		obj("admissionregistration.k8s.io/v1", "ValidatingWebhookConfiguration"),
 		obj("v1", "ConfigMap"),
 		obj("apiextensions.k8s.io/v1", kindCRD),
 		obj("example.com/v1", "Namespace"), // not core: stays in rest
 		obj("v1", "Namespace"),
 		obj("apps/v1", "Deployment"),
+		obj("admissionregistration.k8s.io/v1", "MutatingWebhookConfiguration"),
 	})
 	kinds := func(objs []*unstructured.Unstructured) string {
 		s := make([]string, 0, len(objs))
@@ -300,5 +302,9 @@ func TestPartition(t *testing.T) {
 	}
 	if got, want := kinds(rest), "v1/ConfigMap,example.com/v1/Namespace,apps/v1/Deployment"; got != want {
 		t.Errorf("rest = %s, want %s", got, want)
+	}
+	if got, want := kinds(last), "admissionregistration.k8s.io/v1/ValidatingWebhookConfiguration,"+
+		"admissionregistration.k8s.io/v1/MutatingWebhookConfiguration"; got != want {
+		t.Errorf("last = %s, want %s", got, want)
 	}
 }

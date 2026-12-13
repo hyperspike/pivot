@@ -115,7 +115,11 @@ func (m *restMapper) get(path string, v interface{}) error {
 }
 
 // server returns the API server's version, such as "v1.37.3", and the
-// group versions it serves, such as "apps/v1".
+// group versions it serves, such as "apps/v1", each followed by its kinds,
+// such as "apps/v1/Deployment", as Helm and Argo CD give a chart's
+// .Capabilities.APIVersions. A group version whose resources can't be read,
+// such as an aggregated API that is down, is listed without its kinds, as
+// Helm does.
 func (m *restMapper) server() (string, []string, error) {
 	var version struct {
 		GitVersion string `json:"gitVersion"`
@@ -137,5 +141,27 @@ func (m *restMapper) server() (string, []string, error) {
 			gvs = append(gvs, v.GroupVersion)
 		}
 	}
-	return version.GitVersion, gvs, nil
+	out := make([]string, 0, len(gvs))
+	for _, s := range gvs {
+		out = append(out, s)
+		gv, err := schema.ParseGroupVersion(s)
+		if err != nil {
+			continue
+		}
+		resources, err := m.resources(gv)
+		if err != nil {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, r := range resources {
+			// Subresources such as deployments/scale aren't kinds of
+			// the group version.
+			if strings.Contains(r.Name, "/") || seen[r.Kind] {
+				continue
+			}
+			seen[r.Kind] = true
+			out = append(out, s+"/"+r.Kind)
+		}
+	}
+	return version.GitVersion, out, nil
 }

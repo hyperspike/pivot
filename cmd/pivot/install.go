@@ -17,17 +17,18 @@ import (
 // charts, rendered with the values it commits: what Argo CD renders once it
 // takes over, so its first sync has nothing to change.
 type installer struct {
-	log     *zap.SugaredLogger
-	k8s     *kubernetes.K8s
-	repo    *git.Spool
-	charts  map[string]*chart.Chart
-	cluster chart.Cluster
-	dryRun  bool
+	log    *zap.SugaredLogger
+	k8s    *kubernetes.K8s
+	repo   *git.Spool
+	charts map[string]*chart.Chart
+	dryRun bool
 }
 
 // install commits the directory of name, a component, with values, then
-// renders its chart with them and applies it. A dry run skips a chart that
-// wasn't pulled.
+// renders its chart with them and applies it. The chart is rendered for the
+// cluster's APIs as they are now, with the CRDs of the components installed
+// before it, as Argo CD will render it. A dry run skips a chart that wasn't
+// pulled.
 func (in *installer) install(ctx context.Context, name string, values []byte) error {
 	r, ok := chart.Releases[name]
 	if !ok {
@@ -44,7 +45,12 @@ func (in *installer) install(ctx context.Context, name string, values []byte) er
 		}
 		return fmt.Errorf("%s: no chart pulled", name)
 	}
-	m, err := c.Render(ctx, r, in.cluster, values)
+	kubeVersion, apiVersions, err := in.k8s.Server()
+	if err != nil {
+		return fmt.Errorf("reading the cluster's version and APIs for %s: %w", name, err)
+	}
+	cluster := chart.Cluster{KubeVersion: kubeVersion, APIVersions: apiVersions}
+	m, err := c.Render(ctx, r, cluster, values)
 	if err != nil {
 		return err
 	}

@@ -22,11 +22,14 @@ const fieldManager = "pivot"
 // current, so a hook Job has finished before the objects after it are
 // applied, and the next step starts against a running component. Within a
 // stage, namespaces and CRDs go first and are waited on, so custom
-// resources in the same stage can be mapped. A namespaced object without a
-// namespace is put in namespace, the release's, as Helm and Argo CD do.
+// resources in the same stage can be mapped. Admission webhook
+// configurations go last, once the rest of the stage, their backend among
+// it, is ready, so they can't reject the stage's own objects while it
+// starts. A namespaced object without a namespace is put in namespace, the
+// release's, as Helm and Argo CD do.
 func (k *K8s) ApplyRelease(namespace string, stages ...[]*unstructured.Unstructured) error {
 	for _, objs := range stages {
-		first, rest := partition(objs)
+		first, rest, last := partition(objs)
 		if err := k.applyAndWait(namespace, first); err != nil {
 			return err
 		}
@@ -38,23 +41,30 @@ func (k *K8s) ApplyRelease(namespace string, stages ...[]*unstructured.Unstructu
 		if err := k.applyAndWait(namespace, rest); err != nil {
 			return err
 		}
+		if err := k.applyAndWait(namespace, last); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 // partition splits objs, keeping their order, into the namespaces and CRDs
-// that everything else may depend on, and the rest.
-func partition(objs []*unstructured.Unstructured) (first, rest []*unstructured.Unstructured) {
+// that everything else may depend on, the admission webhook configurations
+// that could reject everything else until their backend is up, and the rest.
+func partition(objs []*unstructured.Unstructured) (first, rest, last []*unstructured.Unstructured) {
 	for _, obj := range objs {
 		switch obj.GroupVersionKind().GroupKind() {
 		case schema.GroupKind{Kind: "Namespace"},
 			schema.GroupKind{Group: "apiextensions.k8s.io", Kind: kindCRD}:
 			first = append(first, obj)
+		case schema.GroupKind{Group: "admissionregistration.k8s.io", Kind: "MutatingWebhookConfiguration"},
+			schema.GroupKind{Group: "admissionregistration.k8s.io", Kind: "ValidatingWebhookConfiguration"}:
+			last = append(last, obj)
 		default:
 			rest = append(rest, obj)
 		}
 	}
-	return first, rest
+	return first, rest, last
 }
 
 // applied is an object pivot applied and the client to read it back with.
