@@ -58,6 +58,11 @@ func TestSetDigest(t *testing.T) {
 	if _, err := SetDigest(in, next, argoDigest); err == nil {
 		t.Error("a digest that isn't there should be an error")
 	}
+	// A blank line after the digest stays: the match ends at the line's end.
+	blank := []byte("- digest: " + argoDigest + "\n\n  path: x\n")
+	if out, err := SetDigest(blank, argoDigest, next); err != nil || string(out) != "- digest: "+next+"\n\n  path: x\n" {
+		t.Errorf("blank line after the digest: %q, %v", out, err)
+	}
 	twice := append(append([]byte{}, in...), []byte("        digest: "+argoDigest+"\n")...)
 	if _, err := SetDigest(twice, argoDigest, next); err == nil {
 		t.Error("a digest that's there twice should be an error")
@@ -108,6 +113,14 @@ func TestAllowInProject(t *testing.T) {
 			t.Errorf("output lacks %q", want)
 		}
 	}
+	// A core kind gets a group of "", not null.
+	core, _, err := AllowInProject(in, "pivot", Allowed{Kinds: []GroupKind{{"", "PersistentVolume"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(core), "  - group: \"\"\n    kind: PersistentVolume\n") {
+		t.Errorf("core kind:\n%s", core)
+	}
 	if _, _, err := AllowInProject(in, "other", Allowed{}); err == nil {
 		t.Error("a missing AppProject should be an error")
 	}
@@ -146,6 +159,18 @@ func TestOpenRepoBranchCommit(t *testing.T) {
 	if err := s.Clean(); err != nil {
 		t.Errorf("fresh repo: %v", err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, ".DS_Store"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clean(); err != nil {
+		t.Errorf("an untracked file: %v", err)
+	}
+	if err := s.CanBranch("pivot-upgrade"); err != nil {
+		t.Errorf("CanBranch, before: %v", err)
+	}
+	if err := s.CanBranch("bad..name"); err == nil {
+		t.Error("CanBranch should refuse an invalid name")
+	}
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("edited"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +195,9 @@ func TestOpenRepoBranchCommit(t *testing.T) {
 	}
 	if err := s.NewBranch("pivot-upgrade"); !errors.Is(err, ErrBranchExists) {
 		t.Errorf("existing branch: %v", err)
+	}
+	if err := s.CanBranch("pivot-upgrade"); !errors.Is(err, ErrBranchExists) {
+		t.Errorf("CanBranch, existing branch: %v", err)
 	}
 	if _, err := s.ReadFile("../escape"); err == nil {
 		t.Error("ReadFile outside the repo should fail")

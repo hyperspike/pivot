@@ -116,6 +116,13 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 	if err := repo.Clean(); err != nil {
 		return fmt.Errorf("%w; commit or stash them first", err)
 	}
+	// Before anything is pulled or pushed, so a branch that's there
+	// already costs nothing.
+	if !o.dryRun {
+		if err := repo.CanBranch(o.branch); err != nil {
+			return branchError(err)
+		}
+	}
 	initYAML, err := repo.ReadFile(git.InitFile)
 	if err != nil {
 		return err
@@ -158,28 +165,9 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 		return fmt.Errorf("pulling the charts: %w", err)
 	}
 
-	var plan []*plannedUpgrade
-	for _, name := range componentNames(charts) {
-		c, r := charts[name], chart.Releases[name]
-		a, err := c.Artifact()
-		if err != nil {
-			return err
-		}
-		from := byPath[r.Name]
-		if from.Digest == a.Digest.String() {
-			printf(out, "%s: up to date, chart %s\n", name, c.Version)
-			continue
-		}
-		tag := componentVersions(git.DefaultVersions)[name]
-		current, _ := git.ReadmeVersion(readme, componentRepos[name])
-		if newer(current, tag) {
-			printf(out, "%s: the repo has %s, newer than this pivot's %s; not downgraded\n", name, current, tag)
-			continue
-		}
-		plan = append(plan, &plannedUpgrade{
-			component: name, release: r, from: from, chart: c,
-			digest: a.Digest.String(), tag: tag, current: current,
-		})
+	plan, err := planUpgrades(out, charts, byPath, readme)
+	if err != nil {
+		return err
 	}
 	if len(plan) == 0 {
 		printf(out, "Nothing to upgrade.\n")
@@ -252,6 +240,37 @@ Committed to branch %s in %s/. Review it, then push it and open a pull request:
 Argo CD syncs init first, which updates the charts ApplicationSet, then each component.
 `, o.branch, o.dir, o.dir, o.branch)
 	return nil
+}
+
+// planUpgrades returns the components whose pulled chart differs from the
+// one the repo pins, by its charts ApplicationSet's elements, byPath, and
+// reports those it leaves: up to date, or newer in the repo's README.
+func planUpgrades(out io.Writer, charts map[string]*chart.Chart, byPath map[string]git.ChartElement,
+	readme []byte) ([]*plannedUpgrade, error) {
+	var plan []*plannedUpgrade
+	for _, name := range componentNames(charts) {
+		c, r := charts[name], chart.Releases[name]
+		a, err := c.Artifact()
+		if err != nil {
+			return nil, err
+		}
+		from := byPath[r.Name]
+		if from.Digest == a.Digest.String() {
+			printf(out, "%s: up to date, chart %s\n", name, c.Version)
+			continue
+		}
+		tag := componentVersions(git.DefaultVersions)[name]
+		current, _ := git.ReadmeVersion(readme, componentRepos[name])
+		if newer(current, tag) {
+			printf(out, "%s: the repo has %s, newer than this pivot's %s; not downgraded\n", name, current, tag)
+			continue
+		}
+		plan = append(plan, &plannedUpgrade{
+			component: name, release: r, from: from, chart: c,
+			digest: a.Digest.String(), tag: tag, current: current,
+		})
+	}
+	return plan, nil
 }
 
 // printf writes to out, pivot upgrade's report; a report that can't be
@@ -335,7 +354,8 @@ func drifted(r chart.Release, committed []byte) bool {
 	if bytes.Equal(committed, base) {
 		return false
 	}
-	return !bytes.HasPrefix(committed, append(bytes.TrimRight(base, "\n"), "\n\n"+chart.SettingsComment...))
+	prefix := bytes.Join([][]byte{bytes.TrimRight(base, "\n"), []byte(chart.SettingsComment)}, []byte("\n\n"))
+	return !bytes.HasPrefix(committed, prefix)
 }
 
 // pushUpgrades pushes the new charts to the forge through a port-forward,
@@ -389,7 +409,9 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 }
 
 // upgradePassword is the admin's password: from passwordFile ("-" for
-// stdin), PIVOT_PASSWD, or else the Secret pivot run keeps it in.
+// stdin), PIVOT_PASSWD if it isn't empty, or else the Secret pivot run
+// keeps it in. An empty PIVOT_PASSWD counts as unset, as it does for
+// pivot run.
 func upgradePassword(k8s *kubernetes.K8s, passwordFile, user string) (string, error) {
 	if passwordFile != "" || os.Getenv("PIVOT_PASSWD") != "" {
 		return readPassword(passwordFile)
@@ -405,11 +427,7 @@ func upgradePassword(k8s *kubernetes.K8s, passwordFile, user string) (string, er
 // AppProject must allow for it, and its version in the README.
 func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade) error {
 	if err := repo.NewBranch(branch); err != nil {
-		if errors.Is(err, git.ErrBranchExists) {
-			return fmt.Errorf("%w; delete it or pass another --branch. The charts are pushed, "+
-				"so running again only commits", err)
-		}
-		return err
+		return branchError(err)
 	}
 	for _, p := range plan {
 		initYAML, err := repo.ReadFile(git.InitFile)
@@ -438,6 +456,14 @@ func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade) erro
 		}
 	}
 	return nil
+}
+
+// branchError says what to do about a --branch that's already there.
+func branchError(err error) error {
+	if errors.Is(err, git.ErrBranchExists) {
+		return fmt.Errorf("%w; delete it or pass another --branch", err)
+	}
+	return err
 }
 
 func init() {

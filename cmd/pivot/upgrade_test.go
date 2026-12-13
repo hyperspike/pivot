@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -192,6 +193,27 @@ func TestUpgradeRefusesDowngradeAndDirtyRepo(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "argo-cd: the repo has v9.0.0, newer than this pivot's v3.6.4; not downgraded") {
 		t.Errorf("downgrade:\n%s", out.String())
+	}
+}
+
+func TestUpgradeRefusesExistingBranchFirst(t *testing.T) {
+	dir := upgradeRepo(t)
+	repo, err := git.OpenRepo(context.Background(), zap.NewNop().Sugar(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.NewBranch("taken"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	// Not a dry run, and no cluster: it must fail on the branch before it
+	// pulls a chart or asks the cluster anything.
+	err = upgrade(context.Background(), zap.NewNop().Sugar(), &out, upgradeOptions{dir: dir, branch: "taken"})
+	if !errors.Is(err, git.ErrBranchExists) {
+		t.Errorf("existing branch: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("reported before refusing:\n%s", out.String())
 	}
 }
 

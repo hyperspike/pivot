@@ -49,7 +49,12 @@ func (s *Spool) Clean() error {
 	}
 	var dirty []string
 	for file, fs := range status {
-		if fs.Staging != git.Unmodified || fs.Worktree != git.Unmodified && fs.Worktree != git.Untracked {
+		// go-git marks an untracked file Untracked in both, and such a
+		// file, a .DS_Store say, changes nothing pivot upgrade commits.
+		if fs.Staging == git.Untracked && fs.Worktree == git.Untracked {
+			continue
+		}
+		if fs.Staging != git.Unmodified || fs.Worktree != git.Unmodified {
 			dirty = append(dirty, file)
 		}
 	}
@@ -63,15 +68,30 @@ func (s *Spool) Clean() error {
 // ErrBranchExists is returned by NewBranch for a branch that's already there.
 var ErrBranchExists = errors.New("the branch already exists")
 
-// NewBranch creates branch at HEAD and checks it out.
-func (s *Spool) NewBranch(branch string) error {
+// CanBranch returns an error if branch isn't a valid name for a new
+// branch, or is already there (ErrBranchExists).
+func (s *Spool) CanBranch(branch string) error {
 	name := plumbing.NewBranchReferenceName(branch)
 	if err := name.Validate(); err != nil {
 		return fmt.Errorf("branch %q: %w", branch, err)
 	}
-	if _, err := s.Repo.Reference(name, false); err == nil {
+	_, err := s.Repo.Reference(name, false)
+	switch {
+	case err == nil:
 		return fmt.Errorf("%s: %w", branch, ErrBranchExists)
+	case errors.Is(err, plumbing.ErrReferenceNotFound):
+		return nil
+	default:
+		return err
 	}
+}
+
+// NewBranch creates branch at HEAD and checks it out.
+func (s *Spool) NewBranch(branch string) error {
+	if err := s.CanBranch(branch); err != nil {
+		return err
+	}
+	name := plumbing.NewBranchReferenceName(branch)
 	head, err := s.Repo.Head()
 	if err != nil {
 		return err
@@ -168,7 +188,9 @@ func ChartElements(initYAML []byte, appSet string) ([]ChartElement, error) {
 // once, with new. It edits the text rather than the YAML, so nothing else
 // in the file changes.
 func SetDigest(initYAML []byte, old, new string) ([]byte, error) {
-	re := regexp.MustCompile(`(?m)^(\s*-?\s*digest:\s*)["']?` + regexp.QuoteMeta(old) + `["']?\s*$`)
+	// Horizontal space only: \s would match a newline, and could join
+	// the digest's line to the next.
+	re := regexp.MustCompile(`(?m)^([ \t]*-?[ \t]*digest:[ \t]*)["']?` + regexp.QuoteMeta(old) + `["']?[ \t]*$`)
 	if n := len(re.FindAllIndex(initYAML, -1)); n != 1 {
 		return nil, fmt.Errorf("%s: want the digest %s once, found it %d times", InitFile, old, n)
 	}
@@ -236,7 +258,10 @@ func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
 			continue
 		}
 		have[gk] = true
-		el := kyaml.NewMapRNode(&map[string]string{"group": gk.Group, "kind": gk.Kind})
+		el, err := orderedMap("group", gk.Group, "kind", gk.Kind)
+		if err != nil {
+			return added, err
+		}
 		if err := kinds.PipeE(kyaml.Append(el.YNode())); err != nil {
 			return added, err
 		}
@@ -260,13 +285,29 @@ func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
 			continue
 		}
 		haveNS[ns] = true
-		el := kyaml.NewMapRNode(&map[string]string{"namespace": ns, "server": server})
+		el, err := orderedMap("namespace", ns, "server", server)
+		if err != nil {
+			return added, err
+		}
 		if err := dests.PipeE(kyaml.Append(el.YNode())); err != nil {
 			return added, err
 		}
 		added.Namespaces = append(added.Namespaces, ns)
 	}
 	return added, nil
+}
+
+// orderedMap returns a map of string fields, from key, value pairs, in
+// their order: kyaml.NewMapRNode ranges over a Go map, so its key order,
+// and the file pivot upgrade commits, would change from run to run.
+func orderedMap(kv ...string) (*kyaml.RNode, error) {
+	rn := kyaml.NewMapRNode(nil)
+	for i := 0; i+1 < len(kv); i += 2 {
+		if err := rn.PipeE(kyaml.SetField(kv[i], kyaml.NewStringRNode(kv[i+1]))); err != nil {
+			return nil, err
+		}
+	}
+	return rn, nil
 }
 
 // field returns a map node's string field, or "".

@@ -46,10 +46,12 @@ func fail(name, format string, a ...interface{}) Check {
 	return Check{Name: name, Outcome: Fail, Detail: fmt.Sprintf(format, a...)}
 }
 
-// The API groups of cert-manager and Argo CD.
+// The API groups of cert-manager and Argo CD, and of admission webhooks
+// and policies.
 const (
 	certManagerGroup = "cert-manager.io"
 	argoGroup        = "argoproj.io"
+	admissionGroup   = "admissionregistration.k8s.io"
 )
 
 // Fields of an object's status.
