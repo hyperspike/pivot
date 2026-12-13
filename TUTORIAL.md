@@ -68,7 +68,12 @@ Once installed, you can start the bootstrapping process.
     kubectl config current-context
     ```
 
-2.  **Run Pivot**: Execute the run command to start bootstrapping.
+2.  **Check the cluster**: `pivot check --pre` tests the [prerequisites](docs/prerequisites.md#checking-first) without changing anything. Fix whatever it marks `FAIL` before going on.
+    ```bash
+    pivot check --pre
+    ```
+
+3.  **Run Pivot**: Execute the run command to start bootstrapping.
     ```bash
     pivot run
     ```
@@ -200,6 +205,10 @@ Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits
     ```bash
     pivot --help
     pivot run --help
+    ```
+*   **Check the bootstrap**: `pivot check` reports the pivot CA, the Forge, the OAuthApps, and each Argo CD Application's sync and health status, with Argo CD's reason when an Application isn't synced. See [Checking a bootstrap](docs/day-2.md#checking-a-bootstrap).
+    ```bash
+    pivot check
     ```
 *   **Check Pods**: If something fails, check the status of the pods in the `pivot` namespace.
     ```bash

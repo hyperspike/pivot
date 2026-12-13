@@ -325,7 +325,7 @@ func (k *K8s) GiteaHost() string {
 // from that CA.
 func CAObjects() []*unstructured.Unstructured {
 	issuerRef := func(name string) map[string]interface{} {
-		return map[string]interface{}{NAME: name, KIND: kindClusterIssuer, "group": "cert-manager.io"}
+		return map[string]interface{}{NAME: name, KIND: kindClusterIssuer, "group": certManagerGroup}
 	}
 	return []*unstructured.Unstructured{
 		{Object: map[string]interface{}{
@@ -365,7 +365,7 @@ func (k *K8s) CreateCA() ([]byte, error) {
 	for _, obj := range k.list["ca"] {
 		k.record(obj)
 		resource := strings.ToLower(obj.GetKind()) + "s"
-		gvr := schema.GroupVersionResource{Group: "cert-manager.io", Version: "v1", Resource: resource}
+		gvr := schema.GroupVersionResource{Group: certManagerGroup, Version: "v1", Resource: resource}
 		if err := k.retry("cert-manager webhook", func() error { return k.create(gvr, obj) }); err != nil {
 			return nil, err
 		}
@@ -512,7 +512,7 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, char
 	}
 
 	k.list[ARGOCD] = []*unstructured.Unstructured{project}
-	if err := k.create(schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "appprojects"}, project); err != nil {
+	if err := k.create(appProjectsGVR, project); err != nil {
 		return err
 	}
 
@@ -547,7 +547,7 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, char
 		},
 	}
 	k.list[ARGOCD] = append(k.list[ARGOCD], argo)
-	if err := k.create(schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}, argo); err != nil {
+	if err := k.create(applicationsGVR, argo); err != nil {
 		return err
 	}
 	k.list[ARGOCD] = append(k.list[ARGOCD], k.dirApps(), k.chartApps(charts))

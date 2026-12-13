@@ -133,7 +133,7 @@ var clusterScoped = map[schema.GroupKind]bool{
 	{Group: "admissionregistration.k8s.io", Kind: "ValidatingWebhookConfiguration"}: true,
 	{Group: "apiregistration.k8s.io", Kind: "APIService"}:                           true,
 	{Group: "scheduling.k8s.io", Kind: "PriorityClass"}:                             true,
-	{Group: "cert-manager.io", Kind: kindClusterIssuer}:                             true,
+	{Group: certManagerGroup, Kind: kindClusterIssuer}:                              true,
 }
 
 // resourceClient returns a client for obj's API resource, looked up from

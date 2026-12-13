@@ -1,6 +1,6 @@
 # Prerequisites
 
-`pivot run` needs more than a cluster and `kubectl`. If something below is missing, the run usually fails partway, or finishes but leaves Applications that never sync. A `pivot check --pre` command that tests all of this up front is proposed in [#234](https://github.com/hyperspike/pivot/issues/234). This page is the list for [#225](https://github.com/hyperspike/pivot/issues/225).
+`pivot run` needs more than a cluster and `kubectl`. If something below is missing, the run usually fails partway, or finishes but leaves Applications that never sync. Run `pivot check --pre` first ([#234](https://github.com/hyperspike/pivot/issues/234)): it tests most of this before anything changes, as described in [Checking first](#checking-first). This page is the list for [#225](https://github.com/hyperspike/pivot/issues/225).
 
 ## The cluster
 
@@ -22,6 +22,35 @@
 - `pivot`. It uses its own git and Kubernetes clients, so `pivot run` doesn't need `git` or `kubectl`.
 - `git` and `kubectl`, for the day-2 workflow and for troubleshooting.
 - No `infra/` directory in the working directory. `pivot run` won't start if one exists ([#220](https://github.com/hyperspike/pivot/issues/220)). See [Re-running pivot](../TUTORIAL.md#re-running-pivot).
+
+## Checking first
+
+`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote` and `--argocd-host` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
+
+| Check | Fails or warns when |
+|---|---|
+| Kubernetes | the API server can't be reached |
+| cluster-admin | a SelfSubjectAccessReview for every verb on every resource is denied |
+| default StorageClass | there's none (fail), or more than one (warn) |
+| IngressClass | there's none, so no ingress controller is installed |
+| namespaces `pivot` and `argocd` | either exists already (warn): `pivot run` doesn't reconcile an earlier run |
+| `infra/` | it exists, so `pivot run` won't start |
+| `--remote`, `--argocd-host` | the name doesn't resolve from your workstation (warn) |
+| each chart | it can't be pulled from its registry, fails its digest or signature check, or doesn't render for the cluster's Kubernetes version. It checks the releases `pivot run` would install, so it reads the same `PIVOT_*_VERSION` variables, and renders Argo CD with values shaped like the ones `pivot run` generates |
+
+Two checks can only warn. pivot resolves `--remote` and `--argocd-host` from your workstation, but Argo CD needs them to resolve from inside the cluster, and checking that would mean running a pod there. Egress to the container registries the images come from isn't checked at all.
+
+```text
+$ pivot check --pre
+ok   Kubernetes                      API server v1.37.0
+ok   cluster-admin                   allowed
+ok   default StorageClass            standard
+FAIL IngressClass                    none: install an ingress controller; the Forge gets an Ingress for --remote
+...
+ok   chart argo-cd                   10.20.6 pulled, checked and renders for v1.37.0
+```
+
+`-f json` prints the checks as JSON. After a bootstrap, `pivot check` without `--pre` checks that what pivot set up is healthy; see [Checking a bootstrap](day-2.md#checking-a-bootstrap).
 
 ## What `--dry-run` does
 
