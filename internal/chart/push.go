@@ -164,7 +164,10 @@ func (f Forge) Repository(chart string) (*remote.Repository, error) {
 	if err != nil {
 		return nil, fmt.Errorf("chart %s: %w", chart, err)
 	}
-	base := f.Client.Transport
+	var base http.RoundTripper
+	if f.Client != nil {
+		base = f.Client.Transport
+	}
 	if base == nil {
 		base = http.DefaultTransport
 	}

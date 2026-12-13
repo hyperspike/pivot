@@ -155,14 +155,22 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 	if provider, _, _ := unstructured.NestedString(gitea.Object, SPEC, "postgres", "provider"); provider != PostgresProvider {
 		t.Errorf("postgres.provider = %q, want %q", provider, PostgresProvider)
 	}
-	y, err := goyaml.Marshal(k.list[GITEA][len(k.list[GITEA])-2].Object) // Org
+	var org *unstructured.Unstructured
+	for _, o := range k.list[GITEA] {
+		if o.GetKind() == "Org" {
+			org = o
+		}
+	}
+	if org == nil {
+		t.Fatal("no Org created")
+	}
+	y, err := goyaml.Marshal(org.Object)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(y), "name: readers") || !strings.Contains(string(y), "permission: read") {
 		t.Errorf("org has no read-only readers team:\n%s", y)
 	}
-	org := k.list[GITEA][len(k.list[GITEA])-2]
 	if org.GetName() != ChartsOwner {
 		t.Errorf("the org is %q, and charts go to %q", org.GetName(), ChartsOwner)
 	}

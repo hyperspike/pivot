@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
@@ -26,7 +27,6 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
-	"oras.land/oras-go/v2/registry/remote/retry"
 	"sigs.k8s.io/yaml"
 )
 
@@ -95,8 +95,9 @@ func upstream(src Source) (*remote.Repository, error) {
 	}
 	// Anonymous: every chart pivot installs is public. auth.Client still
 	// does the registry's token exchange, which ghcr.io and quay.io need
-	// even for public repositories.
-	repo.Client = &auth.Client{Client: retry.DefaultClient, Cache: auth.NewCache()}
+	// even for public repositories. Not retry.DefaultClient: pivot run
+	// retries a failed pull itself, and the two would multiply.
+	repo.Client = &auth.Client{Client: http.DefaultClient, Cache: auth.NewCache()}
 	return repo, nil
 }
 

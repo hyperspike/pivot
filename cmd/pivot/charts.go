@@ -167,6 +167,11 @@ func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 		case <-ctx.Done():
 		case <-time.After(retryInterval):
 		}
+		// Another try now would only fail on ctx, and hide why the last
+		// one failed, such as a 403.
+		if ctx.Err() != nil {
+			break
+		}
 	}
 	return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 }
@@ -177,10 +182,11 @@ func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 // transport error such as a dropped connection or a proxy refusing the
 // CONNECT, or running out of time. Not a certificate that fails
 // verification, which could be someone in the middle, nor a cancellation,
-// nor anything about the chart itself: a body cut short while reading it
-// is a failed check. Reading the body, the transport's errors aren't
-// url.Errors but net.OpErrors, such as a connection reset partway through
-// a blob, so those count too.
+// nor anything about the chart itself. Reading the body, the transport's
+// errors aren't url.Errors but net.OpErrors, such as a connection reset
+// partway through a blob, so those count too, as does a body cut short by
+// a connection closed partway through: the digest check that follows a
+// full download still catches a chart that was tampered with.
 func unreachable(err error) bool {
 	var res *errcode.ErrorResponse
 	if errors.As(err, &res) {
@@ -202,7 +208,7 @@ func unreachable(err error) bool {
 	if errors.As(err, &opErr) {
 		return opErr.Timeout() || !errors.Is(err, context.Canceled) && retryableGet(err)
 	}
-	return false
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // pushCharts pushes charts to forge, retrying while the forge comes up.

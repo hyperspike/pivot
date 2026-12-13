@@ -181,7 +181,7 @@ func TestPullWithRetry(t *testing.T) {
 		{"a 403 is retried", status(http.StatusForbidden), pullTries, true},
 		{"a proxy refusing the CONNECT is retried",
 			&url.Error{Op: http.MethodGet, Err: errors.New("Forbidden")}, pullTries, true},
-		{"a body cut short isn't", fmt.Errorf("fetching the chart: %w", io.ErrUnexpectedEOF), 1, false},
+		{"a body cut short is retried", fmt.Errorf("fetching the chart: %w", io.ErrUnexpectedEOF), pullTries, true},
 		{"a refused connection is retried",
 			&url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "dial", Err: errors.New("refused")}}, pullTries, true},
 		{"a dropped connection is retried", &url.Error{Op: http.MethodGet, Err: io.ErrUnexpectedEOF}, pullTries, true},
@@ -228,6 +228,22 @@ func TestPullWithRetry(t *testing.T) {
 		return nil, status(http.StatusBadGateway)
 	}); !errors.Is(err, errUnreachable) || calls != 1 {
 		t.Errorf("after ctx is done: %d calls, %v", calls, err)
+	}
+
+	// The budget runs out while waiting to retry: the 403 is kept, not
+	// replaced by a last try's deadline error.
+	retryInterval = time.Second
+	short, cancelShort := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancelShort()
+	calls = 0
+	if _, err := pullWithRetry(short, log, "c", func() (*chart.Chart, error) {
+		calls++
+		if short.Err() != nil {
+			return nil, short.Err()
+		}
+		return nil, status(http.StatusForbidden)
+	}); !refused(err) || calls != 1 {
+		t.Errorf("budget out while waiting: %d calls, %v", calls, err)
 	}
 }
 
