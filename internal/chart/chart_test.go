@@ -20,6 +20,7 @@ import (
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/content/memory"
+	"oras.land/oras-go/v2/errdef"
 
 	"hyperspike.io/pivot/internal/git"
 )
@@ -331,6 +332,12 @@ func TestPull(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("got error %v, want one containing %q", err, tc.wantErr)
 			}
+			// A chart that fails its check must not pass for a registry
+			// that couldn't be reached.
+			var fe *FetchError
+			if errors.As(err, &fe) {
+				t.Errorf("a failed check is a FetchError: %v", err)
+			}
 		})
 	}
 
@@ -348,8 +355,10 @@ func TestPull(t *testing.T) {
 	})
 
 	t.Run("missing tag", func(t *testing.T) {
-		if _, err := pull(ctx, newRegistry(t), src, "1.2.3", ""); err == nil {
-			t.Fatal("pulled a chart that isn't there")
+		_, err := pull(ctx, newRegistry(t), src, "1.2.3", "")
+		var fe *FetchError
+		if !errors.As(err, &fe) || !errors.Is(err, errdef.ErrNotFound) {
+			t.Fatalf("got %v, want a FetchError wrapping errdef.ErrNotFound", err)
 		}
 	})
 }

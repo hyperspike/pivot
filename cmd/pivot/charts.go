@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"hyperspike.io/pivot/internal/chart"
@@ -65,9 +66,10 @@ const pullTries = 5
 
 // pullCharts pulls and checks the charts of the components v installs at
 // their pinned release, in name order. A chart that fails its check is an
-// error. A chart whose registry can't be reached is only a warning and is
-// left out, since nothing installs from the charts yet (#164): an outage
-// at ghcr.io, or a network without it, shouldn't stop a bootstrap.
+// error. A chart whose registry can't be reached, or doesn't have it, is
+// only a warning and is left out, since nothing installs from the charts
+// yet (#164): an outage at ghcr.io, a network without it, or a chart
+// moved upstream shouldn't stop a bootstrap.
 func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]*chart.Chart, error) {
 	sources, err := chart.Sources()
 	if err != nil {
@@ -101,9 +103,13 @@ func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]
 		cancel()
 		if errors.Is(err, errUnreachable) {
 			msg := "couldn't reach the chart's registry, so it isn't pushed to the forge"
-			if refused(err) {
+			switch {
+			case refused(err):
 				msg = "the chart's registry turned pivot away, so it isn't pushed to the forge; " +
 					"the network may block it, or the repository may have moved or gone private"
+			case missing(err):
+				msg = "the chart's registry doesn't have it, so it isn't pushed to the forge; " +
+					"the repository may have moved, or the version been deleted or retagged"
 			}
 			log.Warnw(msg, "chart", name, "source", src, "error", err)
 			continue
@@ -140,14 +146,26 @@ func refused(err error) bool {
 		(res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden)
 }
 
+// missing reports whether err is a registry that doesn't have the chart:
+// a 404 fetching it.
+func missing(err error) bool {
+	var fe *chart.FetchError
+	if !errors.As(err, &fe) {
+		return false
+	}
+	var res *errcode.ErrorResponse
+	return errors.Is(err, errdef.ErrNotFound) ||
+		errors.As(err, &res) && res.StatusCode == http.StatusNotFound
+}
+
 // errUnreachable marks a chart pivot couldn't fetch from its registry, as
 // opposed to one that failed its check.
 var errUnreachable = errors.New("the chart's registry couldn't be reached")
 
 // pullWithRetry calls pull, retrying while the registry is unreachable,
 // up to pullTries times or until ctx is done. If the registry stays
-// unreachable the error wraps errUnreachable; any other error is returned
-// as it is.
+// unreachable, or doesn't have the chart, which isn't retried, the error
+// wraps errUnreachable; any other error is returned as it is.
 func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 	pull func() (*chart.Chart, error)) (*chart.Chart, error) {
 	var err error
@@ -155,6 +173,9 @@ func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 		var c *chart.Chart
 		if c, err = pull(); err == nil {
 			return c, nil
+		}
+		if missing(err) {
+			break
 		}
 		if !unreachable(err) {
 			return nil, err
@@ -186,8 +207,14 @@ func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 // errors aren't url.Errors but net.OpErrors, such as a connection reset
 // partway through a blob, so those count too, as does a body cut short by
 // a connection closed partway through: the digest check that follows a
-// full download still catches a chart that was tampered with.
+// full download still catches a chart that was tampered with. Only an
+// error fetching the chart counts, a chart.FetchError: an error checking
+// it, such as a cut-short signature, is the chart's.
 func unreachable(err error) bool {
+	var fe *chart.FetchError
+	if !errors.As(err, &fe) {
+		return false
+	}
 	var res *errcode.ErrorResponse
 	if errors.As(err, &res) {
 		switch code := res.StatusCode; {
@@ -311,13 +338,20 @@ func retryForge(ctx context.Context, log *zap.SugaredLogger, name string, fn fun
 }
 
 // retryableNet reports whether err is a network error a retry may fix: a
-// failed dial, read or write, or a connection the port-forward dropped.
-// Not a TLS verification failure, a cancellation or a timeout, which with
-// chart.PushTimeout is long already, nor any other error the client
-// returns, every one of which is a net.Error.
+// failed dial, read or write, or a connection the port-forward dropped,
+// such as the transport's "server closed idle connection". Not a TLS
+// verification failure, a cancellation or a timeout, which with
+// chart.PushTimeout is long already, nor a token realm that isn't a URL.
 func retryableNet(err error) bool {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, chart.ErrBadRealm) {
+		return false
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return !urlErr.Timeout() && retryableGet(err)
 	}
 	var opErr *net.OpError
 	return errors.As(err, &opErr) && !opErr.Timeout() && retryableGet(err)

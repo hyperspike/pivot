@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"hyperspike.io/pivot/internal/chart"
@@ -78,8 +79,11 @@ func TestRetryForge(t *testing.T) {
 		{"a dropped connection is retried", &url.Error{Op: "Put", Err: io.ErrUnexpectedEOF}, retries},
 		{"a bad certificate isn't", &url.Error{Op: http.MethodGet, Err: x509.UnknownAuthorityError{}}, 1},
 		{"a cancellation isn't", &url.Error{Op: http.MethodGet, Err: context.Canceled}, 1},
-		{"another transport error isn't",
-			&url.Error{Op: http.MethodGet, Err: errors.New("the registry's token realm \"x\" isn't a URL")}, 1},
+		{"a closed idle connection is retried",
+			&url.Error{Op: "Put", Err: errors.New("http: server closed idle connection")}, retries},
+		{"a client timeout isn't", &url.Error{Op: "Put", Err: timeoutErr{}}, 1},
+		{"a bad token realm isn't",
+			&url.Error{Op: http.MethodGet, Err: fmt.Errorf("%w: %q", chart.ErrBadRealm, "x")}, 1},
 		{"anything else isn't", errors.New("the registry tags something else"), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,40 +171,52 @@ func TestPullWithRetry(t *testing.T) {
 	fastRetries(t)
 	log := zap.NewNop().Sugar()
 	ctx := context.Background()
-	status := func(code int) error { return &errcode.ErrorResponse{StatusCode: code, URL: &url.URL{}} }
+	status := func(code int) error {
+		return &chart.FetchError{Err: &errcode.ErrorResponse{StatusCode: code, URL: &url.URL{}}}
+	}
 	for _, tc := range []struct {
 		name        string
 		err         error
 		calls       int
 		unreachable bool
+		notFetch    bool
 	}{
-		{"a 503 is retried", status(http.StatusServiceUnavailable), pullTries, true},
-		{"a 429 is retried", status(http.StatusTooManyRequests), pullTries, true},
-		{"a 404 isn't", status(http.StatusNotFound), 1, false},
-		{"a 401 is retried", status(http.StatusUnauthorized), pullTries, true},
-		{"a 403 is retried", status(http.StatusForbidden), pullTries, true},
+		{"a 503 is retried", status(http.StatusServiceUnavailable), pullTries, true, false},
+		{"a 429 is retried", status(http.StatusTooManyRequests), pullTries, true, false},
+		{"a 404 is skipped without a retry", status(http.StatusNotFound), 1, true, false},
+		{"a missing tag is skipped without a retry", fmt.Errorf("v1: %w", errdef.ErrNotFound), 1, true, false},
+		{"a 401 is retried", status(http.StatusUnauthorized), pullTries, true, false},
+		{"a 403 is retried", status(http.StatusForbidden), pullTries, true, false},
 		{"a proxy refusing the CONNECT is retried",
-			&url.Error{Op: http.MethodGet, Err: errors.New("Forbidden")}, pullTries, true},
-		{"a body cut short is retried", fmt.Errorf("fetching the chart: %w", io.ErrUnexpectedEOF), pullTries, true},
+			&url.Error{Op: http.MethodGet, Err: errors.New("Forbidden")}, pullTries, true, false},
+		{"a body cut short is retried", fmt.Errorf("fetching the chart: %w", io.ErrUnexpectedEOF), pullTries, true, false},
 		{"a refused connection is retried",
-			&url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "dial", Err: errors.New("refused")}}, pullTries, true},
-		{"a dropped connection is retried", &url.Error{Op: http.MethodGet, Err: io.ErrUnexpectedEOF}, pullTries, true},
+			&url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "dial", Err: errors.New("refused")}}, pullTries, true, false},
+		{"a dropped connection is retried", &url.Error{Op: http.MethodGet, Err: io.ErrUnexpectedEOF}, pullTries, true, false},
 		{"a connection reset reading the body is retried",
-			fmt.Errorf("read failed: %w", &net.OpError{Op: "read", Err: syscall.ECONNRESET}), pullTries, true},
+			fmt.Errorf("read failed: %w", &net.OpError{Op: "read", Err: syscall.ECONNRESET}), pullTries, true, false},
 		{"a read timeout is retried",
-			fmt.Errorf("read failed: %w", &net.OpError{Op: "read", Err: timeoutErr{}}), pullTries, true},
+			fmt.Errorf("read failed: %w", &net.OpError{Op: "read", Err: timeoutErr{}}), pullTries, true, false},
 		{"a bad certificate reading the body isn't",
-			&net.OpError{Op: "read", Err: &tls.CertificateVerificationError{}}, 1, false},
-		{"a client timeout is retried", &url.Error{Op: http.MethodGet, Err: timeoutErr{}}, pullTries, true},
-		{"a deadline is retried", fmt.Errorf("fetching: %w", context.DeadlineExceeded), pullTries, true},
+			&net.OpError{Op: "read", Err: &tls.CertificateVerificationError{}}, 1, false, false},
+		{"a client timeout is retried", &url.Error{Op: http.MethodGet, Err: timeoutErr{}}, pullTries, true, false},
+		{"a deadline is retried", fmt.Errorf("fetching: %w", context.DeadlineExceeded), pullTries, true, false},
 		{"a bad certificate isn't",
-			&url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "read", Err: x509.UnknownAuthorityError{}}}, 1, false},
-		{"a cancellation isn't", &url.Error{Op: http.MethodGet, Err: context.Canceled}, 1, false},
-		{"a failed check isn't", chart.ErrUnsigned, 1, false},
+			&url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "read", Err: x509.UnknownAuthorityError{}}}, 1, false, false},
+		{"a cancellation isn't", &url.Error{Op: http.MethodGet, Err: context.Canceled}, 1, false, false},
+		{"a failed check isn't", chart.ErrUnsigned, 1, false, true},
+		{"a cut-short signature isn't",
+			fmt.Errorf("the provenance file's signature: %w", io.ErrUnexpectedEOF), 1, false, true},
+		{"a 404 that isn't a fetch isn't skipped",
+			&errcode.ErrorResponse{StatusCode: http.StatusNotFound, URL: &url.URL{}}, 1, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			_, err := pullWithRetry(ctx, log, "c", func() (*chart.Chart, error) { calls++; return nil, tc.err })
+			pullErr := tc.err
+			if !tc.notFetch {
+				pullErr = &chart.FetchError{Err: tc.err}
+			}
+			_, err := pullWithRetry(ctx, log, "c", func() (*chart.Chart, error) { calls++; return nil, pullErr })
 			if err == nil || calls != tc.calls || errors.Is(err, errUnreachable) != tc.unreachable {
 				t.Errorf("%d calls, want %d; error %v", calls, tc.calls, err)
 			}
@@ -239,7 +255,7 @@ func TestPullWithRetry(t *testing.T) {
 	if _, err := pullWithRetry(short, log, "c", func() (*chart.Chart, error) {
 		calls++
 		if short.Err() != nil {
-			return nil, short.Err()
+			return nil, &chart.FetchError{Err: short.Err()}
 		}
 		return nil, status(http.StatusForbidden)
 	}); !refused(err) || calls != 1 {
@@ -254,11 +270,19 @@ func TestPullChartsSkipsUnreachable(t *testing.T) {
 	log := zap.NewNop().Sugar()
 
 	pullPinned = func(context.Context, chart.Source, chart.Pin) (*chart.Chart, error) {
-		return nil, &url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "dial", Err: errors.New("refused")}}
+		return nil, &chart.FetchError{Err: &url.Error{Op: http.MethodGet,
+			Err: &net.OpError{Op: "dial", Err: errors.New("refused")}}}
 	}
 	charts, err := pullCharts(context.Background(), log, git.DefaultVersions)
 	if err != nil || len(charts) != 0 {
 		t.Errorf("unreachable registries: %d charts, %v", len(charts), err)
+	}
+
+	pullPinned = func(context.Context, chart.Source, chart.Pin) (*chart.Chart, error) {
+		return nil, &chart.FetchError{Err: errdef.ErrNotFound}
+	}
+	if charts, err := pullCharts(context.Background(), log, git.DefaultVersions); err != nil || len(charts) != 0 {
+		t.Errorf("charts missing upstream: %d charts, %v", len(charts), err)
 	}
 
 	pullPinned = func(context.Context, chart.Source, chart.Pin) (*chart.Chart, error) {

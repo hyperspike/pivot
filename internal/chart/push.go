@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -18,7 +19,6 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
-	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
 // The annotations helm push sets on a chart's manifest. pivot leaves out
@@ -175,9 +175,11 @@ func (f Forge) Repository(chart string) (*remote.Repository, error) {
 	repo.Client = &auth.Client{
 		Client: &http.Client{
 			// Not f.Client's timeout, which is for quick API calls: this
-			// one bounds a whole blob upload, retries and backoff included.
+			// one bounds a whole blob upload. Not retry.NewTransport:
+			// pivot run retries a failed push itself, and the two would
+			// multiply.
 			Timeout:   PushTimeout,
-			Transport: retry.NewTransport(&realmTransport{base: base, host: host}),
+			Transport: &realmTransport{base: base, host: host},
 		},
 		Cache: auth.NewCache(),
 		Credential: func(_ context.Context, h string) (auth.Credential, error) {
@@ -232,6 +234,10 @@ func (t *realmTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return res, nil
 }
 
+// ErrBadRealm is returned for a registry whose token realm isn't a URL;
+// trying again won't fix it.
+var ErrBadRealm = errors.New("the registry's token realm isn't a URL")
+
 // realmRE matches a challenge's realm parameter.
 var realmRE = regexp.MustCompile(`(?i)\brealm="([^"]*)"`)
 
@@ -254,7 +260,7 @@ func rewriteRealm(challenge, host string) (string, error) {
 	realm := challenge[m[2]:m[3]]
 	u, err := url.Parse(realm)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", fmt.Errorf("the registry's token realm %q isn't a URL", realm)
+		return "", fmt.Errorf("%w: %q", ErrBadRealm, realm)
 	}
 	u.Scheme, u.Host = "https", host
 	if i := strings.Index(u.Path, "/v2/"); i > 0 {
