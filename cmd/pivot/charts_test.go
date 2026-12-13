@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -15,7 +16,9 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 	"oras.land/oras-go/v2/registry/remote/errcode"
@@ -81,14 +84,14 @@ func TestRetryForge(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			err := retryForge(context.Background(), log, func() error { calls++; return tc.err })
+			err := retryForge(context.Background(), log, "c", func() error { calls++; return tc.err })
 			if err == nil || calls != tc.calls {
 				t.Errorf("%d calls, want %d; error %v", calls, tc.calls, err)
 			}
 		})
 	}
 	calls := 0
-	if err := retryForge(context.Background(), log, func() error {
+	if err := retryForge(context.Background(), log, "c", func() error {
 		if calls++; calls < 3 {
 			return status(http.StatusServiceUnavailable)
 		}
@@ -97,7 +100,7 @@ func TestRetryForge(t *testing.T) {
 		t.Errorf("%d calls, %v", calls, err)
 	}
 
-	if err := retryForge(context.Background(), log, func() error {
+	if err := retryForge(context.Background(), log, "c", func() error {
 		return status(http.StatusNotFound)
 	}); !errors.Is(err, errNoRegistry) {
 		t.Errorf("404s until they run out: %v, want errNoRegistry", err)
@@ -105,7 +108,7 @@ func TestRetryForge(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	calls = 0
-	err := retryForge(ctx, log, func() error {
+	err := retryForge(ctx, log, "c", func() error {
 		calls++
 		cancel()
 		return status(http.StatusServiceUnavailable)
@@ -182,6 +185,12 @@ func TestPullWithRetry(t *testing.T) {
 		{"a refused connection is retried",
 			&url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "dial", Err: errors.New("refused")}}, pullTries, true},
 		{"a dropped connection is retried", &url.Error{Op: http.MethodGet, Err: io.ErrUnexpectedEOF}, pullTries, true},
+		{"a connection reset reading the body is retried",
+			fmt.Errorf("read failed: %w", &net.OpError{Op: "read", Err: syscall.ECONNRESET}), pullTries, true},
+		{"a read timeout is retried",
+			fmt.Errorf("read failed: %w", &net.OpError{Op: "read", Err: timeoutErr{}}), pullTries, true},
+		{"a bad certificate reading the body isn't",
+			&net.OpError{Op: "read", Err: &tls.CertificateVerificationError{}}, 1, false},
 		{"a client timeout is retried", &url.Error{Op: http.MethodGet, Err: timeoutErr{}}, pullTries, true},
 		{"a deadline is retried", fmt.Errorf("fetching: %w", context.DeadlineExceeded), pullTries, true},
 		{"a bad certificate isn't",
@@ -241,5 +250,35 @@ func TestPullChartsSkipsUnreachable(t *testing.T) {
 	}
 	if _, err := pullCharts(context.Background(), log, git.DefaultVersions); !errors.Is(err, chart.ErrUnsigned) {
 		t.Errorf("a failed check: %v", err)
+	}
+}
+
+func TestChartBudget(t *testing.T) {
+	parent, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	ctx, cancelChart := chartBudget(parent, 4)
+	defer cancelChart()
+	deadline, ok := ctx.Deadline()
+	if left := time.Until(deadline); !ok || left > 16*time.Second || left < 14*time.Second {
+		t.Errorf("a quarter of a minute: %v, %v", left, ok)
+	}
+	ctx, cancelChart = chartBudget(context.Background(), 4)
+	defer cancelChart()
+	if _, ok := ctx.Deadline(); ok {
+		t.Error("no deadline: got one")
+	}
+}
+
+func TestRefused(t *testing.T) {
+	for code, want := range map[int]bool{
+		http.StatusUnauthorized: true, http.StatusForbidden: true, http.StatusServiceUnavailable: false,
+	} {
+		err := fmt.Errorf("%w: %w", errUnreachable, &errcode.ErrorResponse{StatusCode: code, URL: &url.URL{}})
+		if refused(err) != want {
+			t.Errorf("refused(%d) = %v, want %v", code, !want, want)
+		}
+	}
+	if refused(errUnreachable) {
+		t.Error("refused(no status) = true")
 	}
 }

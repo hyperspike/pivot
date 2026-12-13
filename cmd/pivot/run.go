@@ -41,6 +41,18 @@ var runCmd = &cobra.Command{
 		} else if !os.IsNotExist(err) {
 			log.Fatalw("failed to check for "+repoDir+"/", "error", err)
 		}
+		// Checked before the repo is made and the charts are pulled, so a
+		// mistake the user can fix right away is reported right away.
+		dryRun := viper.GetBool("PIVOT_DRY_RUN")
+		k8s, err := kubernetes.NewK8s(ctx, log,
+			viper.GetString("PIVOT_CONTEXT"), viper.GetString("PIVOT_NAMESPACE"), dryRun)
+		if err != nil {
+			log.Fatalw("failed to create k8s", "error", err)
+		}
+		pass, err := readPassword(cmd.Flag("password-file").Value.String())
+		if err != nil {
+			log.Fatalw("failed to read password", "error", err)
+		}
 		r, err := git.CreateRepo(ctx, log, repoDir, versionsFromFlags())
 		if err != nil {
 			log.Fatalw("failed to create the "+repoDir+" repo"+removeHint(repoDir), "error", err)
@@ -51,7 +63,6 @@ var runCmd = &cobra.Command{
 		// registry that can't be reached is only a warning, and a dry
 		// run only warns and gets less time, so it still works without
 		// the registries.
-		dryRun := viper.GetBool("PIVOT_DRY_RUN")
 		pullTimeout := chartPullTimeout
 		if dryRun {
 			pullTimeout = dryRunChartPullTimeout
@@ -63,15 +74,6 @@ var runCmd = &cobra.Command{
 			log.Warnw("dry run: failed to pull the components' charts", "error", err)
 		} else if err != nil {
 			log.Fatalw("failed to pull the components' charts"+removeHint(repoDir), "error", err)
-		}
-		k8s, err := kubernetes.NewK8s(ctx, log,
-			viper.GetString("PIVOT_CONTEXT"), viper.GetString("PIVOT_NAMESPACE"), dryRun)
-		if err != nil {
-			log.Fatalw("failed to create k8s", "error", err)
-		}
-		pass, err := readPassword(cmd.Flag("password-file").Value.String())
-		if err != nil {
-			log.Fatalw("failed to read password", "error", err)
 		}
 		readerPass, err := randString(32)
 		if err != nil {

@@ -94,12 +94,18 @@ func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]
 		if !ok {
 			return nil, fmt.Errorf("chart %s is pinned but has no source", name)
 		}
-		c, err := pullWithRetry(ctx, log, name, func() (*chart.Chart, error) {
-			return pullPinned(ctx, src, pins[name])
+		chartCtx, cancel := chartBudget(ctx, len(names)-i)
+		c, err := pullWithRetry(chartCtx, log, name, func() (*chart.Chart, error) {
+			return pullPinned(chartCtx, src, pins[name])
 		})
+		cancel()
 		if errors.Is(err, errUnreachable) {
-			log.Warnw("couldn't reach the chart's registry, so it isn't pushed to the forge",
-				"chart", name, "error", err)
+			msg := "couldn't reach the chart's registry, so it isn't pushed to the forge"
+			if refused(err) {
+				msg = "the chart's registry turned pivot away, so it isn't pushed to the forge; " +
+					"the network may block it, or the repository may have moved or gone private"
+			}
+			log.Warnw(msg, "chart", name, "source", src, "error", err)
 			continue
 		}
 		if err != nil {
@@ -114,6 +120,24 @@ func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]
 		charts = append(charts, c)
 	}
 	return charts, nil
+}
+
+// chartBudget returns a context for pulling one of the left charts, with
+// an even share of the time ctx has left, so that a registry that drops
+// packets can't use up the time of the charts after it.
+func chartBudget(ctx context.Context, left int) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok || left < 1 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/time.Duration(left))
+}
+
+// refused reports whether err is a registry answering 401 or 403.
+func refused(err error) bool {
+	var res *errcode.ErrorResponse
+	return errors.As(err, &res) &&
+		(res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden)
 }
 
 // errUnreachable marks a chart pivot couldn't fetch from its registry, as
@@ -154,7 +178,9 @@ func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 // CONNECT, or running out of time. Not a certificate that fails
 // verification, which could be someone in the middle, nor a cancellation,
 // nor anything about the chart itself: a body cut short while reading it
-// is a failed check, since only the transport's errors are url.Errors.
+// is a failed check. Reading the body, the transport's errors aren't
+// url.Errors but net.OpErrors, such as a connection reset partway through
+// a blob, so those count too.
 func unreachable(err error) bool {
 	var res *errcode.ErrorResponse
 	if errors.As(err, &res) {
@@ -169,10 +195,14 @@ func unreachable(err error) bool {
 		return true
 	}
 	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
-		return false
+	if errors.As(err, &urlErr) {
+		return urlErr.Timeout() || !errors.Is(err, context.Canceled) && retryableGet(err)
 	}
-	return urlErr.Timeout() || !errors.Is(err, context.Canceled) && retryableGet(err)
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return opErr.Timeout() || !errors.Is(err, context.Canceled) && retryableGet(err)
+	}
+	return false
 }
 
 // pushCharts pushes charts to forge, retrying while the forge comes up.
@@ -195,7 +225,7 @@ func pushCharts(ctx context.Context, log *zap.SugaredLogger, forge chart.Forge, 
 			errs = append(errs, fmt.Errorf("chart %s: %w", c.Name, err))
 			continue
 		}
-		err = retryForge(ctx, log, func() error {
+		err = retryForge(ctx, log, c.Name, func() error {
 			desc, err := chart.Push(ctx, repo, c)
 			if err == nil {
 				log.Infow("pushed chart to the forge", "chart", c.Name, "version", c.Version,
@@ -221,12 +251,12 @@ var errNoRegistry = errors.New("the forge's package registry isn't there; are pa
 // forge has no package registry.
 const notFoundRetries = 10
 
-// retryForge calls fn, retrying errors the forge may stop returning:
+// retryForge calls fn, which pushes the chart name, retrying errors the forge may stop returning:
 // connection errors, and a 404, a 429 or a 5xx from the registry, until
 // ctx is done. A 401 or a 403 is retried only authRetries times in a row,
 // as with pushes: right after the forge comes up its user may not exist
 // yet. A 404 is retried only notFoundRetries times in a row.
-func retryForge(ctx context.Context, log *zap.SugaredLogger, fn func() error) error {
+func retryForge(ctx context.Context, log *zap.SugaredLogger, name string, fn func() error) error {
 	authFailures, notFound := 0, 0
 	var err error
 	for try := 1; try <= retries; try++ {
@@ -263,7 +293,7 @@ func retryForge(ctx context.Context, log *zap.SugaredLogger, fn func() error) er
 		default:
 			return err
 		}
-		log.Warnw("chart push failed", "error", err, "try", try, "of", retries)
+		log.Warnw("chart push failed", "chart", name, "error", err, "try", try, "of", retries)
 		if try < retries {
 			select {
 			case <-ctx.Done():
