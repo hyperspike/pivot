@@ -437,22 +437,49 @@ func drifted(r chart.Release, committed []byte) bool {
 		return true
 	}
 	// What follows the comment must be settings pivot generates, as
-	// ValuesWith writes them: an edit there is drift too.
+	// ValuesWith writes them: a key pivot doesn't generate, at any depth,
+	// is drift too. Their values are the cluster's, so they can be anything.
 	settings := map[string]interface{}{}
 	if err := yaml.Unmarshal(committed[len(prefix):], &settings); err != nil {
 		return true
 	}
-	generated, err := kubernetes.ArgoSettings{}.Values()
-	if err != nil {
+	// Every setting pivot can generate: the CA and keys are optional.
+	generated, err := kubernetes.ArgoSettings{CA: []byte("-"), Keys: []kubernetes.GPGKey{{}}}.Values()
+	if err != nil || !generatedKeys(settings, generated, "") {
 		return true
-	}
-	for k := range settings {
-		if _, ok := generated[k]; !ok {
-			return true
-		}
 	}
 	regenerated, err := r.ValuesWith(settings)
 	return err != nil || !bytes.Equal(committed, regenerated)
+}
+
+// argoKeyedByCluster are the Argo CD settings whose keys come from the
+// cluster, Gitea's hosts and the signing keys' IDs, not from pivot.
+var argoKeyedByCluster = map[string]bool{
+	"configs.tls.certificates": true,
+	"configs.gpg.keys":         true,
+}
+
+// generatedKeys reports whether every key in have, at every depth, is one
+// pivot generates, as want has it; at is have's path in the values.
+func generatedKeys(have, want map[string]interface{}, at string) bool {
+	for k, v := range have {
+		w, ok := want[k]
+		if !ok {
+			return false
+		}
+		p := strings.TrimPrefix(at+"."+k, ".")
+		hm, hasMap := v.(map[string]interface{})
+		wm, wantsMap := w.(map[string]interface{})
+		switch {
+		case hasMap != wantsMap:
+			return false
+		case !hasMap || argoKeyedByCluster[p]:
+			continue
+		case !generatedKeys(hm, wm, p):
+			return false
+		}
+	}
+	return true
 }
 
 // pushUpgrades pushes the new charts to the forge through a port-forward,

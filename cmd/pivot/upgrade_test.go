@@ -436,7 +436,9 @@ func TestDrifted(t *testing.T) {
 		t.Error("edited values didn't drift")
 	}
 	argo := chart.Releases[chart.ArgoCD]
-	withSettings, err := argo.ValuesWith(map[string]interface{}{"configs": map[string]interface{}{"cm": "x"}})
+	withSettings, err := argo.ValuesWith(map[string]interface{}{
+		"configs": map[string]interface{}{"cm": map[string]interface{}{"oidc.config": "x"}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,6 +449,30 @@ func TestDrifted(t *testing.T) {
 	moved.Namespace = "elsewhere"
 	if drifted(moved, withSettings) {
 		t.Error("Argo CD's values with pivot's settings drifted in another namespace")
+	}
+	// The settings pivot run generates for a cluster, then with a key of
+	// the user's among them, which ValuesWith writes back just the same.
+	full, err := kubernetes.ArgoSettings{
+		ArgoHost: "argocd.example.com", GiteaHost: "git.example.com", InClusterHost: "gitea.pivot.svc",
+		CA: []byte("ca"), Keys: []kubernetes.GPGKey{{ID: "0A0632B0EAA0EA16", Public: []byte("key")}},
+	}.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated, err := argo.ValuesWith(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drifted(argo, generated) {
+		t.Error("Argo CD's values with every setting pivot generates drifted")
+	}
+	full["configs"].(map[string]interface{})["params"] = map[string]interface{}{"server.insecure": true}
+	nested, err := argo.ValuesWith(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !drifted(argo, nested) {
+		t.Error("a key pivot doesn't generate, among its settings, didn't drift")
 	}
 	for name, tail := range map[string]string{
 		"a key pivot doesn't generate": "server:\n  replicas: 3\n",
