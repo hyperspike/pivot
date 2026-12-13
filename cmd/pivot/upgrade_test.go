@@ -456,7 +456,8 @@ func TestUpgradeElementNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := upgrade(context.Background(), zap.NewNop().Sugar(), &out, upgradeOptions{dir: dir, dryRun: true}); err != nil {
+	err = upgrade(context.Background(), zap.NewNop().Sugar(), &out, upgradeOptions{dir: dir, dryRun: true})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "the pivot AppProject now allows argo-alt") {
