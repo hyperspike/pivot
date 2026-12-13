@@ -143,10 +143,7 @@ func pull(ctx context.Context, target oras.ReadOnlyTarget, src Source, version s
 		}
 	}
 
-	// Helm tags a chart with its version, with "+" (not allowed in a tag)
-	// replaced by "_".
-	tag := strings.ReplaceAll(version, "+", "_")
-	desc, raw, err := oras.FetchBytes(ctx, target, tag, oras.FetchBytesOptions{MaxBytes: maxManifestSize})
+	desc, raw, err := oras.FetchBytes(ctx, target, Tag(version), oras.FetchBytesOptions{MaxBytes: maxManifestSize})
 	if err != nil {
 		return nil, fmt.Errorf("chart %s: fetching the manifest: %w", name, &FetchError{Err: err})
 	}

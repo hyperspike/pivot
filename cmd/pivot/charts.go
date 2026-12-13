@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -104,6 +105,9 @@ func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) ([]
 		if errors.Is(err, errUnreachable) {
 			msg := "couldn't reach the chart's registry, so it isn't pushed to the forge"
 			switch {
+			case misconfigured(err):
+				msg = "pivot's connection to the chart's registry is set up wrong, so it isn't pushed to the forge; " +
+					"it got plain HTTP where it expected TLS: check HTTPS_PROXY"
 			case refused(err):
 				msg = "the chart's registry turned pivot away, so it isn't pushed to the forge; " +
 					"the network may block it, or the repository may have moved or gone private"
@@ -163,8 +167,9 @@ func missing(err error) bool {
 var errUnreachable = errors.New("the chart's registry couldn't be reached")
 
 // pullWithRetry calls pull, retrying while the registry is unreachable,
-// up to pullTries times or until ctx is done. If the registry stays
-// unreachable, or doesn't have the chart, which isn't retried, the error
+// up to pullTries times, waiting longer each time, or until ctx is done.
+// If the registry stays unreachable, or doesn't have the chart, or pivot's
+// connection to it is misconfigured, neither of which is retried, the error
 // wraps errUnreachable; any other error is returned as it is.
 func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 	pull func() (*chart.Chart, error)) (*chart.Chart, error) {
@@ -174,7 +179,7 @@ func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 		if c, err = pull(); err == nil {
 			return c, nil
 		}
-		if missing(err) {
+		if missing(err) || misconfigured(err) {
 			break
 		}
 		if !unreachable(err) {
@@ -186,7 +191,7 @@ func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 		log.Warnw("chart pull failed", "chart", name, "error", err, "try", try, "of", pullTries)
 		select {
 		case <-ctx.Done():
-		case <-time.After(retryInterval):
+		case <-time.After(pullBackoff(try)):
 		}
 		// Another try now would only fail on ctx, and hide why the last
 		// one failed, such as a 403.
@@ -195,6 +200,27 @@ func pullWithRetry(ctx context.Context, log *zap.SugaredLogger, name string,
 		}
 	}
 	return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+}
+
+// pullBackoff is how long to wait after the try'th failed pull: doubling
+// from retryInterval, so that a registry rate-limiting pivot (a 429) gets
+// longer to recover than the next few seconds. oras doesn't keep a 429's
+// Retry-After, so pivot can't wait for exactly that long.
+func pullBackoff(try int) time.Duration {
+	return retryInterval << (try - 1)
+}
+
+// misconfigured reports whether err fetching a chart is pivot's own
+// connection being set up wrong rather than the registry being down: plain
+// HTTP where TLS was expected, such as an HTTPS_PROXY naming a plain HTTP
+// proxy. Trying again won't fix it.
+func misconfigured(err error) bool {
+	var fe *chart.FetchError
+	if !errors.As(err, &fe) {
+		return false
+	}
+	var rh tls.RecordHeaderError
+	return errors.Is(err, http.ErrSchemeMismatch) || errors.As(err, &rh)
 }
 
 // unreachable reports whether err means a registry couldn't be reached,

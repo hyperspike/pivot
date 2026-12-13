@@ -204,6 +204,10 @@ func TestPullWithRetry(t *testing.T) {
 		{"a bad certificate isn't",
 			&url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "read", Err: x509.UnknownAuthorityError{}}}, 1, false, false},
 		{"a cancellation isn't", &url.Error{Op: http.MethodGet, Err: context.Canceled}, 1, false, false},
+		{"plain HTTP where TLS was expected is skipped without a retry",
+			&url.Error{Op: http.MethodGet, Err: http.ErrSchemeMismatch}, 1, true, false},
+		{"a plain HTTP proxy named as HTTPS is skipped without a retry",
+			&url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "proxyconnect", Err: tls.RecordHeaderError{}}}, 1, true, false},
 		{"a failed check isn't", chart.ErrUnsigned, 1, false, true},
 		{"a cut-short signature isn't",
 			fmt.Errorf("the provenance file's signature: %w", io.ErrUnexpectedEOF), 1, false, true},
@@ -260,6 +264,15 @@ func TestPullWithRetry(t *testing.T) {
 		return nil, status(http.StatusForbidden)
 	}); !refused(err) || calls != 1 {
 		t.Errorf("budget out while waiting: %d calls, %v", calls, err)
+	}
+}
+
+func TestPullBackoff(t *testing.T) {
+	fastRetries(t)
+	for try, want := range []time.Duration{retryInterval, 2 * retryInterval, 4 * retryInterval, 8 * retryInterval} {
+		if got := pullBackoff(try + 1); got != want {
+			t.Errorf("after try %d: %v, want %v", try+1, got, want)
+		}
 	}
 }
 

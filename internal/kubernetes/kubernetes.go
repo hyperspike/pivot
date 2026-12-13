@@ -729,6 +729,10 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 			},
 			SPEC: map[string]interface{}{
 				"description": "Infrastructure team",
+				// Private: Gitea's packages are as visible as their owner,
+				// and the charts pivot pushes here are only for the org's
+				// teams.
+				"visibility": "private",
 				"instance": map[string]interface{}{
 					NAME: GITEA,
 				},

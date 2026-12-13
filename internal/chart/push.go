@@ -263,7 +263,8 @@ func rewriteRealm(challenge, host string) (string, error) {
 		return "", fmt.Errorf("%w: %q", ErrBadRealm, realm)
 	}
 	u.Scheme, u.Host = "https", host
-	if i := strings.Index(u.Path, "/v2/"); i > 0 {
+	// The last /v2/: ROOT_URL's own path may hold one too.
+	if i := strings.LastIndex(u.Path, "/v2/"); i > 0 {
 		u.Path, u.RawPath = u.Path[i:], ""
 	}
 	return challenge[:m[2]] + u.String() + challenge[m[3]:], nil
