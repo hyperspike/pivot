@@ -78,15 +78,34 @@ func (r Release) ValuesWith(settings map[string]interface{}) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("release %s values: %w", r.Name, err)
 	}
+	prefix, err := r.SettingsPrefix()
+	if err != nil {
+		return nil, err
+	}
+	return append(prefix, gen...), nil
+}
+
+// SettingsPrefix is what ValuesWith writes before the settings it adds:
+// pivot's values for r, then SettingsComment.
+func (r Release) SettingsPrefix() ([]byte, error) {
+	base, err := r.Values()
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]interface{}{}
+	if err := yaml.Unmarshal(base, &keys); err != nil {
+		return nil, fmt.Errorf("release %s values: %w", r.Name, err)
+	}
 	text := string(base)
 	if len(keys) == 0 {
 		// Only comments, and maybe "{}", which can't be followed by keys.
 		text = comments(text)
 	}
-	out := strings.TrimRight(text, "\n") + "\n\n" +
-		"# Set by pivot run for this cluster.\n"
-	return append([]byte(out), gen...), nil
+	return []byte(strings.TrimRight(text, "\n") + "\n\n" + SettingsComment), nil
 }
+
+// SettingsComment starts the values ValuesWith adds for the cluster.
+const SettingsComment = "# Set by pivot run for this cluster.\n"
 
 // comments returns only the comment lines of a YAML file.
 func comments(s string) string {
@@ -120,6 +139,11 @@ type Manifests struct {
 	Objects []*unstructured.Unstructured
 	// PostInstall are the post-install hooks, for once Objects are ready.
 	PostInstall []*unstructured.Unstructured
+	// UpgradeOnly are the hooks that run on pre-upgrade or post-upgrade,
+	// but on neither install event. Installing doesn't apply them; Argo CD
+	// runs them as PreSync and PostSync hooks on every sync, so whatever
+	// lets it sync the chart must allow them too.
+	UpgradeOnly []*unstructured.Unstructured
 }
 
 // Render renders the chart as r with vals, a values file, the way `helm
@@ -203,16 +227,26 @@ func (c *Chart) render(ctx context.Context, r Release, cluster Cluster, vals []b
 	// SortManifests orders hooks by kind; Helm runs them by weight first.
 	sort.SliceStable(hooks, func(i, j int) bool { return hooks[i].Weight < hooks[j].Weight })
 	for _, h := range hooks {
-		// A hook can run on several events. The others are for upgrades,
-		// deletes and tests.
+		// A hook can run on several events. The others are for deletes,
+		// rollbacks and tests.
+		var install, upgrade bool
 		for _, e := range h.Events {
 			switch e {
 			case release.HookPreInstall:
+				install = true
 				out.PreInstall, err = appendObject(out.PreInstall, h.Path, h.Manifest)
 			case release.HookPostInstall:
+				install = true
 				out.PostInstall, err = appendObject(out.PostInstall, h.Path, h.Manifest)
+			case release.HookPreUpgrade, release.HookPostUpgrade:
+				upgrade = true
 			}
 			if err != nil {
+				return nil, err
+			}
+		}
+		if upgrade && !install {
+			if out.UpgradeOnly, err = appendObject(out.UpgradeOnly, h.Path, h.Manifest); err != nil {
 				return nil, err
 			}
 		}

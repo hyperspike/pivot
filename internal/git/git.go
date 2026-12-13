@@ -314,7 +314,7 @@ func (s *Spool) WriteValues(dir string, values []byte) error {
 // it isn't there.
 func (s *Spool) writeFile(dir, name string, content []byte) error {
 	f := filepath.Join(s.Path, dir, name)
-	if !strings.HasPrefix(filepath.Clean(f), filepath.Clean(s.Path)+string(filepath.Separator)) {
+	if !inRepo(s.Path, f) {
 		return fmt.Errorf("invalid file path %s", f)
 	}
 	if err := os.MkdirAll(filepath.Dir(f), 0750); err != nil {
@@ -413,7 +413,7 @@ func (s *Spool) addToKustomization(dir, file, section string, content []byte, ta
 		return err
 	}
 	f := filepath.Join(s.Path, dir, file)
-	if !strings.HasPrefix(filepath.Clean(f), filepath.Clean(s.Path)+string(filepath.Separator)) {
+	if !inRepo(s.Path, f) {
 		return fmt.Errorf("invalid file path %s", f)
 	}
 	if err := os.MkdirAll(filepath.Dir(f), 0750); err != nil {

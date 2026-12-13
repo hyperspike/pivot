@@ -1,0 +1,532 @@
+package git
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"go.uber.org/zap"
+	kyaml "sigs.k8s.io/kustomize/kyaml/yaml"
+	sigsyaml "sigs.k8s.io/yaml"
+)
+
+// InitFile is the file in the infra repo that holds the pivot AppProject
+// and the ApplicationSets, the charts one among them.
+const InitFile = "init/init.yaml"
+
+// OpenRepo opens the infra repo at path, which pivot run made, for pivot
+// upgrade. Its commits aren't signed: they go to a branch, and reach main
+// through a pull request whose merge commit the forge signs.
+func OpenRepo(ctx context.Context, log *zap.SugaredLogger, path string) (*Spool, error) {
+	if ctx == nil {
+		ctx = context.TODO()
+	}
+	repo, err := git.PlainOpen(path)
+	if err != nil {
+		return nil, fmt.Errorf("opening the infra repo at %s: %w", path, err)
+	}
+	return &Spool{Path: path, Repo: repo, ctx: ctx, log: log.Named("git").With("path", path)}, nil
+}
+
+// Clean returns an error naming the files that have changes git hasn't
+// committed, if any do.
+func (s *Spool) Clean() error {
+	w, err := s.Repo.Worktree()
+	if err != nil {
+		return err
+	}
+	status, err := w.Status()
+	if err != nil {
+		return err
+	}
+	var dirty []string
+	for file, fs := range status {
+		// go-git marks an untracked file Untracked in both, and such a
+		// file, a .DS_Store say, changes nothing pivot upgrade commits.
+		if fs.Staging == git.Untracked && fs.Worktree == git.Untracked {
+			continue
+		}
+		if fs.Staging != git.Unmodified || fs.Worktree != git.Unmodified {
+			dirty = append(dirty, file)
+		}
+	}
+	if len(dirty) == 0 {
+		return nil
+	}
+	sort.Strings(dirty)
+	return fmt.Errorf("%s has changes that aren't committed: %s", s.Path, strings.Join(dirty, ", "))
+}
+
+// ErrBranchExists is returned by NewBranch for a branch that's already there.
+var ErrBranchExists = errors.New("the branch already exists")
+
+// CanBranch returns an error if branch isn't a valid name for a new
+// branch, or is already there (ErrBranchExists).
+func (s *Spool) CanBranch(branch string) error {
+	name := plumbing.NewBranchReferenceName(branch)
+	if err := name.Validate(); err != nil {
+		return fmt.Errorf("branch %q: %w", branch, err)
+	}
+	_, err := s.Repo.Reference(name, false)
+	switch {
+	case err == nil:
+		return fmt.Errorf("%s: %w", branch, ErrBranchExists)
+	case errors.Is(err, plumbing.ErrReferenceNotFound):
+		return nil
+	default:
+		return err
+	}
+}
+
+// NewBranch creates branch at HEAD and checks it out.
+func (s *Spool) NewBranch(branch string) error {
+	if err := s.CanBranch(branch); err != nil {
+		return err
+	}
+	name := plumbing.NewBranchReferenceName(branch)
+	head, err := s.Repo.Head()
+	if err != nil {
+		return err
+	}
+	w, err := s.Repo.Worktree()
+	if err != nil {
+		return err
+	}
+	return w.Checkout(&git.CheckoutOptions{Hash: head.Hash(), Branch: name, Create: true, Keep: true})
+}
+
+// DeleteBranch deletes branch, which mustn't be checked out.
+func (s *Spool) DeleteBranch(branch string) error {
+	name := plumbing.NewBranchReferenceName(branch)
+	head, err := s.Repo.Head()
+	if err != nil {
+		return err
+	}
+	if head.Name() == name {
+		return fmt.Errorf("can't delete %s: it's checked out", branch)
+	}
+	return s.Repo.Storer.RemoveReference(name)
+}
+
+// ErrNotOnMain is returned by OnMain when HEAD isn't the main branch.
+var ErrNotOnMain = errors.New("HEAD isn't the main branch")
+
+// ErrBehind is returned by OnMain when main lacks commits remote's main has.
+var ErrBehind = errors.New("main is behind the forge's")
+
+// OnMain returns an error unless HEAD is the main branch and has every
+// commit remote's main has, as far as the last fetch knows, so a branch
+// made from it starts from what the forge has merged.
+func (s *Spool) OnMain(remote string) error {
+	head, err := s.Repo.Head()
+	if err != nil {
+		return err
+	}
+	if head.Name() != plumbing.NewBranchReferenceName(plumbing.Main.Short()) {
+		return fmt.Errorf("%w: it's %s", ErrNotOnMain, head.Name().Short())
+	}
+	ref, err := s.Repo.Reference(plumbing.NewRemoteReferenceName(remote, plumbing.Main.Short()), true)
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if ref.Hash() == head.Hash() {
+		return nil
+	}
+	theirs, err := s.Repo.CommitObject(ref.Hash())
+	if err != nil {
+		return err
+	}
+	ours, err := s.Repo.CommitObject(head.Hash())
+	if err != nil {
+		return err
+	}
+	ok, err := theirs.IsAncestor(ours)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: %s/main has commits main doesn't", ErrBehind, remote)
+	}
+	return nil
+}
+
+// CheckoutMain checks out the main branch, discarding any change pivot
+// upgrade left in tracked files. Untracked files stay: a forced checkout
+// in go-git deletes them, and Clean lets a repo with them through.
+func (s *Spool) CheckoutMain() error {
+	w, err := s.Repo.Worktree()
+	if err != nil {
+		return err
+	}
+	status, err := w.Status()
+	if err != nil {
+		return err
+	}
+	var changed []string
+	for file, fs := range status {
+		if fs.Staging == git.Untracked && fs.Worktree == git.Untracked {
+			continue
+		}
+		if fs.Staging != git.Unmodified || fs.Worktree != git.Unmodified {
+			changed = append(changed, file)
+		}
+	}
+	if len(changed) > 0 {
+		head, err := s.Repo.Head()
+		if err != nil {
+			return err
+		}
+		sort.Strings(changed)
+		if err := w.Reset(&git.ResetOptions{Commit: head.Hash(), Mode: git.HardReset, Files: changed}); err != nil {
+			return err
+		}
+	}
+	return w.Checkout(&git.CheckoutOptions{Branch: plumbing.NewBranchReferenceName(plumbing.Main.Short())})
+}
+
+// ReadFile returns the content of file, a path in the repo.
+func (s *Spool) ReadFile(file string) ([]byte, error) {
+	f := filepath.Join(s.Path, file)
+	if !inRepo(s.Path, f) {
+		return nil, fmt.Errorf("invalid file path %s", f)
+	}
+	return os.ReadFile(filepath.Clean(f))
+}
+
+// inRepo reports whether f is a path below root. Comparing with Rel, not a
+// prefix, keeps a root of "." working: filepath.Join drops it, so
+// "./README.md" comes out as "README.md", which has no "./" prefix.
+func inRepo(root, f string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(f))
+	return err == nil && rel != "." && rel != ".." &&
+		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// Commit writes files, by their path in the repo, and commits them with
+// msg.
+func (s *Spool) Commit(msg string, files map[string][]byte) error {
+	w, err := s.Repo.Worktree()
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := s.writeFile(filepath.Dir(name), filepath.Base(name), files[name]); err != nil {
+			return err
+		}
+		if _, err := w.Add(name); err != nil {
+			return err
+		}
+	}
+	return s.commit(msg)
+}
+
+// ChartElement is one element of the charts ApplicationSet: a component
+// Argo CD installs from its chart in the forge's registry.
+type ChartElement struct {
+	// Path is the component's directory, its Application and its release.
+	Path      string `json:"path"`
+	Namespace string `json:"namespace"`
+	ChartURL  string `json:"chartURL"`
+	// Digest is the digest of the chart's OCI manifest Argo CD pulls.
+	Digest string `json:"digest"`
+}
+
+// ErrNoCharts is returned for an init.yaml without a charts ApplicationSet:
+// a repo bootstrapped before the components were installed from their
+// charts (#164), which vendors their manifests instead.
+var ErrNoCharts = errors.New("no charts ApplicationSet: the repo vendors the components' manifests")
+
+// ChartElements returns the elements of the ApplicationSet named appSet in
+// initYAML.
+func ChartElements(initYAML []byte, appSet string) ([]ChartElement, error) {
+	for _, doc := range splitDocs(initYAML) {
+		var o struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Generators []struct {
+					List *struct {
+						Elements []ChartElement `json:"elements"`
+					} `json:"list"`
+				} `json:"generators"`
+			} `json:"spec"`
+		}
+		if err := sigsyaml.Unmarshal([]byte(doc), &o); err != nil {
+			return nil, fmt.Errorf("%s: %w", InitFile, err)
+		}
+		if o.Kind != "ApplicationSet" || o.Metadata.Name != appSet {
+			continue
+		}
+		for _, g := range o.Spec.Generators {
+			if g.List != nil {
+				return g.List.Elements, nil
+			}
+		}
+		return nil, fmt.Errorf("%s: the %s ApplicationSet has no list generator", InitFile, appSet)
+	}
+	return nil, ErrNoCharts
+}
+
+// SetDigest replaces the digest old, which initYAML must hold exactly
+// once, with new. It edits the text rather than the YAML, so nothing else
+// in the file changes.
+func SetDigest(initYAML []byte, old, new string) ([]byte, error) {
+	// Horizontal space only: \s would match a newline, and could join
+	// the digest's line to the next.
+	re := regexp.MustCompile(`(?m)^([ \t]*-?[ \t]*digest:[ \t]*)["']?` + regexp.QuoteMeta(old) + `["']?[ \t]*$`)
+	if n := len(re.FindAllIndex(initYAML, -1)); n != 1 {
+		return nil, fmt.Errorf("%s: want the digest %s once, found it %d times", InitFile, old, n)
+	}
+	return re.ReplaceAll(initYAML, []byte("${1}"+new)), nil
+}
+
+// GroupKind is a cluster-scoped kind, as the AppProject's
+// clusterResourceWhitelist lists it.
+type GroupKind struct{ Group, Kind string }
+
+// Allowed is what an AppProject is missing for a chart: cluster-scoped
+// kinds and namespaces it doesn't allow.
+type Allowed struct {
+	Kinds      []GroupKind
+	Namespaces []string
+}
+
+// Empty reports whether a has nothing in it.
+func (a Allowed) Empty() bool { return len(a.Kinds) == 0 && len(a.Namespaces) == 0 }
+
+// AllowInProject adds want's kinds and namespaces to the AppProject named
+// project in initYAML, those it doesn't allow yet, and returns the file
+// and what it added. Only the AppProject's document is rewritten, and only
+// if something is added.
+func AllowInProject(initYAML []byte, project string, want Allowed) ([]byte, Allowed, error) {
+	for _, span := range docSpans(initYAML) {
+		doc := initYAML[span[0]:span[1]]
+		if onlyComments(doc) {
+			continue
+		}
+		rn, err := kyaml.Parse(string(doc))
+		if err != nil {
+			return nil, Allowed{}, fmt.Errorf("%s: %w", InitFile, err)
+		}
+		if rn.GetKind() != "AppProject" || rn.GetName() != project {
+			continue
+		}
+		added, err := allow(rn, want)
+		if err != nil {
+			return nil, Allowed{}, fmt.Errorf("%s: the %s AppProject: %w", InitFile, project, err)
+		}
+		if added.Empty() {
+			return initYAML, added, nil
+		}
+		text, err := rn.String()
+		if err != nil {
+			return nil, Allowed{}, err
+		}
+		// Only this document changes: the rest of the file, separators
+		// and blank lines included, stays byte for byte.
+		lead := len(doc) - len(bytes.TrimLeft(doc, "\n"))
+		trail := len(doc) - len(bytes.TrimRight(doc, " \t\r\n"))
+		var out bytes.Buffer
+		out.Write(initYAML[:span[0]+lead])
+		out.WriteString(strings.TrimRight(text, "\n"))
+		out.Write(initYAML[span[1]-trail:])
+		return out.Bytes(), added, nil
+	}
+	return nil, Allowed{}, fmt.Errorf("%s: no %s AppProject", InitFile, project)
+}
+
+// docSpans returns where each document of a multi-document YAML file is,
+// as [start, end) offsets: the text between "---" lines, without them.
+func docSpans(b []byte) [][2]int {
+	var spans [][2]int
+	start := 0
+	for _, sep := range docSeparator.FindAllIndex(b, -1) {
+		spans = append(spans, [2]int{start, sep[0]})
+		start = sep[1]
+	}
+	return append(spans, [2]int{start, len(b)})
+}
+
+var docSeparator = regexp.MustCompile(`(?m)^---[ \t]*$`)
+
+// onlyComments reports whether doc, a YAML document, has nothing but
+// comments and blank lines.
+func onlyComments(doc []byte) bool {
+	for _, line := range strings.Split(string(doc), "\n") {
+		if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") {
+			return false
+		}
+	}
+	return true
+}
+
+func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
+	var added Allowed
+	kinds, err := rn.Pipe(kyaml.LookupCreate(kyaml.SequenceNode, "spec", "clusterResourceWhitelist"))
+	if err != nil {
+		return added, err
+	}
+	// Argo CD matches the whitelist's groups and kinds as globs.
+	var have []GroupKind
+	for _, e := range kinds.Content() {
+		el := kyaml.NewRNode(e)
+		have = append(have, GroupKind{Group: field(el, "group"), Kind: field(el, "kind")})
+	}
+	whitelisted := func(gk GroupKind) bool {
+		for _, h := range have {
+			if globMatch(h.Group, gk.Group) && globMatch(h.Kind, gk.Kind) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, gk := range want.Kinds {
+		if whitelisted(gk) {
+			continue
+		}
+		have = append(have, gk)
+		el, err := orderedMap("group", gk.Group, "kind", gk.Kind)
+		if err != nil {
+			return added, err
+		}
+		if err := kinds.PipeE(kyaml.Append(el.YNode())); err != nil {
+			return added, err
+		}
+		added.Kinds = append(added.Kinds, gk)
+	}
+	dests, err := rn.Pipe(kyaml.LookupCreate(kyaml.SequenceNode, "spec", "destinations"))
+	if err != nil {
+		return added, err
+	}
+	// Only the in-cluster destinations cover the namespaces pivot's
+	// charts go in, and Argo CD matches their namespaces as globs.
+	var patterns []string
+	for _, e := range dests.Content() {
+		el := kyaml.NewRNode(e)
+		if !inCluster(field(el, "server"), field(el, "name")) {
+			continue
+		}
+		patterns = append(patterns, field(el, "namespace"))
+	}
+	covered := func(ns string) bool {
+		for _, p := range patterns {
+			if globMatch(p, ns) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, ns := range want.Namespaces {
+		if covered(ns) {
+			continue
+		}
+		patterns = append(patterns, ns)
+		el, err := orderedMap("namespace", ns, "server", inClusterServer)
+		if err != nil {
+			return added, err
+		}
+		if err := dests.PipeE(kyaml.Append(el.YNode())); err != nil {
+			return added, err
+		}
+		added.Namespaces = append(added.Namespaces, ns)
+	}
+	return added, nil
+}
+
+// globMatch reports whether s matches the AppProject glob pattern; a
+// malformed pattern matches nothing.
+func globMatch(pattern, s string) bool {
+	ok, err := path.Match(pattern, s)
+	return err == nil && ok
+}
+
+// inClusterServer is the server Argo CD names its own cluster by.
+const inClusterServer = "https://kubernetes.default.svc"
+
+// inCluster reports whether an AppProject destination, by its server or
+// name, is Argo CD's own cluster.
+func inCluster(server, name string) bool {
+	return server == inClusterServer || server == "*" || server == "" && (name == "in-cluster" || name == "*")
+}
+
+// orderedMap returns a map of string fields, from key, value pairs, in
+// their order: kyaml.NewMapRNode ranges over a Go map, so its key order,
+// and the file pivot upgrade commits, would change from run to run.
+func orderedMap(kv ...string) (*kyaml.RNode, error) {
+	rn := kyaml.NewMapRNode(nil)
+	for i := 0; i+1 < len(kv); i += 2 {
+		if err := rn.PipeE(kyaml.SetField(kv[i], kyaml.NewStringRNode(kv[i+1]))); err != nil {
+			return nil, err
+		}
+	}
+	return rn, nil
+}
+
+// field returns a map node's string field, or "".
+func field(rn *kyaml.RNode, name string) string {
+	f := rn.Field(name)
+	if f == nil || f.Value == nil {
+		return ""
+	}
+	return f.Value.YNode().Value
+}
+
+// splitDocs splits a multi-document YAML file into its documents, without
+// the separators and empty documents.
+func splitDocs(b []byte) []string {
+	var docs []string
+	for _, d := range docSeparator.Split(string(b), -1) {
+		if strings.TrimSpace(d) != "" {
+			docs = append(docs, strings.TrimLeft(d, "\n"))
+		}
+	}
+	return docs
+}
+
+// readmeRow matches the row of the component released from repo in the
+// infra repo README's version table, with the version in group 2.
+func readmeRow(repo string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^(\| \[[^\]]+\]\(https://github\.com/` + regexp.QuoteMeta(repo) +
+		`\) \| )\[([^\]]*)\]\(https://github\.com/` + regexp.QuoteMeta(repo) + `/releases/tag/[^)]*\)( \|)$`)
+}
+
+// ReadmeVersion returns the version of the component released from repo
+// that the infra repo's README lists, if it does.
+func ReadmeVersion(readme []byte, repo string) (string, bool) {
+	m := readmeRow(repo).FindSubmatch(readme)
+	if m == nil {
+		return "", false
+	}
+	return string(m[2]), true
+}
+
+// SetReadmeVersion sets the version of the component released from repo,
+// a GitHub owner/name, in the table the infra repo's README lists them in,
+// and reports whether it found the component's row.
+func SetReadmeVersion(readme []byte, repo, tag string) ([]byte, bool) {
+	re := readmeRow(repo)
+	if !re.Match(readme) {
+		return readme, false
+	}
+	row := "${1}[" + tag + "](https://github.com/" + repo + "/releases/tag/" + tag + ")${3}"
+	return re.ReplaceAll(readme, []byte(row)), true
+}

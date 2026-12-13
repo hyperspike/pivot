@@ -57,8 +57,8 @@ func partition(objs []*unstructured.Unstructured) (first, rest, last []*unstruct
 		case schema.GroupKind{Kind: "Namespace"},
 			schema.GroupKind{Group: "apiextensions.k8s.io", Kind: kindCRD}:
 			first = append(first, obj)
-		case schema.GroupKind{Group: "admissionregistration.k8s.io", Kind: "MutatingWebhookConfiguration"},
-			schema.GroupKind{Group: "admissionregistration.k8s.io", Kind: "ValidatingWebhookConfiguration"}:
+		case schema.GroupKind{Group: admissionGroup, Kind: "MutatingWebhookConfiguration"},
+			schema.GroupKind{Group: admissionGroup, Kind: "ValidatingWebhookConfiguration"}:
 			last = append(last, obj)
 		default:
 			rest = append(rest, obj)
@@ -122,18 +122,31 @@ func (k *K8s) apply(namespace string, obj *unstructured.Unstructured) (*applied,
 	return &applied{obj: live, client: client}, nil
 }
 
-// clusterScoped are the cluster-scoped kinds pivot applies, for a dry run,
-// which has no discovery to ask.
+// clusterScoped are the cluster-scoped kinds pivot applies, and the
+// built-in ones a chart could bring, for a dry run, which has no discovery
+// to ask. Kinds from a chart's own CRDs are found from those.
 var clusterScoped = map[schema.GroupKind]bool{
-	{Kind: "Namespace"}:                                                             true,
-	{Group: "apiextensions.k8s.io", Kind: kindCRD}:                                  true,
-	{Group: "rbac.authorization.k8s.io", Kind: "ClusterRole"}:                       true,
-	{Group: "rbac.authorization.k8s.io", Kind: "ClusterRoleBinding"}:                true,
-	{Group: "admissionregistration.k8s.io", Kind: "MutatingWebhookConfiguration"}:   true,
-	{Group: "admissionregistration.k8s.io", Kind: "ValidatingWebhookConfiguration"}: true,
-	{Group: "apiregistration.k8s.io", Kind: "APIService"}:                           true,
-	{Group: "scheduling.k8s.io", Kind: "PriorityClass"}:                             true,
-	{Group: certManagerGroup, Kind: kindClusterIssuer}:                              true,
+	{Kind: "PersistentVolume"}:                                                  true,
+	{Group: "storage.k8s.io", Kind: "StorageClass"}:                             true,
+	{Group: "storage.k8s.io", Kind: "CSIDriver"}:                                true,
+	{Group: "storage.k8s.io", Kind: "VolumeAttributesClass"}:                    true,
+	{Group: "networking.k8s.io", Kind: "IngressClass"}:                          true,
+	{Group: "node.k8s.io", Kind: "RuntimeClass"}:                                true,
+	{Group: admissionGroup, Kind: "ValidatingAdmissionPolicy"}:                  true,
+	{Group: admissionGroup, Kind: "ValidatingAdmissionPolicyBinding"}:           true,
+	{Group: admissionGroup, Kind: "MutatingAdmissionPolicy"}:                    true,
+	{Group: admissionGroup, Kind: "MutatingAdmissionPolicyBinding"}:             true,
+	{Group: "flowcontrol.apiserver.k8s.io", Kind: "FlowSchema"}:                 true,
+	{Group: "flowcontrol.apiserver.k8s.io", Kind: "PriorityLevelConfiguration"}: true,
+	{Kind: "Namespace"}:                                              true,
+	{Group: "apiextensions.k8s.io", Kind: kindCRD}:                   true,
+	{Group: "rbac.authorization.k8s.io", Kind: "ClusterRole"}:        true,
+	{Group: "rbac.authorization.k8s.io", Kind: "ClusterRoleBinding"}: true,
+	{Group: admissionGroup, Kind: "MutatingWebhookConfiguration"}:    true,
+	{Group: admissionGroup, Kind: "ValidatingWebhookConfiguration"}:  true,
+	{Group: "apiregistration.k8s.io", Kind: "APIService"}:            true,
+	{Group: "scheduling.k8s.io", Kind: "PriorityClass"}:              true,
+	{Group: certManagerGroup, Kind: kindClusterIssuer}:               true,
 }
 
 // resourceClient returns a client for obj's API resource, looked up from
