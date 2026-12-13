@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -33,6 +34,38 @@ type Forwarder struct {
 	ReadyChannel chan struct{}
 	*genericiooptions.IOStreams
 	log *zap.SugaredLogger
+	// fw is set before ForwardPorts listens, so it's there once
+	// ReadyChannel is closed.
+	fw *portforward.PortForwarder
+}
+
+// LocalPort returns the local port the forward listens on, once
+// ReadyChannel is closed: the one asked for, or the one picked for a
+// local port of 0.
+func (f *Forwarder) LocalPort() (uint16, error) {
+	if f.fw == nil {
+		return 0, errors.New("not forwarding")
+	}
+	ports, err := f.fw.GetPorts()
+	if err != nil {
+		return 0, err
+	}
+	if len(ports) == 0 {
+		return 0, errors.New("no port forwarded")
+	}
+	return ports[0].Local, nil
+}
+
+// wait sleeps for d, or until f's context is done.
+func (f *Forwarder) wait(d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-f.ctx.Done():
+		return f.ctx.Err()
+	}
 }
 
 func (f *Forwarder) createDialer(url *url.URL) (httpstream.Dialer, error) {
@@ -106,7 +139,9 @@ func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 		resp := req.Do(f.ctx)
 		if resp.Error() != nil {
 			tries = tries + 1
-			time.Sleep(5 * time.Second)
+			if err := f.wait(5 * time.Second); err != nil {
+				return fmt.Errorf("getting pod %s/%s: %w", namespace, name, err)
+			}
 			if tries > 60 {
 				f.log.Errorw("Failed to get pod", "error", resp.Error())
 				return resp.Error()
@@ -122,7 +157,9 @@ func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 			break
 		}
 		tries = tries + 1
-		time.Sleep(5 * time.Second)
+		if err := f.wait(5 * time.Second); err != nil {
+			return fmt.Errorf("pod %s/%s is %s, not Running: %w", namespace, name, pod.Status.Phase, err)
+		}
 		if tries > 60 {
 			f.log.Errorw("Pod not running", "pod", pod)
 			return fmt.Errorf("pod %s/%s is %s, not Running", namespace, name, pod.Status.Phase)
@@ -144,5 +181,6 @@ func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 		f.log.Errorw("Failed to create port forwarder", "error", err)
 		return err
 	}
+	f.fw = fw
 	return fw.ForwardPorts()
 }

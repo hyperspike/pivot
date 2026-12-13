@@ -101,6 +101,10 @@ func TestRender(t *testing.T) {
 	if got, want := ids(m.PostInstall), []string{"Job/after"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("PostInstall = %v, want %v", got, want)
 	}
+	// Job/late runs on install too, so it's only in PreInstall.
+	if got, want := ids(m.UpgradeOnly), []string{"Job/upgrade"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("UpgradeOnly = %v, want %v", got, want)
+	}
 	data, _, err := unstructured.NestedStringMap(find(t, m.Objects, "ConfigMap/rel-demo").Object, "data")
 	if err != nil {
 		t.Fatal(err)

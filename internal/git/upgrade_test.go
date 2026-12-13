@@ -150,6 +150,18 @@ func TestAllowInProject(t *testing.T) {
 	if _, _, err := AllowInProject(in, "other", Allowed{}); err == nil {
 		t.Error("a missing AppProject should be an error")
 	}
+	// A comment before the first separator, and a document's own form,
+	// such as a blank line before the next separator, are kept.
+	headed := "# managed by pivot\n" + strings.ReplaceAll(string(in), "\n---", "\n\n---")
+	out, _, err = AllowInProject([]byte(headed), "pivot", Allowed{Kinds: []GroupKind{{"", "PersistentVolume"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pv := "  - group: \"\"\n    kind: PersistentVolume\n"
+	if !strings.HasPrefix(string(out), "# managed by pivot\n---\n") ||
+		strings.Replace(string(out), pv, "", 1) != headed {
+		t.Errorf("header comment or blank lines changed:\n%s", out)
+	}
 }
 
 func TestSetReadmeVersion(t *testing.T) {

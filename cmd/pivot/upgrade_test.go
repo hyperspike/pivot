@@ -242,6 +242,37 @@ func TestUpgradeSameRelease(t *testing.T) {
 	}
 }
 
+// TestUpgradeNoReadmeRelease checks that a chart whose release the README
+// doesn't give, so it could be newer, is only replaced when it's named.
+func TestUpgradeNoReadmeRelease(t *testing.T) {
+	dir := upgradeRepo(t)
+	repo, err := git.OpenRepo(context.Background(), zap.NewNop().Sugar(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Commit("a README of my own", map[string][]byte{"README.md": []byte("# infra\n")}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err = upgrade(context.Background(), zap.NewNop().Sugar(), &out, upgradeOptions{dir: dir, dryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "argo-cd: the README doesn't say which release the repo has") ||
+		!strings.Contains(out.String(), "Nothing to upgrade.") {
+		t.Errorf("no README release, unnamed:\n%s", out.String())
+	}
+	out.Reset()
+	if err := upgrade(context.Background(), zap.NewNop().Sugar(), &out, upgradeOptions{
+		dir: dir, dryRun: true, components: []string{"argo-cd"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "argo-cd: sha256:") || !strings.Contains(out.String(), "→ v3.6.4 (chart 2.0.0)") {
+		t.Errorf("no README release, named:\n%s", out.String())
+	}
+}
+
 // TestUpgradeRefusesStaleMain checks that pivot upgrade only starts from
 // main, and only when main has what the forge's has.
 func TestUpgradeRefusesStaleMain(t *testing.T) {
@@ -411,6 +442,15 @@ func TestDrifted(t *testing.T) {
 	}
 	if drifted(argo, withSettings) {
 		t.Error("Argo CD's values with pivot's settings drifted")
+	}
+	for name, tail := range map[string]string{
+		"a key pivot doesn't generate": "server:\n  replicas: 3\n",
+		"a generated key, edited":      "configs:\n  cm: \"y\"\n",
+		"a comment":                    "# mine\n",
+	} {
+		if !drifted(argo, append(append([]byte{}, withSettings...), tail...)) {
+			t.Errorf("%s after pivot's settings didn't drift", name)
+		}
 	}
 }
 

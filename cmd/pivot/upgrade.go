@@ -6,16 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
+	"k8s.io/cli-runtime/pkg/genericiooptions"
+	"sigs.k8s.io/yaml"
 
 	"hyperspike.io/pivot/internal/chart"
 	"hyperspike.io/pivot/internal/git"
@@ -39,14 +41,15 @@ AppProject, and updates the version in README.md: a commit per component.
 
 It never changes what's running. Pushing a chart changes nothing, since Argo
 CD pulls charts by the digest in git. Review the branch, push it, and merge it
-through a pull request; Argo CD rolls it out once it's merged.
+through a pull request with a merge commit or a squash, which Gitea signs;
+Argo CD rolls it out once it's merged.
 
 It works from main, which must have everything the forge's main has, as of
 the last fetch: pull it first. When it's done, main is checked out again.
 
-A component whose README lists the release this pivot pins, but whose chart
-differs, is only upgraded when it's named: pivot can't tell which chart is
-newer.
+A component whose README lists the release this pivot pins, or no release,
+but whose chart differs, is only upgraded when it's named: pivot can't tell
+which chart is newer.
 
 --dry-run only reports what would change: it doesn't push or commit, and
 renders for Kubernetes ` + kubernetes.DryRunKubeVersion + ` without asking the cluster.`,
@@ -80,6 +83,9 @@ type upgradeOptions struct {
 	user         string
 	passwordFile string
 }
+
+// forwardReadyTimeout bounds the wait for the port-forward to Gitea.
+const forwardReadyTimeout = time.Minute
 
 // localRemote is the infra repo's remote for the forge, as pivot run adds it.
 const localRemote = "local"
@@ -217,7 +223,7 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 			return fmt.Errorf("%s: %w; change %s/%s for the new chart, commit it and run pivot upgrade again",
 				p.component, err, p.release.Name, git.ValuesFile)
 		}
-		kinds, namespaces := k8s.Footprint(p.release.Namespace, m.PreInstall, m.Objects, m.PostInstall)
+		kinds, namespaces := k8s.Footprint(p.release.Namespace, m.PreInstall, m.Objects, m.PostInstall, m.UpgradeOnly)
 		want := git.Allowed{Namespaces: namespaces}
 		for _, gk := range kinds {
 			want.Kinds = append(want.Kinds, git.GroupKind{Group: gk.Group, Kind: gk.Kind})
@@ -250,7 +256,11 @@ Committed to branch %s in %s/. Review it, then push it and open a pull request:
 
   pivot proxy &
   git -C %s push local %s
-  # open a pull request at https://localhost:3000/infra/infra and merge it
+  # open a pull request at https://localhost:3000/infra/infra
+
+Merge it with a merge commit or a squash, not a fast-forward or rebase: Argo CD
+only syncs a signed commit at the head of main, and Gitea signs the commit it
+makes, not these.
 
 Argo CD syncs init first, which updates the charts ApplicationSet, then each component.
 `, o.branch, o.dir, o.dir, o.branch)
@@ -309,6 +319,13 @@ func planUpgrades(out io.Writer, charts map[string]*chart.Chart, byPath map[stri
 		current, _ := git.ReadmeVersion(readme, componentRepos[name])
 		if newer(current, tag) {
 			printf(out, "%s: the repo has %s, newer than this pivot's %s; not downgraded\n", name, current, tag)
+			continue
+		}
+		// No release in the README, as when its row was edited, so the
+		// repo's chart could be newer: only on request.
+		if current == "" && !named[name] {
+			printf(out, "%s: the README doesn't say which release the repo has, so its chart could be newer "+
+				"than this pivot's %s; name %s to replace it with this pivot's\n", name, c.Version, name)
 			continue
 		}
 		// The same release with another chart: either could be the newer
@@ -402,7 +419,7 @@ func describeAllow(a git.Allowed) string {
 
 // drifted reports whether the values committed for r differ from this
 // pivot's: pivot's own values, then, for Argo CD, the settings pivot run
-// generated for the cluster.
+// generated for the cluster, exactly as it writes them.
 func drifted(r chart.Release, committed []byte) bool {
 	base, err := r.Values()
 	if err != nil {
@@ -411,11 +428,30 @@ func drifted(r chart.Release, committed []byte) bool {
 	if bytes.Equal(committed, base) {
 		return false
 	}
+	if r != chart.Releases[chart.ArgoCD] {
+		return true
+	}
 	prefix, err := r.SettingsPrefix()
+	if err != nil || !bytes.HasPrefix(committed, prefix) {
+		return true
+	}
+	// What follows the comment must be settings pivot generates, as
+	// ValuesWith writes them: an edit there is drift too.
+	settings := map[string]interface{}{}
+	if err := yaml.Unmarshal(committed[len(prefix):], &settings); err != nil {
+		return true
+	}
+	generated, err := kubernetes.ArgoSettings{}.Values()
 	if err != nil {
 		return true
 	}
-	return !bytes.HasPrefix(committed, prefix)
+	for k := range settings {
+		if _, ok := generated[k]; !ok {
+			return true
+		}
+	}
+	regenerated, err := r.ValuesWith(settings)
+	return err != nil || !bytes.Equal(committed, regenerated)
 }
 
 // pushUpgrades pushes the new charts to the forge through a port-forward,
@@ -434,18 +470,22 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 	if err != nil {
 		return err
 	}
-	forwarder, err := proxy.NewForwarder(ctx, log, o.kubeContext)
+	// ForwardPorts waits minutes for a pod that isn't Running; this
+	// bounds that wait, and only that: the forward stops with the stop
+	// channel.
+	readyCtx, cancel := context.WithTimeout(ctx, forwardReadyTimeout)
+	defer cancel()
+	forwarder, err := proxy.NewForwarder(readyCtx, log, o.kubeContext)
 	if err != nil {
 		return err
 	}
-	// A free port, not 3000, which pivot proxy may be holding.
-	port, err := freePort()
-	if err != nil {
-		return err
-	}
-	host := fmt.Sprintf("localhost:%d", port)
+	// Not client-go's "Forwarding from" and "Handling connection" lines,
+	// which would land in the report.
+	forwarder.IOStreams = &genericiooptions.IOStreams{Out: io.Discard, ErrOut: os.Stderr}
 	forwardErr := make(chan error, 1)
-	go func() { forwardErr <- forwarder.ForwardPorts("", k8s.Namespace(), fmt.Sprintf("%d:3000", port)) }()
+	// Local port 0, which the forward picks itself, not 3000, which pivot
+	// proxy may be holding.
+	go func() { forwardErr <- forwarder.ForwardPorts("", k8s.Namespace(), ":3000") }()
 	defer close(forwarder.StopChannel)
 	select {
 	case err := <-forwardErr:
@@ -454,10 +494,14 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 		}
 		return fmt.Errorf("forwarding a port to Gitea: %w", err)
 	case <-forwarder.ReadyChannel:
-	case <-ctx.Done():
-		// ForwardPorts waits minutes for a pod that isn't Running.
-		return fmt.Errorf("forwarding a port to Gitea: %w", ctx.Err())
+	case <-readyCtx.Done():
+		return fmt.Errorf("forwarding a port to Gitea: %w", readyCtx.Err())
 	}
+	port, err := forwarder.LocalPort()
+	if err != nil {
+		return fmt.Errorf("forwarding a port to Gitea: %w", err)
+	}
+	host := fmt.Sprintf("localhost:%d", port)
 	if err := waitHealthy(client, "https://"+host+"/api/healthz"); err != nil {
 		return fmt.Errorf("gitea isn't healthy: %w", err)
 	}
@@ -478,16 +522,6 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 		return fmt.Errorf("pushing the charts to the forge; nothing is committed: %w", err)
 	}
 	return nil
-}
-
-// freePort returns a local port nothing is listening on.
-func freePort() (int, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, fmt.Errorf("finding a free port: %w", err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
 // upgradePassword is the admin's password: from passwordFile ("-" for

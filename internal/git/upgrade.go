@@ -318,9 +318,12 @@ func (a Allowed) Empty() bool { return len(a.Kinds) == 0 && len(a.Namespaces) ==
 // and what it added. Only the AppProject's document is rewritten, and only
 // if something is added.
 func AllowInProject(initYAML []byte, project string, want Allowed) ([]byte, Allowed, error) {
-	docs := splitDocs(initYAML)
-	for i, doc := range docs {
-		rn, err := kyaml.Parse(doc)
+	for _, span := range docSpans(initYAML) {
+		doc := initYAML[span[0]:span[1]]
+		if onlyComments(doc) {
+			continue
+		}
+		rn, err := kyaml.Parse(string(doc))
 		if err != nil {
 			return nil, Allowed{}, fmt.Errorf("%s: %w", InitFile, err)
 		}
@@ -334,14 +337,46 @@ func AllowInProject(initYAML []byte, project string, want Allowed) ([]byte, Allo
 		if added.Empty() {
 			return initYAML, added, nil
 		}
-		out, err := rn.String()
+		text, err := rn.String()
 		if err != nil {
 			return nil, Allowed{}, err
 		}
-		docs[i] = out
-		return joinDocs(docs), added, nil
+		// Only this document changes: the rest of the file, separators
+		// and blank lines included, stays byte for byte.
+		lead := len(doc) - len(bytes.TrimLeft(doc, "\n"))
+		trail := len(doc) - len(bytes.TrimRight(doc, " \t\r\n"))
+		var out bytes.Buffer
+		out.Write(initYAML[:span[0]+lead])
+		out.WriteString(strings.TrimRight(text, "\n"))
+		out.Write(initYAML[span[1]-trail:])
+		return out.Bytes(), added, nil
 	}
 	return nil, Allowed{}, fmt.Errorf("%s: no %s AppProject", InitFile, project)
+}
+
+// docSpans returns where each document of a multi-document YAML file is,
+// as [start, end) offsets: the text between "---" lines, without them.
+func docSpans(b []byte) [][2]int {
+	var spans [][2]int
+	start := 0
+	for _, sep := range docSeparator.FindAllIndex(b, -1) {
+		spans = append(spans, [2]int{start, sep[0]})
+		start = sep[1]
+	}
+	return append(spans, [2]int{start, len(b)})
+}
+
+var docSeparator = regexp.MustCompile(`(?m)^---[ \t]*$`)
+
+// onlyComments reports whether doc, a YAML document, has nothing but
+// comments and blank lines.
+func onlyComments(doc []byte) bool {
+	for _, line := range strings.Split(string(doc), "\n") {
+		if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") {
+			return false
+		}
+	}
+	return true
 }
 
 func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
@@ -459,24 +494,12 @@ func field(rn *kyaml.RNode, name string) string {
 // the separators and empty documents.
 func splitDocs(b []byte) []string {
 	var docs []string
-	for _, d := range regexp.MustCompile(`(?m)^---[ \t]*$`).Split(string(b), -1) {
+	for _, d := range docSeparator.Split(string(b), -1) {
 		if strings.TrimSpace(d) != "" {
 			docs = append(docs, strings.TrimLeft(d, "\n"))
 		}
 	}
 	return docs
-}
-
-// joinDocs is the inverse of splitDocs, in the form pivot run writes:
-// each document after a "---" line.
-func joinDocs(docs []string) []byte {
-	var b bytes.Buffer
-	for _, d := range docs {
-		b.WriteString("---\n")
-		b.WriteString(strings.TrimRight(d, "\n"))
-		b.WriteString("\n")
-	}
-	return b.Bytes()
 }
 
 // readmeRow matches the row of the component released from repo in the

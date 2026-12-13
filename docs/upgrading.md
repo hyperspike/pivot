@@ -45,14 +45,14 @@ Nothing changes in the cluster until you merge, since Argo CD pulls each chart b
 
 It refuses to start unless `infra/` has nothing uncommitted and is on a `main` that has every commit `local/main` has, as of the last fetch, so the branch starts from what Gitea merged. When it's done, it checks `main` out again. If a commit fails, it checks `main` out and deletes the branch, so you can run it again once you've fixed the cause. It checks that it can edit each digest before it pushes anything.
 
-It skips components that are already up to date. It also skips a component when the repo's `README.md` lists a newer release than this pivot pins, so an older pivot doesn't downgrade it. When the README lists the same release but the repo pins another chart, such as one you pushed by hand, it can't tell which chart is newer, so it only replaces it when you name the component. `--dry-run` reports what would change, and doesn't push or commit. It needs no cluster, and renders for the Kubernetes version a dry `pivot run` uses.
+It skips components that are already up to date. It also skips a component when the repo's `README.md` lists a newer release than this pivot pins, so an older pivot doesn't downgrade it. When the README lists the same release but the repo pins another chart, such as one you pushed by hand, or lists no release for the component, it can't tell which chart is newer, so it only replaces it when you name the component. `--dry-run` reports what would change, and doesn't push or commit. It needs no cluster, and renders for the Kubernetes version a dry `pivot run` uses.
 
 What it leaves to you:
 
 - **`values.yaml`.** It never changes them. If a component's values differ from what this pivot would generate, because you edited them or pivot's defaults changed, it says so. Compare the file with `internal/chart/values/<component>.yaml` in the new pivot's source.
 - **The order.** Upgrade Argo CD and forge-operator one at a time (`pivot upgrade argo-cd`), and watch them sync before the next, since they manage themselves and Gitea. See the list below.
 - **Migrations** like the ones further down this page, and repos with vendored manifests.
-- **A pull request.** It commits on a branch and doesn't push it. Its commits aren't signed. Argo CD checks only the commit at the head of `main`, which is the merge commit Gitea signs.
+- **A pull request.** It commits on a branch and doesn't push it. Its commits aren't signed. Argo CD checks only the commit at the head of `main`, so merge with a merge commit or a squash: Gitea signs the commit it makes. A fast-forward or rebase merge leaves one of pivot's unsigned commits at the head, and Argo CD won't sync anything until a signed commit lands.
 
 ### By hand
 
@@ -87,10 +87,10 @@ What it leaves to you:
    git commit -am "Upgrade Argo CD to $chart_version"
    pivot proxy &
    git push local upgrade-argocd
-   # open a pull request at https://localhost:3000/infra/infra and merge it
+   # open a pull request at https://localhost:3000/infra/infra and merge it with a merge commit or a squash
    ```
 
-   Argo CD syncs `init` first, which updates the ApplicationSet, and then the component's Application.
+   Not a fast-forward or rebase, which would put your unsigned commit at the head of `main`: Argo CD only syncs a signed commit there, and Gitea signs the commit a merge or squash makes. Argo CD syncs `init` first, which updates the ApplicationSet, and then the component's Application.
 
 Things to watch:
 
