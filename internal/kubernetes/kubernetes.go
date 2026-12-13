@@ -59,7 +59,7 @@ const (
 	// installs as surely as merging to infra does, so the org's package
 	// write access is its admin team's, the same people who may merge;
 	// Argo CD's reader only reads them.
-	ChartsOwner = "infra"
+	ChartsOwner = infraOrg
 	// PostgresProvider is the forge-operator Postgres provider the Forge
 	// uses: CloudNativePG.
 	PostgresProvider = "cnpg"
@@ -724,7 +724,7 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 			APIVERSION: forgeAPIVersion,
 			KIND:       "Org",
 			METADATA: map[string]interface{}{
-				NAME:      "infra",
+				NAME:      infraOrg,
 				NAMESPACE: k.namespace,
 			},
 			SPEC: map[string]interface{}{
@@ -805,7 +805,7 @@ func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
 			},
 			SPEC: map[string]interface{}{
 				"org": map[string]interface{}{
-					NAME: "infra",
+					NAME: infraOrg,
 				},
 				"private": true,
 				"settings": map[string]interface{}{

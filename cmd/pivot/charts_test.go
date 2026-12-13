@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -8,8 +11,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
@@ -61,7 +66,7 @@ func TestRetryForge(t *testing.T) {
 		err   error
 		calls int
 	}{
-		{"a 404 is retried", status(http.StatusNotFound), retries},
+		{"a 404 is retried a while", status(http.StatusNotFound), notFoundRetries},
 		{"a 502 is retried", status(http.StatusBadGateway), retries},
 		{"a 401 is retried a while", status(http.StatusUnauthorized), authRetries},
 		{"a 400 isn't", status(http.StatusBadRequest), 1},
@@ -76,14 +81,14 @@ func TestRetryForge(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			err := retryForge(log, func() error { calls++; return tc.err })
+			err := retryForge(context.Background(), log, func() error { calls++; return tc.err })
 			if err == nil || calls != tc.calls {
 				t.Errorf("%d calls, want %d; error %v", calls, tc.calls, err)
 			}
 		})
 	}
 	calls := 0
-	if err := retryForge(log, func() error {
+	if err := retryForge(context.Background(), log, func() error {
 		if calls++; calls < 3 {
 			return status(http.StatusServiceUnavailable)
 		}
@@ -91,6 +96,62 @@ func TestRetryForge(t *testing.T) {
 	}); err != nil || calls != 3 {
 		t.Errorf("%d calls, %v", calls, err)
 	}
+
+	if err := retryForge(context.Background(), log, func() error {
+		return status(http.StatusNotFound)
+	}); !errors.Is(err, errNoRegistry) {
+		t.Errorf("404s until they run out: %v, want errNoRegistry", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	calls = 0
+	err := retryForge(ctx, log, func() error {
+		calls++
+		cancel()
+		return status(http.StatusServiceUnavailable)
+	})
+	if calls != 1 || !errors.Is(err, context.Canceled) {
+		t.Errorf("after ctx is done: %d calls, %v", calls, err)
+	}
+}
+
+func TestPushChartsStopsWithoutRegistry(t *testing.T) {
+	fastRetries(t)
+	log := zap.NewNop().Sugar()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	forge := chart.Forge{Host: strings.TrimPrefix(srv.URL, "https://"), Owner: "infra",
+		Client: srv.Client(), Username: "pivot", Password: "secret"}
+	charts := []*chart.Chart{testChart(t, "a"), testChart(t, "b")}
+	err := pushCharts(context.Background(), log, forge, charts)
+	if !errors.Is(err, errNoRegistry) || !strings.Contains(err.Error(), "chart b: not pushed") {
+		t.Errorf("error %v, want chart b skipped once the registry is missing", err)
+	}
+}
+
+// testChart returns chart name 1.0.0 with an archive holding only its
+// Chart.yaml.
+func testChart(t *testing.T, name string) *chart.Chart {
+	t.Helper()
+	yaml := "apiVersion: v2\nname: " + name + "\nversion: 1.0.0\n"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: name + "/Chart.yaml", Mode: 0o644, Size: int64(len(yaml))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(yaml)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &chart.Chart{Name: name, Version: "1.0.0", Archive: buf.Bytes()}
 }
 
 type timeoutErr struct{}
@@ -113,7 +174,11 @@ func TestPullWithRetry(t *testing.T) {
 		{"a 503 is retried", status(http.StatusServiceUnavailable), pullTries, true},
 		{"a 429 is retried", status(http.StatusTooManyRequests), pullTries, true},
 		{"a 404 isn't", status(http.StatusNotFound), 1, false},
-		{"a 401 isn't", status(http.StatusUnauthorized), 1, false},
+		{"a 401 is retried", status(http.StatusUnauthorized), pullTries, true},
+		{"a 403 is retried", status(http.StatusForbidden), pullTries, true},
+		{"a proxy refusing the CONNECT is retried",
+			&url.Error{Op: http.MethodGet, Err: errors.New("Forbidden")}, pullTries, true},
+		{"a body cut short isn't", fmt.Errorf("fetching the chart: %w", io.ErrUnexpectedEOF), 1, false},
 		{"a refused connection is retried",
 			&url.Error{Op: http.MethodGet, Err: &net.OpError{Op: "dial", Err: errors.New("refused")}}, pullTries, true},
 		{"a dropped connection is retried", &url.Error{Op: http.MethodGet, Err: io.ErrUnexpectedEOF}, pullTries, true},
