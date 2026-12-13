@@ -150,13 +150,37 @@ func (s *Spool) OnMain(remote string) error {
 }
 
 // CheckoutMain checks out the main branch, discarding any change pivot
-// upgrade left in the worktree.
+// upgrade left in tracked files. Untracked files stay: a forced checkout
+// in go-git deletes them, and Clean lets a repo with them through.
 func (s *Spool) CheckoutMain() error {
 	w, err := s.Repo.Worktree()
 	if err != nil {
 		return err
 	}
-	return w.Checkout(&git.CheckoutOptions{Branch: plumbing.NewBranchReferenceName(plumbing.Main.Short()), Force: true})
+	status, err := w.Status()
+	if err != nil {
+		return err
+	}
+	var changed []string
+	for file, fs := range status {
+		if fs.Staging == git.Untracked && fs.Worktree == git.Untracked {
+			continue
+		}
+		if fs.Staging != git.Unmodified || fs.Worktree != git.Unmodified {
+			changed = append(changed, file)
+		}
+	}
+	if len(changed) > 0 {
+		head, err := s.Repo.Head()
+		if err != nil {
+			return err
+		}
+		sort.Strings(changed)
+		if err := w.Reset(&git.ResetOptions{Commit: head.Hash(), Mode: git.HardReset, Files: changed}); err != nil {
+			return err
+		}
+	}
+	return w.Checkout(&git.CheckoutOptions{Branch: plumbing.NewBranchReferenceName(plumbing.Main.Short())})
 }
 
 // ReadFile returns the content of file, a path in the repo.

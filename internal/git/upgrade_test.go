@@ -216,3 +216,63 @@ func TestOpenRepoBranchCommit(t *testing.T) {
 		t.Error("ReadFile outside the repo should fail")
 	}
 }
+
+// CheckoutMain discards what pivot upgrade wrote to tracked files, staged
+// or not, but keeps untracked ones, which Clean lets through.
+func TestCheckoutMainKeepsUntracked(t *testing.T) {
+	dir := t.TempDir()
+	log := zap.NewNop().Sugar()
+	if _, err := CreateRepo(context.Background(), log, dir, DefaultVersions); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenRepo(context.Background(), log, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(notes, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readme, err := s.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.NewBranch("pivot-upgrade"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit("on the branch", map[string][]byte{InitFile: []byte("y")}); err != nil {
+		t.Fatal(err)
+	}
+	// A commit that failed partway: one file staged, one only written.
+	w, err := s.Repo.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, InitFile), []byte("z"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Add(InitFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("half done"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckoutMain(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(notes); err != nil || string(b) != "keep me" {
+		t.Errorf("untracked file: %q, %v", b, err)
+	}
+	if b, err := s.ReadFile("README.md"); err != nil || string(b) != string(readme) {
+		t.Errorf("README.md not restored: %q, %v", b, err)
+	}
+	if _, err := s.ReadFile(InitFile); !os.IsNotExist(err) {
+		t.Errorf("%s, which main doesn't have, is still there: %v", InitFile, err)
+	}
+	if head, err := s.Repo.Head(); err != nil || head.Name().Short() != "main" {
+		t.Errorf("HEAD %v, %v", head, err)
+	}
+	if err := s.Clean(); err != nil {
+		t.Errorf("after CheckoutMain: %v", err)
+	}
+}
