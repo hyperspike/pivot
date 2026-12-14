@@ -85,14 +85,14 @@ var DefaultPins = map[string]Pin{
 		Digest:     "sha256:9df3f074ecaa8af10277ad155899470618ea9a565d7c7c48187bdc7887655960",
 	},
 	ValkeyOperator: {
-		Version:    "0.3.1",
-		AppVersion: "v0.3.1",
-		Digest:     "sha256:e0c28a3e27ea7271247d3f302c243ada7e4424925f1eb59cc9425552a7fb43b6",
+		Version:    "0.5.0",
+		AppVersion: "v0.5.0",
+		Digest:     "sha256:a8748ee566fdbc418f35ff29d1047569638f15a82c22d677ee5f96e2f41b2edb",
 	},
 	ForgeOperator: {
-		Version:    "0.7.0",
-		AppVersion: "v0.7.0",
-		Digest:     "sha256:4f0b6064e6aff92ff2d4a429cf27366d0f590ef8f9c48e43925aa6d8b42530f5",
+		Version:    "0.8.0",
+		AppVersion: "v0.8.0",
+		Digest:     "sha256:2567222e6fdc0f07a20b61b6c8bc2128ed8f21d7f32531306477a57dd902a8b5",
 	},
 }
 
