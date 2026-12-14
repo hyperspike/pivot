@@ -42,7 +42,25 @@ Run it right after `pivot run`, and again after a merge if an Application doesn'
 
 ## When changes are applied
 
-pivot doesn't set up a webhook from Gitea to Argo CD ([#230](https://github.com/hyperspike/pivot/issues/230)). Argo CD finds a new commit only when it next polls, about every 3 minutes. To apply a merge sooner:
+Gitea tells Argo CD about each push to `infra`, so a merge is applied within seconds. The `infra` Repo in `gitea/gitea.yaml` has a webhook to `https://argocd-server.argocd.svc/api/webhook`, of type `gogs`, which is the format Argo CD reads from Gitea. Gitea signs it with the secret in the `argocd-webhook` Secret in the pivot namespace. Argo CD checks the signature against `webhook.gogs.secret` in `argocd-secret`. pivot puts the same random value in both, and commits neither.
+
+For Gitea to reach argocd-server and verify it:
+
+- argocd-server serves a certificate from the pivot CA (`argocd/argocd-server-tls.yaml`). It uses the `argocd-server-tls` Secret in place of its self-signed certificate.
+- The Forge sets `trustCertIssuer: true`, so Gitea trusts the pivot CA for its own requests. This needs forge-operator v0.9.0 or later.
+- The Forge's `[webhook] ALLOWED_HOST_LIST` is `external,argocd-server.argocd.svc`. Gitea's default, `external`, refuses in-cluster addresses.
+
+Argo CD still polls about every 3 minutes, which catches anything a missed webhook leaves behind. To check deliveries, open the `infra` repo's **Settings → Webhooks** in Gitea. Each delivery shows Argo CD's response.
+
+Repos bootstrapped before this have no webhook. To add one, create the secret in both places, then add `trustCertIssuer`, the `[webhook]` config section and the Repo's `webhooks` entry through a pull request, as a new `pivot run --dry-run` writes them:
+
+```bash
+secret=$(openssl rand -hex 32)
+kubectl -n pivot create secret generic argocd-webhook --from-literal=secret="$secret"
+kubectl -n argocd patch secret argocd-secret --type merge -p "{\"stringData\":{\"webhook.gogs.secret\":\"$secret\"}}"
+```
+
+To apply a merge before the webhook or the poll does:
 
 - In the Argo CD UI, open the Application and click **Refresh**.
 - With the CLI: `argocd app get <app> --refresh`

@@ -164,6 +164,21 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := k8s.CreateNamespace(k8s.Namespace()); err != nil {
 			log.Fatalw("failed to create namespace", "error", err)
 		}
+		// Before the Repo, whose webhook is signed with the secret.
+		webhookSecret, err := randString(32)
+		if err != nil {
+			log.Fatalw("failed to generate the webhook secret", "error", err)
+		}
+		if err := k8s.CreateArgoWebhook(webhookSecret); err != nil {
+			log.Fatalw("failed to set up the webhook from Gitea to Argo CD", "error", err)
+		}
+		cert, err := k8s.ArgoWebhookYAML()
+		if err != nil {
+			log.Fatalw("failed to marshal argocd-server's certificate", "error", err)
+		}
+		if err := r.AddToKustomization("argocd", "argocd-server-tls.yaml", "resources", cert); err != nil {
+			log.Fatalw("failed to add argocd-server's certificate", "error", err)
+		}
 		user := viper.GetString("PIVOT_USER")
 		valkey := viper.GetBool("PIVOT_VALKEY")
 		if err := k8s.CreateGitea(user, pass, readerPass, remote, valkey); err != nil {

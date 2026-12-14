@@ -76,6 +76,7 @@ branchProtections:
 | `pivot-ca` | cert-manager | The CA private key. Anyone with it can impersonate Gitea to Argo CD. |
 | `infra-repo` | argocd | Argo CD's reader credentials |
 | `argocd-gitea-oauth`, `argocd-cli-gitea-oauth` | argocd | The OAuth clients for Argo CD SSO ([#213](https://github.com/hyperspike/pivot/issues/213)) |
+| `argocd-webhook`, and `webhook.gogs.secret` in `argocd-secret` | pivot, argocd | The webhook from Gitea. Anyone with it can make Argo CD refresh early. That's only a refresh: Argo CD still syncs only signed commits. |
 
 None of them are committed to `infra`. For your own Secrets, see [Secrets](day-2.md#secrets).
 

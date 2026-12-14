@@ -1,0 +1,139 @@
+package kubernetes
+
+import (
+	"encoding/base64"
+	"encoding/json"
+
+	"github.com/pkg/errors"
+	goyaml "gopkg.in/yaml.v2"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+// Gitea tells Argo CD about each push to the infra repo, so a merge is
+// applied within seconds instead of at Argo CD's next poll (#230).
+//
+//   - argocd-server gets a certificate from the pivot CA, in the
+//     argocd-server-tls Secret it serves with when that exists.
+//   - The Forge trusts the pivot CA for its own requests
+//     (spec.trustCertIssuer), and lets webhooks reach ArgoServerHost.
+//   - The infra Repo has a gogs webhook to ArgoWebhookURL, signed with a
+//     secret that's also argocd-secret's webhook.gogs.secret. Argo CD reads
+//     the Gogs format for Gitea; a gogs hook sends only X-Gogs-Event, so
+//     Argo CD can't take it for a GitHub one.
+//
+// The secret is never committed: pivot creates ArgoWebhookSecret and
+// patches argocd-secret directly, as it does the password Secrets.
+const (
+	// ArgoServerHost is argocd-server's in-cluster host.
+	ArgoServerHost = "argocd-server." + ARGOCD + ".svc"
+	// ArgoWebhookURL is Argo CD's webhook endpoint.
+	ArgoWebhookURL = "https://" + ArgoServerHost + "/api/webhook"
+	// ArgoWebhookSecret, in the pivot namespace, holds the secret Gitea
+	// signs the infra repo's webhook with.
+	ArgoWebhookSecret = "argocd-webhook" // #nosec G101 -- a Secret name, not a credential
+	// argoServerTLS is the Secret argocd-server serves with when it exists,
+	// in place of its self-signed certificate.
+	argoServerTLS = "argocd-server-tls"
+	// argoSecret and argoWebhookKey are where Argo CD reads the secret
+	// Gitea and Gogs webhooks are signed with.
+	argoSecret     = "argocd-secret"
+	argoWebhookKey = "webhook.gogs.secret"
+	webhookKey     = "secret"
+	webhookCert    = "webhook"
+)
+
+// ArgoServerCertificate is argocd-server's certificate from the pivot CA,
+// for its in-cluster names, so Gitea can verify it.
+func ArgoServerCertificate() *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		APIVERSION: certManagerGroup + "/v1",
+		KIND:       "Certificate",
+		METADATA:   map[string]interface{}{NAME: argoServerTLS, NAMESPACE: ARGOCD},
+		SPEC: map[string]interface{}{
+			"secretName": argoServerTLS,
+			"issuerRef": map[string]interface{}{
+				NAME:    CAName,
+				KIND:    kindClusterIssuer,
+				"group": certManagerGroup,
+			},
+			"dnsNames": []interface{}{
+				"argocd-server",
+				"argocd-server." + ARGOCD,
+				ArgoServerHost,
+			},
+		},
+	}}
+}
+
+// argoWebhook is the infra Repo's webhook to Argo CD.
+func argoWebhook() map[string]interface{} {
+	return map[string]interface{}{
+		"url":         ArgoWebhookURL,
+		TYPE:          "gogs",
+		"contentType": "json",
+		"events":      []interface{}{"push"},
+		"secretRef":   map[string]interface{}{NAME: ArgoWebhookSecret, "key": webhookKey},
+	}
+}
+
+// webhookConfig is the Forge's app.ini section that lets its webhooks reach
+// argocd-server. Gitea's default, external, refuses private addresses.
+func webhookConfig() map[string]interface{} {
+	return map[string]interface{}{
+		"section":  "webhook",
+		"settings": map[string]interface{}{"ALLOWED_HOST_LIST": "external," + ArgoServerHost},
+	}
+}
+
+// CreateArgoWebhook issues argocd-server's certificate, and stores secret
+// where Gitea signs the infra repo's webhook with it and Argo CD checks it.
+// Argo CD and the pivot namespace must exist; the Repo that uses the secret
+// is created after.
+func (k *K8s) CreateArgoWebhook(secret string) error {
+	cert := ArgoServerCertificate()
+	k.list[webhookCert] = []*unstructured.Unstructured{cert}
+	k.record(cert)
+	if err := k.retry("cert-manager webhook", func() error { return k.create(certificatesGVR, cert) }); err != nil {
+		return err
+	}
+	s := &unstructured.Unstructured{Object: map[string]interface{}{
+		APIVERSION: "v1",
+		KIND:       "Secret",
+		METADATA:   map[string]interface{}{NAME: ArgoWebhookSecret, NAMESPACE: k.namespace},
+		TYPE:       "Opaque",
+		"stringData": map[string]interface{}{
+			webhookKey: secret,
+		},
+	}}
+	if err := k.create(secretsGVR, s); err != nil {
+		return err
+	}
+	if k.dryRun {
+		k.log.Infow("Dry run: Patching resource", NAMESPACE, ARGOCD, KIND, "Secret", NAME, argoSecret)
+		return nil
+	}
+	// A merge patch adds the key and leaves the rest, such as the
+	// server.secretkey Argo CD generates. Argo CD's own sync applies
+	// server-side and doesn't own the key, so self-heal leaves it.
+	patch, err := json.Marshal(map[string]interface{}{DATA: map[string]interface{}{
+		argoWebhookKey: base64.StdEncoding.EncodeToString([]byte(secret)),
+	}})
+	if err != nil {
+		return errors.Wrap(err, "")
+	}
+	_, err = k.client.Resource(secretsGVR).Namespace(ARGOCD).Patch(
+		k.ctx, argoSecret, types.MergePatchType, patch, metav1.PatchOptions{FieldManager: fieldManager})
+	return errors.Wrapf(err, "patching %s/%s", ARGOCD, argoSecret)
+}
+
+// ArgoWebhookYAML returns the objects CreateArgoWebhook created that belong
+// in the infra repo: argocd-server's certificate.
+func (k *K8s) ArgoWebhookYAML() ([]byte, error) {
+	if len(k.list[webhookCert]) == 0 {
+		return nil, errors.New("no objects to write, you may need to run CreateArgoWebhook first")
+	}
+	y, err := goyaml.Marshal(k.list[webhookCert][0].Object)
+	return append([]byte("---\n"), y...), errors.Wrap(err, "")
+}

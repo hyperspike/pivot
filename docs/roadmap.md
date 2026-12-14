@@ -24,7 +24,6 @@ These issues ask for documentation. Each now has a page, and the issue stays ope
 |---|---|---|
 | [#225](https://github.com/hyperspike/pivot/issues/225) Real prerequisites | [Prerequisites](prerequisites.md) | A summary in the README; a minimum Kubernetes version |
 | [#227](https://github.com/hyperspike/pivot/issues/227) Push access is cluster-admin | [Security model](security-model.md#who-can-change-the-cluster) | — |
-| [#230](https://github.com/hyperspike/pivot/issues/230) Poll delay | [Day 2](day-2.md#when-changes-are-applied) | A Gitea webhook to Argo CD |
 | [#233](https://github.com/hyperspike/pivot/issues/233) Adding apps | [Day 2](day-2.md#adding-an-app) | `pivot app add`; a separate AppProject for workloads |
 | [#228](https://github.com/hyperspike/pivot/issues/228) Secrets | [Day 2](day-2.md#secrets) | An optional secrets component |
 | [#229](https://github.com/hyperspike/pivot/issues/229) Upgrading components | [Upgrading](upgrading.md#upgrading-a-component) | Renovate |
@@ -46,7 +45,6 @@ These issues ask for documentation. Each now has a page, and the issue stays ope
 - [#240](https://github.com/hyperspike/pivot/issues/240) OPA Gatekeeper policies and Argo CD notifications
 - [#239](https://github.com/hyperspike/pivot/issues/239) A Gitea Actions runner and a sample app
 - [#241](https://github.com/hyperspike/pivot/issues/241) argocd-image-updater, pulling from the Gitea registry
-- [#230](https://github.com/hyperspike/pivot/issues/230) A Gitea → Argo CD webhook
 - [#238](https://github.com/hyperspike/pivot/issues/238) An air-gapped bundle (scope undecided)
 
 ## CI

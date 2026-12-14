@@ -292,7 +292,7 @@ func (k *K8s) checkForge() Check {
 	conds, _, _ := unstructured.NestedSlice(o.Object, statusField, "conditions")
 	for _, raw := range conds {
 		cond, ok := raw.(map[string]interface{})
-		if !ok || cond["type"] != "SigningReady" {
+		if !ok || cond[TYPE] != "SigningReady" {
 			continue
 		}
 		if cond[statusField] != "True" {
@@ -355,7 +355,7 @@ func application(app *unstructured.Unstructured) Check {
 		if !ok {
 			continue
 		}
-		typ, _ := cond["type"].(string)
+		typ, _ := cond[TYPE].(string)
 		// Argo CD's condition types end in Error or Warning; only an
 		// error means the Application is broken.
 		if !strings.HasSuffix(typ, "Warning") {
