@@ -25,7 +25,7 @@ The same applies to anything that can act as one of those:
 - **`pivot proxy`.** It port-forwards to `gitea-0`. Anyone who can port-forward in the pivot namespace can reach Gitea directly.
 - **Gitea itself, and its database.** Both run in the cluster they manage.
 
-**kubectl with cluster-admin bypasses git entirely.** Argo CD's sync policy has no self-heal ([#223](https://github.com/hyperspike/pivot/issues/223)), so it doesn't revert manual changes. See [Sync policy](day-2.md#sync-policy).
+**kubectl with cluster-admin bypasses git entirely.** Self-heal reverts changes to objects Argo CD manages, but cluster-admin can still create objects outside git, read Secrets, or change the Applications and Argo CD itself. See [Sync policy](day-2.md#sync-policy).
 
 ## How Argo CD decides what to sync
 

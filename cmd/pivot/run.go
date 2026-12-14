@@ -32,6 +32,12 @@ import (
 var runCmd = &cobra.Command{
 	Use:   "run",
 	Short: "start pivoting",
+	Long: `run bootstraps the cluster once: it installs Gitea, Argo CD and the
+operators, commits the infra repo and pushes it to Gitea, and leaves the
+cluster to Argo CD.
+
+--dry-run still makes infra/, pulls and renders the charts, and commits;
+it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		ctx := context.TODO()
 		log := getLogger(cmd)
@@ -569,7 +575,8 @@ func init() {
 	if err := viper.BindPFlag("PIVOT_USER", runCmd.Flags().Lookup("user")); err != nil {
 		panic(err)
 	}
-	runCmd.Flags().BoolP("dry-run", "d", false, "dry run")
+	runCmd.Flags().BoolP("dry-run", "d", false,
+		"generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]")
 	if err := viper.BindPFlag("PIVOT_DRY_RUN", runCmd.Flags().Lookup("dry-run")); err != nil {
 		panic(err)
 	}

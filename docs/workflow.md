@@ -44,7 +44,7 @@ The numbers match the diagram.
    - `init` makes an Application for each directory of plain manifests: `init` and `gitea`.
    - `charts` makes an Application for each component: `argocd`, `cert-manager`, `cloudnative-pg`, `valkey-operator` and `forge-operator`. Each has two sources. One is the component's chart, from `oci://gitea.<namespace>.svc/infra/<chart>`, pinned by the digest of the manifest pivot pushed and installed as a release named after the directory, with the directory's `values.yaml` as its values. The other is the directory itself, as the `$values` ref and for its kustomization. The digests are in signed commits, so pushing to the registry can't change what ArgoCD installs.
 
-   From here on, git is the source of truth. The Applications sync automatically, but without prune or self-heal ([#223](https://github.com/hyperspike/pivot/issues/223)); see [Sync policy](day-2.md#sync-policy).
+   From here on, git is the source of truth. The Applications sync automatically and self-heal, but don't prune; see [Sync policy](day-2.md#sync-policy).
 
    If a push fails, pivot exits non-zero and lists the commits Gitea doesn't have ([#221](https://github.com/hyperspike/pivot/issues/221)). pivot doesn't resume a failed run ([#220](https://github.com/hyperspike/pivot/issues/220)); see [Re-running pivot](../TUTORIAL.md#re-running-pivot).
 

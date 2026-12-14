@@ -247,6 +247,13 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 		if len(opts) != 1 || opts[0] != "ServerSideApply=true" {
 			t.Errorf("%s/%s syncOptions = %v, want [ServerSideApply=true]", obj.GetKind(), obj.GetName(), opts)
 		}
+		automated, _, _ := unstructured.NestedMap(policy, "automated")
+		if heal, _ := automated["selfHeal"].(bool); !heal {
+			t.Errorf("%s/%s automated = %v, want selfHeal", obj.GetKind(), obj.GetName(), automated)
+		}
+		if prune, _ := automated["prune"].(bool); prune {
+			t.Errorf("%s/%s automated = %v, want no prune", obj.GetKind(), obj.GetName(), automated)
+		}
 	}
 	dirs, _ := goyaml.Marshal(k.list[ARGOCD][2].Object)
 	if !strings.Contains(string(dirs), "path: gitea") || strings.Contains(string(dirs), "path: cloudnative-pg") {

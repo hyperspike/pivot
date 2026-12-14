@@ -106,7 +106,7 @@ Things to watch:
 - **The registry lives in the cluster it serves.** If Gitea is down, Argo CD can't pull any chart, its own included. Pull them from upstream again, as above; see [Disaster recovery](disaster-recovery.md).
 - **forge-operator installs its CRDs when it starts**, not from its chart. After an upgrade, wait for the new operator to be running before you merge changes that use new fields of `Forge`, `Repo` and the others.
 - **New namespaces or cluster-scoped kinds.** If a release adds a cluster-scoped kind (a new CRD, or a new kind of webhook configuration) that the `pivot` AppProject doesn't allow, the sync fails with a permission error. Add the kind to `clusterResourceWhitelist` in `init/init.yaml` first. See [Adding an app](day-2.md#adding-an-app).
-- **No prune.** Objects that a new release no longer ships aren't deleted ([#223](https://github.com/hyperspike/pivot/issues/223)). Find them in the Argo CD UI, where they're marked for pruning, and delete them if the release notes say to.
+- **No prune.** Objects that a new release no longer ships aren't deleted (see [Sync policy](day-2.md#sync-policy)). Find them in the Argo CD UI, where they're marked for pruning, and delete them if the release notes say to.
 
 ### Repos with vendored manifests
 
@@ -145,7 +145,7 @@ gitea-operator was renamed to [forge-operator](https://github.com/hyperspike/for
 
 The two operators must not run at the same time: they take their leader-election lease in their own namespaces, so both would reconcile the same Gitea resources. The steps below stop the old one before the new one starts.
 
-1. **Stop the old operator.** ArgoCD's automated sync doesn't undo this, since pivot doesn't turn on self-heal.
+1. **Stop the old operator.** Repos this old were bootstrapped without self-heal, so ArgoCD's automated sync doesn't undo this. If you've turned self-heal on since, turn it off for `gitea-operator` first (see [Sync policy](day-2.md#sync-policy)), or Argo CD scales it back up.
 
    ```bash
    kubectl -n gitea-operator scale deployment gitea-operator-controller-manager --replicas=0
@@ -250,7 +250,7 @@ On an older repo, add the option on a branch, in both places in `init/init.yaml`
 
 ```yaml
 syncPolicy:
-  automated: {}
+  automated: {}   # new bootstraps also set selfHeal: true; see Sync policy in day-2.md
   syncOptions:
     - ServerSideApply=true
 ```
