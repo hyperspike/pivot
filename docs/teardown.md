@@ -1,19 +1,66 @@
 # Teardown
 
-There's no `pivot uninstall` yet ([#231](https://github.com/hyperspike/pivot/issues/231)). For a disposable cluster, such as `kind`, delete the cluster. To remove pivot from a cluster you're keeping, the order matters:
+For a disposable cluster, such as `kind`, delete the cluster. To remove pivot from a cluster you're keeping, run `pivot uninstall` ([#231](https://github.com/hyperspike/pivot/issues/231)) from the directory that holds `infra/`, with your kubectl context set to the cluster:
 
-- **Argo CD manages itself and Gitea.** Stop it reconciling first, or it may recreate what you delete.
-- **The operators' finalizers need their controllers.** A `Forge` can't finish deleting without forge-operator, and its database can't without CloudNativePG (or postgres-operator, on repos bootstrapped before [#249](https://github.com/hyperspike/pivot/issues/249)). Namespace deletion hangs if a controller is removed before the objects it finalizes.
-- **Deleting a CRD deletes every object of that kind.** Delete CRDs last.
+```bash
+pivot uninstall --dry-run   # print what it would delete, and stop
+pivot uninstall             # print it, ask you to type the context's name, then delete
+```
 
-> This order hasn't been tested end to end yet. Run it against a test cluster first, and check each step finishes before starting the next. Before you start, read [Disaster recovery](disaster-recovery.md) if you want to keep anything.
+> `pivot uninstall` hasn't been run against a live cluster end to end yet. Try it on a test cluster first. Before you start, read [Disaster recovery](disaster-recovery.md) if you want to keep anything.
 
-Run these from the directory that holds `infra/`, with your kubectl context set to the cluster. Replace `pivot` with your `--namespace` if you changed it.
+## Why the order matters
 
-1. **Stop Argo CD reconciling.** pivot's Applications have no deletion finalizer, so deleting them leaves their objects in place:
+- **Argo CD manages itself and Gitea.** It has to stop reconciling first, or it may recreate what's deleted.
+- **The operators' finalizers need their controllers.** A `Forge` can't finish deleting without forge-operator, and its database can't without CloudNativePG (or postgres-operator, on repos bootstrapped before [#249](https://github.com/hyperspike/pivot/issues/249)). A namespace hangs in `Terminating` if a controller goes before the objects it finalizes.
+- **Deleting a CRD deletes every object of that kind.** CRDs go last.
+
+## What `pivot uninstall` does
+
+It lists every object on the cluster and keeps the ones that are pivot's:
+
+- objects that one of pivot's Argo CD Applications tracks (its `argocd.argoproj.io/tracking-id` annotation), including what Argo CD added after `pivot run`;
+- objects `pivot run` applied or created itself, which no Application tracks yet;
+- the CRDs forge-operator and valkey-operator install when they start (`*.hyperspike.io`), and Zalando's (`*.acid.zalan.do`) on older repos.
+
+Then it deletes them in stages, waiting until each stage's objects, and what they own, are gone before starting the next:
+
+1. **Stop Argo CD.** Its controllers are scaled to zero, then its Applications, ApplicationSets and AppProjects are deleted with Argo CD's finalizers removed, so Argo CD deletes nothing of what they deployed. While the ApplicationSet controller runs, it could put a finalizer back on an Application it generated.
+2. **Gitea.** Its users, orgs, repos and OAuth apps, then the `Forge`, then Gitea's namespace, while forge-operator, valkey-operator and CloudNativePG still run.
+3. **The operators' remaining custom resources**, such as the Valkey and the database.
+4. **Each component**, in the reverse of the order `pivot run` installed them: forge-operator, valkey-operator, CloudNativePG, then Argo CD. Each one's webhook configurations go first and its namespace last.
+5. **cert-manager's custom resources**, the pivot CA among them, then cert-manager.
+6. **Anything else `pivot run` created**, then **the components' CRDs**.
+
+If a stage doesn't finish in time, `pivot uninstall` stops, names the object and the finalizers it's waiting on, and deletes nothing after it. Fix that, and run it again; it picks up what's left.
+
+### Flags
+
+| Flag | |
+|---|---|
+| `--dry-run`, `-d` | Print what would be deleted, and stop. `-f json` prints it as JSON. |
+| `--yes`, `-y` | Don't ask. Without it, `pivot uninstall` needs a terminal to ask on. |
+| `--force` | Uninstall even when Argo CD manages Applications that aren't pivot's. Without it, `pivot uninstall` lists them and stops. With it, their Applications are removed without deleting what they deployed, which stays in the cluster, unmanaged. |
+| `--remove-repo` | Remove `infra/` too, once the cluster is clean. It's refused, before anything is deleted, if `infra/` has commits Gitea doesn't. |
+| `--namespace`, `-n` | The `--namespace` you gave `pivot run`, if you changed it. |
+
+### What it leaves
+
+- **`infra/`**, unless you give `--remove-repo`. Once Gitea is gone, it's the only copy of the repo. `pivot uninstall` warns if it has commits Gitea doesn't, or if there's no `infra/` at all.
+- **PersistentVolumes whose reclaim policy is `Retain`.** Deleting a namespace deletes its PersistentVolumeClaims, but these volumes stay. `pivot uninstall` lists them; delete them with `kubectl delete pv` when you're sure you don't need Gitea's data.
+- **Your own apps' objects**, with `--force`. Instances of pivot's CRDs, such as your own `Certificate`s, are deleted with cert-manager, whichever app made them.
+
+## By hand
+
+These are the same steps, run with `kubectl`. Run them from the directory that holds `infra/`. Replace `pivot` with your `--namespace` if you changed it.
+
+`infra/<component>/` holds only the component's namespace and values; Argo CD renders the chart. So `kubectl delete -k infra/<component>` deletes the namespace, and with it the namespaced objects, but not the chart's cluster-scoped objects: its ClusterRoles, ClusterRoleBindings, webhook configurations and CRDs. Step 4 finds those by Argo CD's tracking annotation. It needs [`jq`](https://jqlang.org/).
+
+1. **Stop Argo CD reconciling.** Scale its controllers to zero first. pivot's Applications have no deletion finalizer, so deleting them leaves their objects in place. If you added `resources-finalizer.argocd.argoproj.io` to any, remove it before deleting them.
 
    ```bash
-   kubectl -n argocd delete applicationset init
+   kubectl -n argocd scale statefulset,deployment --all --replicas=0
+   kubectl -n argocd delete applicationsets --all
    kubectl -n argocd delete applications --all
    ```
 
@@ -26,36 +73,41 @@ Run these from the directory that holds `infra/`, with your kubectl context set 
    kubectl delete namespace pivot
    ```
 
-   Deleting the namespace deletes its PersistentVolumeClaims. Volumes whose StorageClass uses the `Retain` reclaim policy stay. Check `kubectl get pv` afterwards.
-
-3. **Delete Argo CD:**
+3. **Delete the operators' remaining custom resources**, while the operators still run:
 
    ```bash
-   kubectl delete -k infra/argocd --ignore-not-found
+   kubectl delete valkeys,clusters.postgresql.cnpg.io --all-namespaces --all --wait
    ```
 
-4. **Delete the operators**, then the CRDs they installed at startup, which aren't in their manifests:
+4. **Delete each component**: its cluster-scoped objects other than CRDs, then its namespace. cert-manager goes last, after the pivot CA:
 
    ```bash
-   for c in forge-operator valkey-operator cloudnative-pg; do
-     kubectl delete -k infra/$c --ignore-not-found
+   cluster_objects() { # the cluster-scoped objects Argo CD tracks for Application $1
+     kubectl get clusterroles,clusterrolebindings,validatingwebhookconfigurations,mutatingwebhookconfigurations -o json |
+       jq -r --arg app "$1" '.items[]
+         | select((.metadata.annotations["argocd.argoproj.io/tracking-id"] // "") | startswith($app + ":"))
+         | "\(.kind)/\(.metadata.name)"'
+   }
+   for app in forge-operator valkey-operator cloudnative-pg argocd; do
+     cluster_objects "$app" | xargs -r kubectl delete
    done
-   kubectl get crd -o name | grep -E '\.hyperspike\.io$' | xargs -r kubectl delete
-   ```
+   kubectl delete namespace forge-operator valkey-operator cnpg-system argocd --ignore-not-found
 
-   On a repo bootstrapped before [#249](https://github.com/hyperspike/pivot/issues/249), delete `postgres-operator` in place of `cloudnative-pg`, then its namespace and its runtime CRDs:
-
-   ```bash
-   kubectl delete -k infra/postgres-operator --ignore-not-found
-   kubectl delete namespace postgres-operator --ignore-not-found
-   kubectl get crd -o name | grep -E '\.acid\.zalan\.do$' | xargs -r kubectl delete
-   ```
-
-5. **Delete the pivot CA, then cert-manager:**
-
-   ```bash
    kubectl delete -f infra/cert-manager/pivot-ca.yaml --ignore-not-found
-   kubectl delete -k infra/cert-manager --ignore-not-found
+   cluster_objects cert-manager | xargs -r kubectl delete
+   kubectl delete namespace cert-manager --ignore-not-found
+   ```
+
+   On a repo bootstrapped before [#249](https://github.com/hyperspike/pivot/issues/249), delete `postgresql`s (`*.acid.zalan.do`) in step 3, and `postgres-operator` (its tracked objects and its namespace) in place of `cloudnative-pg` here.
+
+5. **Delete the CRDs**, last: the ones Argo CD tracks, and the ones forge-operator and valkey-operator installed at startup, which it doesn't:
+
+   ```bash
+   kubectl get crd -o json | jq -r '.items[]
+     | select((.metadata.annotations["argocd.argoproj.io/tracking-id"] // "")
+         | test("^(forge-operator|valkey-operator|cloudnative-pg|argocd|cert-manager):"))
+     | .metadata.name' | xargs -r kubectl delete crd
+   kubectl get crd -o name | grep -E '\.(hyperspike\.io|acid\.zalan\.do)$' | xargs -r kubectl delete
    ```
 
 6. **Remove the local repo**, once you're sure you don't need it as a copy:

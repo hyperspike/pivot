@@ -1009,6 +1009,16 @@ func fetchKubeConfig() (*clientcmdapi.Config, error) {
 	return cfg, nil
 }
 
+// ContextName is the name of the kubeconfig context pivot uses: KubeContext,
+// or the current context.
+func ContextName() (string, error) {
+	cfg, err := fetchKubeConfig()
+	if err != nil {
+		return "", err
+	}
+	return cfg.CurrentContext, nil
+}
+
 func GetKubeConfig() (*rest.Config, error) {
 	return clientcmd.BuildConfigFromKubeconfigGetter("", fetchKubeConfig)
 }

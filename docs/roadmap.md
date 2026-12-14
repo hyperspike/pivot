@@ -31,11 +31,11 @@ These issues ask for documentation. Each now has a page, and the issue stays ope
 | [#228](https://github.com/hyperspike/pivot/issues/228) Secrets | [Day 2](day-2.md#secrets) | An optional secrets component |
 | [#229](https://github.com/hyperspike/pivot/issues/229) Upgrading components | [Upgrading](upgrading.md#upgrading-a-component) | Renovate |
 | [#222](https://github.com/hyperspike/pivot/issues/222) Disaster recovery | [Disaster recovery](disaster-recovery.md) | `pivot run --recover`; database backups |
-| [#231](https://github.com/hyperspike/pivot/issues/231) Teardown | [Teardown](teardown.md) | `pivot uninstall`; testing the order end to end |
+| [#231](https://github.com/hyperspike/pivot/issues/231) Teardown | [Teardown](teardown.md) | Running `pivot uninstall` against a live cluster end to end |
 
 ## pivot commands
 
-- [#231](https://github.com/hyperspike/pivot/issues/231) `pivot uninstall`
+- [#231](https://github.com/hyperspike/pivot/issues/231) `pivot uninstall`: added; still to be run end to end on a live cluster
 - [#222](https://github.com/hyperspike/pivot/issues/222) `pivot run --recover` from an existing `infra` repo
 - [#233](https://github.com/hyperspike/pivot/issues/233) `pivot app add`
 - [#4](https://github.com/hyperspike/pivot/issues/4) Faster create, with concurrency and context

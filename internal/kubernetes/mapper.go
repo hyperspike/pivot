@@ -114,6 +114,67 @@ func (m *restMapper) get(path string, v interface{}) error {
 	return errors.Wrapf(json.NewDecoder(resp.Body).Decode(v), "decoding %s", path)
 }
 
+// apiResource is a resource the API server serves, at its group's
+// preferred version.
+type apiResource struct {
+	gvr        schema.GroupVersionResource
+	kind       string
+	namespaced bool
+}
+
+// listable returns every resource the API server serves at its group's
+// preferred version that can be both listed and deleted, without
+// subresources. A group version whose resources can't be read, such as an
+// aggregated API that is down, is returned in skipped rather than failing
+// the rest.
+func (m *restMapper) listable() (out []apiResource, skipped []string, err error) {
+	core := metav1.APIVersions{}
+	if err := m.get("/api", &core); err != nil {
+		return nil, nil, err
+	}
+	groups := metav1.APIGroupList{}
+	if err := m.get("/apis", &groups); err != nil {
+		return nil, nil, err
+	}
+	var gvs []schema.GroupVersion
+	for _, v := range core.Versions {
+		gvs = append(gvs, schema.GroupVersion{Version: v})
+	}
+	for _, g := range groups.Groups {
+		v := g.PreferredVersion.Version
+		if v == "" && len(g.Versions) > 0 {
+			v = g.Versions[0].Version
+		}
+		if v != "" {
+			gvs = append(gvs, schema.GroupVersion{Group: g.Name, Version: v})
+		}
+	}
+	for _, gv := range gvs {
+		resources, err := m.resources(gv)
+		if err != nil {
+			skipped = append(skipped, gv.String())
+			continue
+		}
+		for _, r := range resources {
+			if strings.Contains(r.Name, "/") || !hasVerbs(r.Verbs, "list", "delete") {
+				continue
+			}
+			out = append(out, apiResource{gvr: gv.WithResource(r.Name), kind: r.Kind, namespaced: r.Namespaced})
+		}
+	}
+	return out, skipped, nil
+}
+
+// hasVerbs reports whether verbs has every one of want.
+func hasVerbs(verbs []string, want ...string) bool {
+	for _, w := range want {
+		if !includes(verbs, w) {
+			return false
+		}
+	}
+	return true
+}
+
 // server returns the API server's version, such as "v1.37.3", and the
 // group versions it serves, such as "apps/v1", each followed by its kinds,
 // such as "apps/v1/Deployment", as Helm and Argo CD give a chart's
