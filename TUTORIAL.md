@@ -113,6 +113,8 @@ kind delete cluster && kind create cluster
 pivot run
 ```
 
+On a cluster you can't recreate, run `pivot uninstall`, which finds what `pivot run` applied even before Argo CD tracks it, then `rm -rf infra`; see [Teardown](docs/teardown.md). `--remove-repo` won't remove an `infra/` that never reached Gitea.
+
 If only the final push fails, the cluster is fine but Argo CD can't sync `init/` until it reaches Gitea. pivot exits non-zero and lists the commits Gitea doesn't have. Push them by hand, with `pivot proxy` running and the password from `pivot password` (see [Steps 3 to 5](#step-3-open-proxy) below):
 
 ```bash

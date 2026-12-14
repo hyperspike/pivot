@@ -186,6 +186,10 @@ pivot records the versions it installed in the `infra` repo's `README.md` and in
 
 After installing a newer pivot, `pivot upgrade` moves an existing `infra` repo to the releases it pins. It pushes the new charts to Gitea and commits their digests to a branch, and Argo CD rolls them out once you merge that branch through a pull request. Run `pivot upgrade --dry-run` first to see what would change. See [Upgrading a component](docs/upgrading.md#upgrading-a-component), which also covers doing it by hand. `infra` repos bootstrapped before pivot moved to forge-operator need a one-time migration; see [docs/upgrading.md](docs/upgrading.md).
 
+## Uninstalling
+
+`pivot uninstall` removes what `pivot run` installed, in an order that lets each operator finalize its objects first. It prints what it will delete and asks you to type the context's name; `pivot uninstall --dry-run` only prints it. It stops if Argo CD manages apps that aren't pivot's, and keeps `infra/` unless you pass `--remove-repo`. See [Teardown](docs/teardown.md).
+
 ## Installation
 
 ```bash
