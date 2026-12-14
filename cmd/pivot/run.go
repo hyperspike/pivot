@@ -576,7 +576,8 @@ func init() {
 		panic(err)
 	}
 	runCmd.Flags().BoolP("dry-run", "d", false,
-		"generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]")
+		"generate and commit infra/ locally without touching the cluster; "+
+			"delete infra/ before a real run [env PIVOT_DRY_RUN]")
 	if err := viper.BindPFlag("PIVOT_DRY_RUN", runCmd.Flags().Lookup("dry-run")); err != nil {
 		panic(err)
 	}
