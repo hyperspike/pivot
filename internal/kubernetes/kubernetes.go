@@ -40,6 +40,7 @@ const (
 	SPEC       = "spec"
 	GITEA      = "gitea"
 	DATA       = "data"
+	TYPE       = "type"
 
 	kindCRD           = "CustomResourceDefinition"
 	kindClusterIssuer = "ClusterIssuer"
@@ -476,13 +477,13 @@ func (k *K8s) repoSecret(name, kind, url, readerPassword string) *unstructured.U
 					"argocd.argoproj.io/secret-type": "repository",
 				},
 			},
-			"type": "Opaque",
+			TYPE: "Opaque",
 			"stringData": map[string]interface{}{
 				NAME:       name,
 				"username": ArgoReader,
 				"password": readerPassword,
 				"project":  Project,
-				"type":     kind,
+				TYPE:       kind,
 				"url":      url,
 			},
 		},
@@ -708,7 +709,7 @@ func (k *K8s) passwordSecret(user, password string) *unstructured.Unstructured {
 				NAME:      user + "-password",
 				NAMESPACE: k.namespace,
 			},
-			"type": "Opaque",
+			TYPE: "Opaque",
 			"stringData": map[string]interface{}{
 				"password": password,
 			},
@@ -763,6 +764,9 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 				"postgres":       map[string]interface{}{"provider": PostgresProvider},
 				"certIssuer":     CAName,
 				"certIssuerType": kindClusterIssuer,
+				// Gitea verifies argocd-server's certificate, from the
+				// same CA, when it sends the infra repo's webhook.
+				"trustCertIssuer": true,
 				"ingress": map[string]interface{}{
 					"host": domain,
 				},
@@ -781,6 +785,7 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 							"CRUD_ACTIONS": "always",
 						},
 					},
+					webhookConfig(),
 				},
 			},
 		},
@@ -912,6 +917,9 @@ func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
 					"defaultMergeStyle":         "merge",
 				},
 				"branchProtections": []interface{}{protection},
+				// Tells Argo CD about each push, so it needn't wait
+				// for its next poll (#230).
+				"webhooks": []interface{}{argoWebhook()},
 			},
 		},
 	}
