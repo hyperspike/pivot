@@ -74,6 +74,7 @@ branchProtections:
 | `<user>-password`, `argocd-password` | pivot | Gitea logins: the admin user and Argo CD's reader |
 | Gitea's signing key (created by forge-operator for the Forge) | pivot | Signing as Gitea, which lets a commit sync |
 | `pivot-ca` | cert-manager | The CA private key. Anyone with it can impersonate Gitea to Argo CD. |
+| `argocd-agent-ca`, with `--crucible` | argocd | An intermediate of the pivot CA, read by crucible-operator. Anyone with it can pose as a workload cluster's argocd-agent or as the principal, but not as Gitea or argocd-server: those trust the pivot CA, and this is a different key. |
 | `infra-repo` | argocd | Argo CD's reader credentials |
 | `argocd-gitea-oauth`, `argocd-cli-gitea-oauth` | argocd | The OAuth clients for Argo CD SSO ([#213](https://github.com/hyperspike/pivot/issues/213)) |
 | `argocd-webhook`, and `webhook.gogs.secret` in `argocd-secret` | pivot, argocd | The webhook from Gitea. Anyone with it can make Argo CD refresh early. That's only a refresh: Argo CD still syncs only signed commits. |
@@ -85,4 +86,4 @@ None of them are committed to `infra`. For your own Secrets, see [Secrets](day-2
 - [#240](https://github.com/hyperspike/pivot/issues/240): optional OPA Gatekeeper policies and Argo CD notifications, as guardrails on what a merge can do and to report failed syncs.
 - [#241](https://github.com/hyperspike/pivot/issues/241): argocd-image-updater. It would add a second identity that writes to `infra`, so its credential has to be scoped to pull requests or protected file patterns.
 - [#236](https://github.com/hyperspike/pivot/issues/236): publicly trusted certificates (ACME) for the Gitea and Argo CD ingresses, keeping `pivot-ca` for traffic inside the cluster.
-- [#209](https://github.com/hyperspike/pivot/issues/209): the pivot CA will also issue mTLS certificates for argocd-agent in the multi-cluster design.
+- [#209](https://github.com/hyperspike/pivot/issues/209): argocd-agent's principal, with a server certificate from `argocd-agent-ca`, the CA crucible-operator issues the agents' certificates from.

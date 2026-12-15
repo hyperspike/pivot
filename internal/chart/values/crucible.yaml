@@ -1,0 +1,12 @@
+# Values for the crucible chart: crucible-operator on a hub.
+
+# The admin, editor and viewer ClusterRoles for crucible's kinds, so a
+# team can be given Seeds without the rest.
+rbac:
+  helpers:
+    enabled: true
+
+# crucible-operator issues each workload's argocd-agent a client
+# certificate from argocd/argocd-agent-ca, the intermediate CA pivot issues
+# from the pivot CA; that's its default --agent-ca-secret, so manager.args
+# keeps the chart's.

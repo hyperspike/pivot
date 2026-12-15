@@ -67,8 +67,9 @@ func tracked(app string) func(*unstructured.Unstructured) {
 
 func byPivot(o *unstructured.Unstructured) { o.SetManagedFields(pivotManaged) }
 
-func label(k, v string) func(*unstructured.Unstructured) {
-	return func(o *unstructured.Unstructured) { o.SetLabels(map[string]string{k: v}) }
+// release labels an object as part of the Helm release v.
+func release(v string) func(*unstructured.Unstructured) {
+	return func(o *unstructured.Unstructured) { o.SetLabels(map[string]string{instanceLabel: v}) }
 }
 
 func finalizers(f ...string) func(*unstructured.Unstructured) {
@@ -119,7 +120,7 @@ func TestPlanUninstall(t *testing.T) {
 		crd(repoRes),
 		crd(valkeyRes, tracked("valkey-operator")),
 		crd(clusterRes, tracked("cloudnative-pg")),
-		crd(certRes, byPivot, label(instanceLabel, "cert-manager")),
+		crd(certRes, byPivot, release("cert-manager")),
 		crd(issuerRes, tracked("cert-manager")),
 		crd(widgetRes, tracked("myapp")),
 
@@ -143,7 +144,7 @@ func TestPlanUninstall(t *testing.T) {
 		item(webhookRes, "", "cnpg-validating-webhook-configuration", tracked("cloudnative-pg")),
 		item(deployRes, "cnpg-system", "cnpg-cloudnative-pg", byPivot),
 		item(nsRes, "", "cnpg-system", byPivot),
-		item(roleRes, "", "cert-manager-controller", byPivot, label(instanceLabel, "cert-manager")),
+		item(roleRes, "", "cert-manager-controller", byPivot, release("cert-manager")),
 		item(certRes, "cert-manager", "pivot-ca", tracked("cert-manager")),
 		item(issuerRes, "", "pivot-ca", byPivot),
 		item(roleRes, "", "stray", byPivot),
@@ -440,6 +441,49 @@ func TestIsArgoFinalizer(t *testing.T) {
 	} {
 		if got := isArgoFinalizer(f); got != want {
 			t.Errorf("isArgoFinalizer(%q) = %v, want %v", f, got, want)
+		}
+	}
+}
+
+// On a hub, pivot uninstall leaves crucible and everything of its: its
+// Clusters are live clusters. That holds before Argo CD has tracked what
+// pivot applied, and for a hub Cluster any Application syncs.
+func TestPlanUninstallKeepsCrucible(t *testing.T) {
+	k := dryK8s(t)
+	crucibleCluster := res(crucibleGroup, "v1alpha1", "clusters", "Cluster", true)
+	seed := res(crucibleGroup, "v1alpha1", "seeds", "Seed", true)
+	plan := k.plan([]listed{
+		crd(appRes, tracked("argocd")),
+		// Applied by pivot run, not yet tracked by Argo CD.
+		crd(crucibleCluster, byPivot, release("crucible")),
+		crd(seed, tracked("crucible")),
+		item(nsRes, "", "crucible-system", byPivot),
+		item(roleRes, "", "crucible-manager-role", byPivot, release("crucible")),
+		item(deployRes, "crucible-system", "crucible-controller-manager", tracked("crucible"), byPivot),
+		// The hub's own Cluster, committed where pivot's init syncs it.
+		item(crucibleCluster, "crucible-system", "hub", tracked("init")),
+		item(seed, "crucible-system", "prod-a"),
+		item(appRes, "argocd", "crucible", finalizers("resources-finalizer.argocd.argoproj.io")),
+		item(appRes, "argocd", "init", byPivot),
+		// pivot's, so deleted.
+		item(certRes, "argocd", "argocd-agent-ca", byPivot),
+		item(nsRes, "", "argocd", byPivot),
+	}, nil)
+	if want := []string{"crucible"}; !reflect.DeepEqual(plan.Kept, want) {
+		t.Errorf("Kept = %v, want %v", plan.Kept, want)
+	}
+	if len(plan.UserApps) != 0 {
+		t.Errorf("UserApps = %v; crucible is kept, not a user's", plan.UserApps)
+	}
+	all := strings.Join(stages(plan), "\n")
+	for _, s := range []string{"crucible", "Cluster", "Seed", "seeds"} {
+		if strings.Contains(all, s) {
+			t.Errorf("plan deletes something of crucible's (%s):\n%s", s, all)
+		}
+	}
+	for _, s := range []string{"Application.argoproj.io argocd/init", "Namespace argocd", "argocd-agent-ca"} {
+		if !strings.Contains(all, s) {
+			t.Errorf("plan doesn't delete %s:\n%s", s, all)
 		}
 	}
 }

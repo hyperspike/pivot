@@ -98,6 +98,7 @@ var componentRepos = map[string]string{
 	chart.CloudNativePG:  "cloudnative-pg/cloudnative-pg",
 	chart.ValkeyOperator: "hyperspike/valkey-operator",
 	chart.ForgeOperator:  "hyperspike/forge-operator",
+	chart.Crucible:       "hyperspike/crucible",
 }
 
 // componentByName returns the component a name on the command line names:

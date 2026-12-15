@@ -69,6 +69,7 @@ func TestRepoState(t *testing.T) {
 func TestPrintPlan(t *testing.T) {
 	plan := &kubernetes.Teardown{
 		UserApps: []string{"myapp"},
+		Kept:     []string{"crucible"},
 		Stages: []kubernetes.Stage{
 			{Name: "Gitea", Objects: []kubernetes.Object{
 				{Group: "hyperspike.io", Kind: "Forge", Namespace: "pivot", Name: "gitea"},
@@ -83,6 +84,7 @@ func TestPrintPlan(t *testing.T) {
 	for _, want := range []string{
 		`context "kind-pivot"`,
 		"  myapp\n",
+		"Left running, with everything of theirs:\n  crucible\n",
 		"1. Gitea\n     Forge.hyperspike.io pivot/gitea\n",
 		"2. cert-manager\n     Namespace cert-manager\n",
 		"pv-1 (claim pivot/data)",

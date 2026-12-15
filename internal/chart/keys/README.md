@@ -9,7 +9,7 @@ every key in a file.
 | `argo-helm.asc` | `argo-cd` | `2B8F22F57260EFA67BE1C5824B11F800CD9D2252` | never | <https://argoproj.github.io/argo-helm/pgp_keys.asc>, linked from the [argo-helm README](https://github.com/argoproj/argo-helm#verifying-chart-provenance) and each chart's `artifacthub.io/signKey` annotation |
 | `cert-manager.asc` | `cert-manager` | `1020CF3C033D4F35BAE1C19E1226061C665DF13E` | never | <https://cert-manager.io/public-keys/cert-manager-keyring-2021-09-20-1020CF3C033D4F35BAE1C19E1226061C665DF13E.gpg> ([code signing docs](https://cert-manager.io/docs/installation/code-signing/)), armored with `gpg --armor --export` |
 | `cloudnative-pg.asc` | `cloudnative-pg` | `699875E68BBFC9800CBD86AEE3C68F93B50C5EC0` | 2034-02-20 | [`provenance.gpg`](https://github.com/cloudnative-pg/charts/blob/main/provenance.gpg) in cloudnative-pg/charts |
-| `hyperspike.asc` | `valkey-operator`, `forge-operator` | `55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A` | never | `KEYS` in [valkey-operator](https://github.com/hyperspike/valkey-operator/blob/main/KEYS) and [forge-operator](https://github.com/hyperspike/forge-operator/blob/main/KEYS) |
+| `hyperspike.asc` | `valkey-operator`, `forge-operator`, `crucible` | `55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A` | never | `KEYS` in [valkey-operator](https://github.com/hyperspike/valkey-operator/blob/main/KEYS), [forge-operator](https://github.com/hyperspike/forge-operator/blob/main/KEYS) and [crucible](https://github.com/hyperspike/crucible/blob/main/KEYS) |
 
 Check a file against its fingerprint with:
 

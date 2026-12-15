@@ -52,12 +52,8 @@ func ArgoServerCertificate() *unstructured.Unstructured {
 		KIND:       "Certificate",
 		METADATA:   map[string]interface{}{NAME: argoServerTLS, NAMESPACE: ARGOCD},
 		SPEC: map[string]interface{}{
-			"secretName": argoServerTLS,
-			"issuerRef": map[string]interface{}{
-				NAME:    CAName,
-				KIND:    kindClusterIssuer,
-				"group": certManagerGroup,
-			},
+			secretNameKey: argoServerTLS,
+			"issuerRef":   clusterIssuerRef(CAName),
 			"dnsNames": []interface{}{
 				"argocd-server",
 				"argocd-server." + ARGOCD,

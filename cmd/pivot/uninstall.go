@@ -101,6 +101,12 @@ func uninstall(cmd *cobra.Command) error {
 	} else {
 		printPlan(out, kubeContext, plan, repo)
 	}
+	if len(plan.Kept) > 0 && !force {
+		return fmt.Errorf("this cluster is a crucible hub. pivot uninstall leaves %s and its Clusters, "+
+			"NodePools and Seeds, but removes the Argo CD and cert-manager it relies on. Remove crucible first "+
+			"(see docs/teardown.md), or give --force to leave it running without them",
+			strings.Join(plan.Kept, ", "))
+	}
 	if len(plan.UserApps) > 0 && !force {
 		return fmt.Errorf("%d of Argo CD's Applications aren't pivot's: %s. "+
 			"Removing Argo CD leaves what they deployed unmanaged; move them first, or give --force",
@@ -176,6 +182,13 @@ func repoState(dir string) repo {
 // printPlan writes what pivot uninstall will delete.
 func printPlan(w io.Writer, kubeContext string, t *kubernetes.Teardown, r repo) {
 	printf(w, "pivot uninstall, context %q\n\n", kubeContext)
+	if len(t.Kept) > 0 {
+		printf(w, "Left running, with everything of theirs:\n")
+		for _, c := range t.Kept {
+			printf(w, "  %s\n", c)
+		}
+		printf(w, "\n")
+	}
 	if len(t.UserApps) > 0 {
 		printf(w, "Applications that aren't pivot's; what they deployed is left unmanaged:\n")
 		for _, a := range t.UserApps {

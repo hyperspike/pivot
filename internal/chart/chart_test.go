@@ -431,6 +431,7 @@ func TestDefaultPins(t *testing.T) {
 		"cloudnative-pg":  v.CNPG,
 		"valkey-operator": v.ValkeyOperator,
 		"forge-operator":  v.ForgeOperator,
+		"crucible":        v.Crucible,
 	}
 	sources, err := Sources()
 	if err != nil {

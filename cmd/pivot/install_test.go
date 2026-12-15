@@ -3,11 +3,16 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/spf13/viper"
+	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"hyperspike.io/pivot/internal/chart"
+	"hyperspike.io/pivot/internal/git"
 	"hyperspike.io/pivot/internal/kubernetes"
 )
 
@@ -96,5 +101,98 @@ func TestArgoValuesUpstream(t *testing.T) {
 	}
 	if gpg := data("argocd-gpg-keys-cm"); gpg[key.ID] != string(key.Public) {
 		t.Errorf("argocd-gpg-keys-cm = %v", gpg)
+	}
+}
+
+// A hub gets the argocd-agent CA in Argo CD's directory, and crucible in
+// its own, with its values and README row. A dry run has no chart to
+// render, so it only commits.
+func TestInstallCrucible(t *testing.T) {
+	ctx := context.Background()
+	log := zap.NewNop().Sugar()
+	dir := filepath.Join(t.TempDir(), "infra")
+	v := git.DefaultVersions
+	repo, err := git.CreateRepo(ctx, log, dir, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k8s, err := kubernetes.NewK8s(ctx, log, "", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := &installer{log: log, k8s: k8s, repo: repo, charts: map[string]*chart.Chart{}, dryRun: true}
+	argoValues, err := chart.Releases[chart.ArgoCD].Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := in.install(ctx, chart.ArgoCD, argoValues); err != nil {
+		t.Fatal(err)
+	}
+	if err := installCrucible(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if k := read("argocd/kustomization.yaml"); !strings.Contains(k, "argocd-agent-ca.yaml") {
+		t.Errorf("argocd/kustomization.yaml doesn't list the agent CA:\n%s", k)
+	}
+	if ca := read("argocd/argocd-agent-ca.yaml"); !strings.Contains(ca, "kind: Certificate") ||
+		!strings.Contains(ca, "isCA: true") || !strings.Contains(ca, "name: pivot-ca") {
+		t.Errorf("argocd-agent-ca.yaml isn't a CA issued by the pivot CA:\n%s", ca)
+	}
+	want, err := chart.Releases[chart.Crucible].Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read("crucible/values.yaml"); got != string(want) {
+		t.Errorf("crucible/values.yaml = %q, want pivot's values", got)
+	}
+	if k := read("crucible/kustomization.yaml"); !strings.Contains(k, "crucible-system") {
+		t.Errorf("crucible/kustomization.yaml isn't for crucible-system:\n%s", k)
+	}
+	if !strings.Contains(read("README.md"), "[crucible](https://github.com/hyperspike/crucible)") {
+		t.Error("README.md doesn't list crucible")
+	}
+}
+
+// Without --crucible, pivot neither pulls nor installs crucible.
+func TestCrucibleOptional(t *testing.T) {
+	v, err := git.Versions{}.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := componentVersions(v)[chart.Crucible]; ok {
+		t.Error("crucible is a component without --crucible")
+	}
+	pins, _ := pinnedCharts(v)
+	if _, ok := pins[chart.Crucible]; ok {
+		t.Error("crucible's chart is pulled without --crucible")
+	}
+	v.Crucible = git.DefaultVersions.Crucible
+	if pins, _ := pinnedCharts(v); pins[chart.Crucible] != chart.DefaultPins[chart.Crucible] {
+		t.Error("crucible's pinned chart isn't pulled with --crucible")
+	}
+}
+
+func TestCrucibleVersion(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("PIVOT_CRUCIBLE_VERSION", "v0.2.0")
+	if got := crucibleVersion(); got != "" {
+		t.Errorf("without --crucible: %q, want none", got)
+	}
+	viper.Set("PIVOT_CRUCIBLE", true)
+	if got := crucibleVersion(); got != "v0.2.0" {
+		t.Errorf("with --crucible-version: %q", got)
+	}
+	viper.Set("PIVOT_CRUCIBLE_VERSION", "")
+	if got := crucibleVersion(); got != git.DefaultVersions.Crucible {
+		t.Errorf("with --crucible: %q, want %s", got, git.DefaultVersions.Crucible)
 	}
 }

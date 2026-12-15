@@ -64,7 +64,7 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 	}
 	log.Infow("component versions", "argocd", v.ArgoCD, "cert-manager", v.CertManager,
 		"valkey-operator", v.ValkeyOperator, "cloudnative-pg", v.CNPG,
-		"forge-operator", v.ForgeOperator)
+		"forge-operator", v.ForgeOperator, "crucible", v.Crucible)
 	repo, err := git.PlainInitWithOptions(path, &git.PlainInitOptions{
 		Bare: false,
 		InitOptions: git.InitOptions{

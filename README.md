@@ -48,6 +48,8 @@ Flags:
       --argocd-version string            release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
       --cert-manager-version string      release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
       --cnpg-version string              release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.31.0")
+      --crucible[=true|false]            make this cluster a crucible hub: install crucible-operator and the argocd-agent CA [env PIVOT_CRUCIBLE]
+      --crucible-version string          release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.1.0")
   -d, --dry-run[=true|false]             generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]
       --forge-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.9.0")
   -h, --help[=true|false]                help for run
@@ -66,6 +68,8 @@ Global Flags:
 Gitea's database runs on [CloudNativePG](https://cloudnative-pg.io/): pivot sets `spec.postgres.provider: cnpg` on the `Forge`. Before [#249](https://github.com/hyperspike/pivot/issues/249) it used Zalando's postgres-operator, and `--postgres-operator-version` is now `--cnpg-version`. Existing installs keep working as they are; see [docs/upgrading.md](docs/upgrading.md#from-zalando-postgres-operator-to-cloudnativepg).
 
 `-k`/`--valkey` sets `spec.valkey` on the `Forge` pivot creates, so forge-operator gives this Gitea instance a [Valkey](https://github.com/hyperspike/valkey-operator) cache. It is off by default, which leaves Gitea with its built-in in-memory cache; turn it on when you want the cache in a dedicated Valkey instance rather than inside the Gitea pod. The valkey-operator itself is installed either way, so the flag only switches the cache on.
+
+`--crucible` makes the cluster a [crucible](https://github.com/hyperspike/crucible) hub, which bootstraps workload clusters on AWS, GCP, Azure and DigitalOcean. pivot then also installs crucible-operator, and issues `argocd/argocd-agent-ca`, an intermediate of the pivot CA that crucible-operator gives each workload cluster's argocd-agent a certificate from. It's off by default. Run it on a hub `crucible bootstrap` provisioned, which already runs crucible-operator; pivot takes it over and from then on Argo CD delivers it. See [Workflow](docs/workflow.md#provisioning-the-hub-209).
 
 ## How it works
 
@@ -178,6 +182,7 @@ Each pivot release installs fixed, tested versions of its components:
 | [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.5.0` | `--valkey-operator-version` |
 | [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.31.0` | `--cnpg-version` |
 | [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.9.0` | `--forge-operator-version` |
+| [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.1.0` | `--crucible-version` |
 
 So two runs of the same pivot release produce the same stack. Each component is installed from its Helm chart, and pivot carries the chart version, digest and signing key for each default ([#164](https://github.com/hyperspike/pivot/issues/164)), so a `--*-version` flag accepts only that release: any other, `latest` included, stops `pivot run` before it changes the cluster. Upgrading a component after bootstrap is a pull request that changes its chart's digest; see [Upgrading](docs/upgrading.md#upgrading-a-component).
 

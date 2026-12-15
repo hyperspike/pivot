@@ -161,6 +161,11 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to install "+name, "error", err)
 			}
 		}
+		if r.Versions.Crucible != "" {
+			if err := installCrucible(ctx, in); err != nil {
+				log.Fatalw("failed to install crucible", "error", err)
+			}
+		}
 		if err := k8s.CreateNamespace(k8s.Namespace()); err != nil {
 			log.Fatalw("failed to create namespace", "error", err)
 		}
@@ -509,7 +514,20 @@ func versionsFromFlags() git.Versions {
 		ValkeyOperator: viper.GetString("PIVOT_VALKEY_OPERATOR_VERSION"),
 		CNPG:           viper.GetString("PIVOT_CNPG_VERSION"),
 		ForgeOperator:  viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
+		Crucible:       crucibleVersion(),
 	}
+}
+
+// crucibleVersion is the crucible release to install: none without
+// --crucible.
+func crucibleVersion() string {
+	if !viper.GetBool("PIVOT_CRUCIBLE") {
+		return ""
+	}
+	if v := viper.GetString("PIVOT_CRUCIBLE_VERSION"); v != "" {
+		return v
+	}
+	return git.DefaultVersions.Crucible
 }
 
 // readPassword reads the Gitea admin password from path ("-" for stdin),
@@ -605,12 +623,18 @@ func init() {
 	if err := viper.BindPFlag("PIVOT_VALKEY", runCmd.Flags().Lookup("valkey")); err != nil {
 		panic(err)
 	}
+	runCmd.Flags().Bool("crucible", false,
+		"make this cluster a crucible hub: install crucible-operator and the argocd-agent CA [env PIVOT_CRUCIBLE]")
+	if err := viper.BindPFlag("PIVOT_CRUCIBLE", runCmd.Flags().Lookup("crucible")); err != nil {
+		panic(err)
+	}
 	for _, f := range []struct{ flag, env, def string }{
 		{"argocd-version", "PIVOT_ARGOCD_VERSION", git.DefaultVersions.ArgoCD},
 		{"cert-manager-version", "PIVOT_CERT_MANAGER_VERSION", git.DefaultVersions.CertManager},
 		{"valkey-operator-version", "PIVOT_VALKEY_OPERATOR_VERSION", git.DefaultVersions.ValkeyOperator},
 		{"cnpg-version", "PIVOT_CNPG_VERSION", git.DefaultVersions.CNPG},
 		{"forge-operator-version", "PIVOT_FORGE_OPERATOR_VERSION", git.DefaultVersions.ForgeOperator},
+		{"crucible-version", "PIVOT_CRUCIBLE_VERSION", git.DefaultVersions.Crucible},
 	} {
 		runCmd.Flags().String(f.flag, f.def,
 			"release tag to install; it must be one pivot pins a chart for [env "+f.env+"]")
