@@ -47,7 +47,7 @@ Flags:
       --argocd-host string               host Argo CD is served at, for SSO through Gitea [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
       --argocd-version string            release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
       --cert-manager-version string      release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
-      --cnpg-version string              release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.30.2")
+      --cnpg-version string              release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.31.0")
   -d, --dry-run[=true|false]             generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]
       --forge-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.8.0")
   -h, --help[=true|false]                help for run
@@ -176,7 +176,7 @@ Each pivot release installs fixed, tested versions of its components:
 | [Argo CD](https://github.com/argoproj/argo-cd) | `v3.6.4` | `--argocd-version` |
 | [cert-manager](https://github.com/cert-manager/cert-manager) | `v1.21.3` | `--cert-manager-version` |
 | [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.5.0` | `--valkey-operator-version` |
-| [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.30.2` | `--cnpg-version` |
+| [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.31.0` | `--cnpg-version` |
 | [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.8.0` | `--forge-operator-version` |
 
 So two runs of the same pivot release produce the same stack. Each component is installed from its Helm chart, and pivot carries the chart version, digest and signing key for each default ([#164](https://github.com/hyperspike/pivot/issues/164)), so a `--*-version` flag accepts only that release: any other, `latest` included, stops `pivot run` before it changes the cluster. Upgrading a component after bootstrap is a pull request that changes its chart's digest; see [Upgrading](docs/upgrading.md#upgrading-a-component).

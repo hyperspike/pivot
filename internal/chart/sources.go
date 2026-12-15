@@ -80,9 +80,9 @@ var DefaultPins = map[string]Pin{
 		Digest:     "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17",
 	},
 	CloudNativePG: {
-		Version:    "0.29.2",
-		AppVersion: "1.30.2",
-		Digest:     "sha256:9df3f074ecaa8af10277ad155899470618ea9a565d7c7c48187bdc7887655960",
+		Version:    "0.30.0",
+		AppVersion: "1.31.0",
+		Digest:     "sha256:993da831f6ef8dd38b8d22da88a4c21fc4d5a520c02a1ceee4cde4f593e77c3c",
 	},
 	ValkeyOperator: {
 		Version:    "0.5.0",
