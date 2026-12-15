@@ -99,14 +99,10 @@ var DefaultPins = map[string]Pin{
 		AppVersion: "v0.9.0",
 		Digest:     "sha256:56b0849496b555ae83a0d4f7c7bbac76cd6c62150f4aa3a90b512daaff315a5b",
 	},
-	// TODO(crucible v0.1.0): the sha256 of crucible-0.1.0.tgz, from the
-	// release's assets or its publish-chart job summary (not the OCI
-	// manifest digest helm push prints). Until crucible is released there
-	// is no chart to pin, and TestDefaultPins fails on purpose.
 	Crucible: {
 		Version:    "0.1.0",
 		AppVersion: "v0.1.0",
-		Digest:     "sha256:pending-crucible-v0.1.0",
+		Digest:     "sha256:f74b9b544e387420af3a9d15db5862e78a552201d6cdb321b4ffdb9ea000eb23",
 	},
 }
 
