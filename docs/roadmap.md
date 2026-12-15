@@ -23,9 +23,7 @@ These issues ask for documentation. Each now has a page, and the issue stays ope
 | Issue | Page | Still open |
 |---|---|---|
 | [#225](https://github.com/hyperspike/pivot/issues/225) Real prerequisites | [Prerequisites](prerequisites.md) | A summary in the README; a minimum Kubernetes version |
-| [#226](https://github.com/hyperspike/pivot/issues/226) What `--dry-run` does | [Prerequisites](prerequisites.md#what---dry-run-does) | A clearer help string |
 | [#227](https://github.com/hyperspike/pivot/issues/227) Push access is cluster-admin | [Security model](security-model.md#who-can-change-the-cluster) | — |
-| [#223](https://github.com/hyperspike/pivot/issues/223) Sync policy | [Day 2](day-2.md#sync-policy) | Whether to turn on self-heal or prune |
 | [#230](https://github.com/hyperspike/pivot/issues/230) Poll delay | [Day 2](day-2.md#when-changes-are-applied) | A Gitea webhook to Argo CD |
 | [#233](https://github.com/hyperspike/pivot/issues/233) Adding apps | [Day 2](day-2.md#adding-an-app) | `pivot app add`; a separate AppProject for workloads |
 | [#228](https://github.com/hyperspike/pivot/issues/228) Secrets | [Day 2](day-2.md#secrets) | An optional secrets component |

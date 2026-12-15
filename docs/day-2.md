@@ -54,7 +54,8 @@ Every Application pivot creates, `init` and the ones the `init` and `charts` App
 
 ```yaml
 syncPolicy:
-  automated: {}
+  automated:
+    selfHeal: true
   syncOptions:
     - ServerSideApply=true
 ```
@@ -63,11 +64,13 @@ That means:
 
 - **Automated sync.** A new signed commit on `main` is applied without a manual sync.
 - **No prune.** If you delete a file or object from `infra`, its object stays in the cluster. Delete it with `kubectl` too, or from the Argo CD UI, where it shows as needing pruning.
-- **No self-heal.** Changes made with `kubectl` aren't reverted. The Application shows as `OutOfSync` until the next commit is synced or you sync it by hand.
+- **Self-heal.** A change made with `kubectl` to an object Argo CD manages is reverted within seconds. To change it, change it in git. Objects Argo CD doesn't manage, and fields the manifests don't set (such as a webhook's `caBundle` injected by cert-manager), are left alone. To make a temporary change by hand, turn off self-heal on that Application first: patching the Application doesn't last, since its ApplicationSet regenerates it, so change the ApplicationSet's template in `init/init.yaml` through a pull request.
 - **Server-side apply.** Argo CD applies with server-side apply, like `pivot run` does, so objects carry no `last-applied-configuration` annotation and CRDs over its 256 KiB limit still sync. Repos bootstrapped before this was turned on need it added by hand: see [Syncing with server-side apply](upgrading.md#syncing-with-server-side-apply).
 - **Removing an ApplicationSet element deletes its Application, but not its objects.** pivot's Applications have no `resources-finalizer`, so the objects stay in the cluster.
 
-Whether to turn on `selfHeal` or `prune` by default is still open in #223. Prune is risky when Argo CD manages itself and Gitea. To turn either on yourself, set it in the ApplicationSet templates' `syncPolicy.automated` in `init/init.yaml`. To protect a single object from pruning, annotate it with `argocd.argoproj.io/sync-options: Prune=false`.
+Prune stays off by default because Argo CD manages itself and Gitea: a commit that dropped their manifests would delete the repo and the controller that could put it back. To turn it on for your own apps, set `prune: true` in their Application's `syncPolicy.automated`. To protect a single object from pruning, annotate it with `argocd.argoproj.io/sync-options: Prune=false`.
+
+Repos bootstrapped before self-heal was turned on don't have it. To add it, set `selfHeal: true` under `automated` in both places in `init/init.yaml` that [Syncing with server-side apply](upgrading.md#syncing-with-server-side-apply) lists, and merge it through a pull request. Check first that every Application is `Synced`: self-heal reverts any drift that's already there.
 
 ## Adding an app
 
@@ -133,7 +136,7 @@ Until there is one, the options are:
 
 | Approach | How | Trade-offs |
 |---|---|---|
-| Create Secrets by hand | `kubectl create secret ...` outside git | Simple. Argo CD neither manages nor reverts them (no prune, no self-heal), but they aren't in git, so a rebuild has to recreate them. |
+| Create Secrets by hand | `kubectl create secret ...` outside git | Simple. Argo CD doesn't manage them, so self-heal leaves them alone, but they aren't in git, so a rebuild has to recreate them. |
 | [Sealed Secrets](https://github.com/bitnami-labs/sealed-secrets) | Add the controller as a component directory (see [Adding an app](#adding-an-app)), and commit `SealedSecret`s | Fits pivot's model best: the encrypted objects live in git. The controller's key is a new secret to back up. |
 | [SOPS](https://github.com/getsops/sops) with KSOPS | Commit encrypted files that a kustomize plugin decrypts | Needs a plugin in Argo CD's repo-server, which changes `argocd/`. |
 | [External Secrets Operator](https://external-secrets.io/) | Commit `ExternalSecret`s that point at an outside store | Needs an outside secret store (Vault, a cloud KMS, and so on). |

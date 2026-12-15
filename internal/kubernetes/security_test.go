@@ -197,6 +197,27 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 	}
 }
 
+// checkSyncPolicy checks that obj, an Application or an ApplicationSet's
+// template, syncs server-side with self-heal and without prune.
+func checkSyncPolicy(t *testing.T, obj *unstructured.Unstructured) {
+	t.Helper()
+	policy, _, _ := unstructured.NestedMap(obj.Object, SPEC, "syncPolicy")
+	if policy == nil {
+		policy, _, _ = unstructured.NestedMap(obj.Object, SPEC, "template", SPEC, "syncPolicy")
+	}
+	opts, _, _ := unstructured.NestedStringSlice(policy, "syncOptions")
+	if len(opts) != 1 || opts[0] != "ServerSideApply=true" {
+		t.Errorf("%s/%s syncOptions = %v, want [ServerSideApply=true]", obj.GetKind(), obj.GetName(), opts)
+	}
+	automated, _, _ := unstructured.NestedMap(policy, "automated")
+	if heal, _ := automated["selfHeal"].(bool); !heal {
+		t.Errorf("%s/%s automated = %v, want selfHeal", obj.GetKind(), obj.GetName(), automated)
+	}
+	if prune, _ := automated["prune"].(bool); prune {
+		t.Errorf("%s/%s automated = %v, want no prune", obj.GetKind(), obj.GetName(), automated)
+	}
+}
+
 func TestCreateArgoInitScopesProject(t *testing.T) {
 	k := dryK8s(t)
 	k.record(&unstructured.Unstructured{Object: map[string]interface{}{
@@ -239,14 +260,7 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 		}
 	}
 	for _, obj := range k.list[ARGOCD][1:] {
-		policy, _, _ := unstructured.NestedMap(obj.Object, SPEC, "syncPolicy")
-		if policy == nil {
-			policy, _, _ = unstructured.NestedMap(obj.Object, SPEC, "template", SPEC, "syncPolicy")
-		}
-		opts, _, _ := unstructured.NestedStringSlice(policy, "syncOptions")
-		if len(opts) != 1 || opts[0] != "ServerSideApply=true" {
-			t.Errorf("%s/%s syncOptions = %v, want [ServerSideApply=true]", obj.GetKind(), obj.GetName(), opts)
-		}
+		checkSyncPolicy(t, obj)
 	}
 	dirs, _ := goyaml.Marshal(k.list[ARGOCD][2].Object)
 	if !strings.Contains(string(dirs), "path: gitea") || strings.Contains(string(dirs), "path: cloudnative-pg") {

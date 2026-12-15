@@ -33,7 +33,12 @@ Use "pivot [command] --help" for more information about a command.
 
 ```bash
 $ pivot run --help
-start pivoting
+run bootstraps the cluster once: it installs Gitea, Argo CD and the
+operators, commits the infra repo and pushes it to Gitea, and leaves the
+cluster to Argo CD.
+
+--dry-run still makes infra/, pulls and renders the charts, and commits;
+it skips only the cluster and the pushes. Delete infra/ before a real run.
 
 Usage:
   pivot run [flags]
@@ -43,7 +48,7 @@ Flags:
       --argocd-version string            release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
       --cert-manager-version string      release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
       --cnpg-version string              release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.30.2")
-  -d, --dry-run[=true|false]             dry run
+  -d, --dry-run[=true|false]             generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]
       --forge-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.8.0")
   -h, --help[=true|false]                help for run
   -n, --namespace string                 namespace for Gitea and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")

@@ -667,7 +667,10 @@ func (k *K8s) chartApps(charts []ChartApp) *unstructured.Unstructured {
 }
 
 // syncPolicy is the sync policy of every Application pivot creates:
-// automated sync, without prune or self-heal (#223), applied server-side.
+// automated sync with self-heal, so changes made outside git are reverted,
+// but without prune (#223), applied server-side. Prune stays off because
+// Argo CD manages itself and Gitea: a bad commit that drops their
+// manifests would delete the repo and the controller that could restore it.
 // Client-side apply stores the whole object in the
 // kubectl.kubernetes.io/last-applied-configuration annotation, which is
 // capped at 256 KiB, so large CRDs (Argo CD's ApplicationSet, CloudNativePG's
@@ -675,7 +678,7 @@ func (k *K8s) chartApps(charts []ChartApp) *unstructured.Unstructured {
 // applies everything server-side, so this also keeps one apply mode.
 func syncPolicy() map[string]interface{} {
 	return map[string]interface{}{
-		"automated":   map[string]interface{}{},
+		"automated":   map[string]interface{}{"selfHeal": true},
 		"syncOptions": []interface{}{"ServerSideApply=true"},
 	}
 }
