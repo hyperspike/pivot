@@ -60,7 +60,13 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 			}
 			argo := previewArgoSettings(flagOrEnv(cmd, "argocd-host", envOf["argocd-host"]),
 				flagOrEnv(cmd, "remote", envOf["remote"]), namespace)
-			checks = append(checks, checkCharts(ctx, log, k8s, versionsFromFlags(), argo)...)
+			versions := versionsFromFlags()
+			// PIVOT_CRUCIBLE is read like pivot run's other settings;
+			// --crucible is pivot check's own.
+			if hub, _ := cmd.Flags().GetBool("crucible"); hub && versions.Crucible == "" {
+				versions.Crucible = git.DefaultVersions.Crucible
+			}
+			checks = append(checks, checkCharts(ctx, log, k8s, versions, argo)...)
 		} else {
 			if k8s != nil {
 				checks = append(checks, k8s.Health()...)
@@ -383,4 +389,6 @@ func init() {
 	checkCmd.Flags().StringP("remote", "r", "git.local.net", "--remote passed to pivot run [env PIVOT_REMOTE]")
 	checkCmd.Flags().String("argocd-host", "argocd.local.net",
 		"--argocd-host passed to pivot run [env PIVOT_ARGOCD_HOST]")
+	checkCmd.Flags().Bool("crucible", false,
+		"--crucible passed to pivot run: check crucible's chart too [env PIVOT_CRUCIBLE]")
 }

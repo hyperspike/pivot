@@ -76,15 +76,15 @@ git push local update-configuration
 
 See [Day 2](day-2.md) for details, including how to add an app and when Argo CD picks up a merge.
 
-## Planned: provisioning the hub ([#209](https://github.com/hyperspike/pivot/issues/209))
+## Provisioning the hub ([#209](https://github.com/hyperspike/pivot/issues/209))
 
-This part isn't built yet. A separate bootstrap tool will provision the hub cluster from outside, since no cluster exists yet to run anything in. Then:
+[crucible](https://github.com/hyperspike/crucible) provisions the hub from outside, since no cluster exists yet to run anything in. Then:
 
-1. It runs `pivot run` against the new cluster (steps 1–8 above).
-2. It imports the hub's own cluster definition into the `infra` repo.
-3. ArgoCD on the hub manages the hub from git, like every other component.
+1. You run `pivot run --crucible` against the new cluster (steps 1–8 above). `--crucible` also installs crucible-operator from its signed chart, taking over the copy `crucible bootstrap` installed, and issues the argocd-agent CA, `argocd/argocd-agent-ca`, from the pivot CA.
+2. You commit the hub's own cluster definition into the `infra` repo.
+3. Argo CD on the hub manages the hub from git, like every other component, and crucible-operator reconciles the hub's cloud resources with the hub's own identity.
 
-The bootstrap tool isn't needed again after that.
+crucible's CLI isn't needed again after that. See crucible's [hub bootstrap](https://github.com/hyperspike/crucible/blob/main/docs/hub-bootstrap.md).
 
 ## Planned: multi-cluster ([#209](https://github.com/hyperspike/pivot/issues/209))
 
@@ -95,7 +95,7 @@ The bootstrap tool isn't needed again after that.
 This part isn't built yet. The hub from the section above becomes the control plane for workload clusters (spokes), using [argocd-agent](https://github.com/argoproj-labs/argocd-agent):
 
 - **Pull-based.** Each spoke runs an argocd-agent *agent* that dials out to the *principal* on the hub over gRPC with mTLS. The hub needs no inbound access to spokes and holds no credentials for them.
-- **The pivot CA from #210 issues the mTLS certificates** for the principal and each agent.
+- **The mTLS certificates come from the argocd-agent CA**, an intermediate of the pivot CA from #210 that `pivot run --crucible` issues. crucible-operator holds its key, not the pivot CA's, and gives each workload's agent its certificate when it bootstraps the cluster. The principal isn't installed yet.
 - **Each spoke reconciles locally** with its own Argo CD application-controller. Karpenter manages nodes where the provider supports it.
 - **The hub keeps managing itself.** By default, argocd-agent's control plane doesn't reconcile Applications at all, including its own, so the hub also runs an application-controller. Upstream calls this the [hybrid architecture](https://github.com/argoproj-labs/argocd-agent/blob/main/docs/user-guide/managed-agent/hybrid-architecture.md).
 - **There are two kinds of workload cluster:**
@@ -105,7 +105,6 @@ This part isn't built yet. The hub from the section above becomes the control pl
 Still open (tracked in #209):
 
 - Agent mode: *managed* (Applications created on the hub) or *autonomous* (Applications come from git on the spoke, and the hub only observes).
-- How workload clusters are provisioned: by the hub's ArgoCD from `infra`, or outside and then imported like the hub.
 - Where the kine datastore for self-managed spokes lives: an independent database, or one hosted on the hub.
 - In autonomous mode, which git spokes pull from.
 

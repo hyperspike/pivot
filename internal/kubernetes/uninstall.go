@@ -68,6 +68,21 @@ func (k *K8s) components() []component {
 	}
 }
 
+// keptComponents are what pivot run installs but pivot uninstall leaves:
+// crucible-operator and its kinds. On a hub, its Clusters, NodePools and
+// Networks are live clusters, and deleting one whose deletionPolicy is
+// Delete deletes the cluster; its Seeds are how workload clusters were
+// bootstrapped. Removing crucible is a decision about those clusters, so
+// it's left to whoever owns them.
+func keptComponents() []component {
+	r := chart.Releases[chart.Crucible]
+	return []component{{name: r.Name, apps: []string{r.Name}, namespaces: []string{r.Namespace},
+		crdGroups: []string{crucibleGroup}}}
+}
+
+// crucibleGroup is the API group of crucible's kinds.
+const crucibleGroup = "crucible.hyperspike.io"
+
 // forgeGroup is the API group of forge-operator's and valkey-operator's
 // custom resources.
 const forgeGroup = "hyperspike.io"
@@ -126,6 +141,9 @@ type Teardown struct {
 	// Skipped are the API resources that couldn't be read, so their
 	// objects weren't looked for.
 	Skipped []string `json:"skipped,omitempty"`
+	// Kept are the components pivot installed that pivot uninstall
+	// leaves running, with their objects: crucible, on a hub.
+	Kept []string `json:"kept,omitempty"`
 }
 
 // Empty reports whether there's nothing to delete.
@@ -181,16 +199,25 @@ func (k *K8s) listAll(resources []apiResource) (out []listed, skipped []string) 
 	return out, skipped
 }
 
-// classifier says which component an object is pivot's for.
+// classifier says which component an object is pivot's for, and which
+// it's kept for.
 type classifier struct {
+	byApp       map[string]string
+	byNamespace map[string]string
+	byCRDGroup  map[string]string
+	kept        componentIndex
+}
+
+// componentIndex finds a component by its Applications, namespaces and CRD groups.
+type componentIndex struct {
 	byApp       map[string]string
 	byNamespace map[string]string
 	byCRDGroup  map[string]string
 }
 
-func (k *K8s) classifier() classifier {
-	c := classifier{byApp: map[string]string{}, byNamespace: map[string]string{}, byCRDGroup: map[string]string{}}
-	for _, comp := range k.components() {
+func newComponentIndex(comps []component) componentIndex {
+	c := componentIndex{byApp: map[string]string{}, byNamespace: map[string]string{}, byCRDGroup: map[string]string{}}
+	for _, comp := range comps {
 		for _, a := range comp.apps {
 			c.byApp[a] = comp.name
 		}
@@ -206,12 +233,59 @@ func (k *K8s) classifier() classifier {
 	return c
 }
 
+func (k *K8s) classifier() classifier {
+	c := newComponentIndex(k.components())
+	return classifier{byApp: c.byApp, byNamespace: c.byNamespace, byCRDGroup: c.byCRDGroup,
+		kept: newComponentIndex(keptComponents())}
+}
+
+// keptBy returns the kept component o is part of, or "". Its kinds come
+// first: a hub's own Cluster may be synced by any Application, pivot's
+// init among them, and must stay whichever it is. Then whatever its
+// Application, namespace or Helm release says, whether or not Argo CD
+// has taken it over yet.
+func (c classifier) keptBy(o *unstructured.Unstructured) string {
+	if comp, ok := c.kept.byCRDGroup[o.GroupVersionKind().Group]; ok {
+		return comp
+	}
+	if isCRD(o) {
+		group, _, _ := unstructured.NestedString(o.Object, SPEC, "group")
+		if comp, ok := c.kept.byCRDGroup[group]; ok {
+			return comp
+		}
+	}
+	if app, _, ok := strings.Cut(o.GetAnnotations()[trackingAnnotation], ":"); ok {
+		if comp, ok := c.kept.byApp[app]; ok {
+			return comp
+		}
+	}
+	if o.GroupVersionKind().GroupKind() == (schema.GroupKind{Group: argoGroup, Kind: "Application"}) {
+		if comp, ok := c.kept.byApp[o.GetName()]; ok {
+			return comp
+		}
+	}
+	ns := o.GetNamespace()
+	if o.GetKind() == kindNamespace && o.GroupVersionKind().Group == "" {
+		ns = o.GetName()
+	}
+	if comp, ok := c.kept.byNamespace[ns]; ok && managedByPivot(o) {
+		return comp
+	}
+	if comp, ok := c.kept.byApp[o.GetLabels()[instanceLabel]]; ok && managedByPivot(o) {
+		return comp
+	}
+	return ""
+}
+
 // component returns the component o belongs to, otherObjects for one pivot
 // created that belongs to none, or "" for one that isn't pivot's. An object
 // an Application tracks is that Application's component's, or nobody's if
 // the Application isn't pivot's. Otherwise it's pivot's if pivot applied
 // or created it, and its namespace, or its Helm release, says whose.
 func (c classifier) component(o *unstructured.Unstructured) string {
+	if c.keptBy(o) != "" {
+		return ""
+	}
 	if app, _, ok := strings.Cut(o.GetAnnotations()[trackingAnnotation], ":"); ok && app != "" {
 		return c.byApp[app]
 	}
@@ -326,7 +400,12 @@ func (k *K8s) plan(objs []listed, skipped []string) *Teardown {
 	custom := map[string][]listed{}
 	own := map[string][]Object{}
 	var apps []string
+	kept := map[string]bool{}
 	for _, l := range objs {
+		if comp := c.keptBy(l.obj); comp != "" {
+			kept[comp] = true
+			continue
+		}
 		if isCRD(l.obj) {
 			continue
 		}
@@ -344,6 +423,10 @@ func (k *K8s) plan(objs []listed, skipped []string) *Teardown {
 	}
 
 	t := &Teardown{Skipped: skipped}
+	for comp := range kept {
+		t.Kept = append(t.Kept, comp)
+	}
+	sort.Strings(t.Kept)
 	pivotApps := k.pivotAppNames()
 	for _, a := range apps {
 		if !pivotApps[a] {

@@ -23,6 +23,9 @@ type Versions struct {
 	ValkeyOperator string
 	CNPG           string
 	ForgeOperator  string
+	// Crucible is crucible-operator's release. It's optional: empty means
+	// pivot doesn't install it, so Resolve leaves it empty.
+	Crucible string
 }
 
 // DefaultVersions are the releases this version of pivot installs and was
@@ -34,30 +37,38 @@ var DefaultVersions = Versions{
 	ValkeyOperator: "v0.5.0",
 	CNPG:           "v1.31.0",
 	ForgeOperator:  "v0.9.0",
+	Crucible:       "v0.1.0",
 }
 
-// component is one entry of Versions, with the GitHub repo it is released from.
+// component is one entry of Versions, with the GitHub repo it is released
+// from. An optional one is installed only when its version is set.
 type component struct {
-	name    string
-	repo    string
-	version *string
+	name     string
+	repo     string
+	version  *string
+	optional bool
 }
 
 func (v *Versions) components() []component {
 	return []component{
-		{"Argo CD", "argoproj/argo-cd", &v.ArgoCD},
-		{"cert-manager", "cert-manager/cert-manager", &v.CertManager},
-		{"valkey-operator", "hyperspike/valkey-operator", &v.ValkeyOperator},
-		{"cloudnative-pg", "cloudnative-pg/cloudnative-pg", &v.CNPG},
-		{"forge-operator", "hyperspike/forge-operator", &v.ForgeOperator},
+		{"Argo CD", "argoproj/argo-cd", &v.ArgoCD, false},
+		{"cert-manager", "cert-manager/cert-manager", &v.CertManager, false},
+		{"valkey-operator", "hyperspike/valkey-operator", &v.ValkeyOperator, false},
+		{"cloudnative-pg", "cloudnative-pg/cloudnative-pg", &v.CNPG, false},
+		{"forge-operator", "hyperspike/forge-operator", &v.ForgeOperator, false},
+		{"crucible", "hyperspike/crucible", &v.Crucible, true},
 	}
 }
 
 // Resolve fills in empty versions from DefaultVersions and replaces Latest
-// with the newest GitHub release. It returns the resolved copy.
+// with the newest GitHub release. An optional component left empty stays
+// empty: it isn't installed. It returns the resolved copy.
 func (v Versions) Resolve() (Versions, error) {
 	defaults := DefaultVersions.components()
 	for i, c := range v.components() {
+		if c.optional && *c.version == "" {
+			continue
+		}
 		switch *c.version {
 		case "":
 			*c.version = *defaults[i].version
@@ -90,6 +101,9 @@ func (v Versions) Markdown() string {
 	var b strings.Builder
 	b.WriteString("| Component | Version |\n|---|---|\n")
 	for _, c := range v.components() {
+		if *c.version == "" {
+			continue
+		}
 		fmt.Fprintf(&b, "| [%s](https://github.com/%s) | [%s](https://github.com/%s/releases/tag/%s) |\n",
 			c.name, c.repo, *c.version, c.repo, *c.version)
 	}

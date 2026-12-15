@@ -22,15 +22,19 @@ import (
 )
 
 // componentVersions are v's releases, by the name the chart package calls
-// each component.
+// each component. crucible is there only if v installs it.
 func componentVersions(v git.Versions) map[string]string {
-	return map[string]string{
+	out := map[string]string{
 		chart.ArgoCD:         v.ArgoCD,
 		chart.CertManager:    v.CertManager,
 		chart.CloudNativePG:  v.CNPG,
 		chart.ValkeyOperator: v.ValkeyOperator,
 		chart.ForgeOperator:  v.ForgeOperator,
 	}
+	if v.Crucible != "" {
+		out[chart.Crucible] = v.Crucible
+	}
+	return out
 }
 
 // sameRelease reports whether a release tag and a chart's appVersion name

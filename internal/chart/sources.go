@@ -22,6 +22,9 @@ const (
 	CloudNativePG  = "cloudnative-pg"
 	ValkeyOperator = "valkey-operator"
 	ForgeOperator  = "forge-operator"
+	// Crucible is crucible-operator, which a hub runs to bootstrap
+	// workload clusters. pivot installs it only with --crucible.
+	Crucible = "crucible"
 )
 
 // source is a Source before its keys are loaded.
@@ -42,6 +45,8 @@ var sources = map[string]source{
 	ValkeyOperator: {ValkeyOperator, "ghcr.io/hyperspike/charts/valkey-operator",
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
 	ForgeOperator: {ForgeOperator, "ghcr.io/hyperspike/charts/forge-operator",
+		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
+	Crucible: {Crucible, "ghcr.io/hyperspike/charts/crucible",
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
 }
 
@@ -93,6 +98,11 @@ var DefaultPins = map[string]Pin{
 		Version:    "0.9.0",
 		AppVersion: "v0.9.0",
 		Digest:     "sha256:56b0849496b555ae83a0d4f7c7bbac76cd6c62150f4aa3a90b512daaff315a5b",
+	},
+	Crucible: {
+		Version:    "0.1.0",
+		AppVersion: "v0.1.0",
+		Digest:     "sha256:f74b9b544e387420af3a9d15db5862e78a552201d6cdb321b4ffdb9ea000eb23",
 	},
 }
 

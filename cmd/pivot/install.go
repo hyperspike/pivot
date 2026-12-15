@@ -64,6 +64,29 @@ func (in *installer) install(ctx context.Context, name string, values []byte) er
 	return in.k8s.ApplyRelease(r.Namespace, ns, m.PreInstall, m.Objects, m.PostInstall)
 }
 
+// installCrucible makes the cluster a crucible hub: the argocd-agent CA,
+// an intermediate of the pivot CA committed with Argo CD's directory, then
+// crucible-operator, which issues each workload's agent a certificate
+// from it. Argo CD, cert-manager and the pivot CA must be installed.
+func installCrucible(ctx context.Context, in *installer) error {
+	if err := in.k8s.CreateAgentCA(); err != nil {
+		return fmt.Errorf("issuing the argocd-agent CA: %w", err)
+	}
+	ca, err := in.k8s.AgentCAYAML()
+	if err != nil {
+		return err
+	}
+	argo := chart.Releases[chart.ArgoCD].Name
+	if err := in.repo.AddToKustomization(argo, kubernetes.AgentCAName+".yaml", "resources", ca); err != nil {
+		return fmt.Errorf("adding the argocd-agent CA to the repo: %w", err)
+	}
+	values, err := chart.Releases[chart.Crucible].Values()
+	if err != nil {
+		return err
+	}
+	return in.install(ctx, chart.Crucible, values)
+}
+
 // argoValues are the values Argo CD is installed with: pivot's, and the
 // settings it generates for the cluster.
 func argoValues(s kubernetes.ArgoSettings) ([]byte, error) {

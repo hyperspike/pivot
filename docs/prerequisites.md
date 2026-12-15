@@ -25,7 +25,7 @@
 
 ## Checking first
 
-`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote` and `--argocd-host` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
+`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote`, `--argocd-host` and `--crucible` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
 
 | Check | Fails or warns when |
 |---|---|

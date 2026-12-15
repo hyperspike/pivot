@@ -40,7 +40,7 @@ If a stage doesn't finish in time, `pivot uninstall` stops, names the object and
 |---|---|
 | `--dry-run`, `-d` | Print what would be deleted, and stop. `-f json` prints it as JSON. |
 | `--yes`, `-y` | Don't ask. Without it, `pivot uninstall` needs a terminal to ask on. |
-| `--force` | Uninstall even when Argo CD manages Applications that aren't pivot's. Without it, `pivot uninstall` lists them and stops. With it, their Applications are removed without deleting what they deployed, which stays in the cluster, unmanaged. |
+| `--force` | Uninstall even when Argo CD manages Applications that aren't pivot's, or the cluster is a crucible hub. Without it, `pivot uninstall` lists them and stops. With it, their Applications are removed without deleting what they deployed, which stays in the cluster, unmanaged. |
 | `--remove-repo` | Remove `infra/` too, once the cluster is clean. It's refused, before anything is deleted, if `infra/` has commits Gitea doesn't. |
 | `--namespace`, `-n` | The `--namespace` you gave `pivot run`, if you changed it. |
 
@@ -48,6 +48,7 @@ If a stage doesn't finish in time, `pivot uninstall` stops, names the object and
 
 - **`infra/`**, unless you give `--remove-repo`. Once Gitea is gone, it's the only copy of the repo. `pivot uninstall` warns if it has commits Gitea doesn't, or if there's no `infra/` at all.
 - **PersistentVolumes whose reclaim policy is `Retain`.** Deleting a namespace deletes its PersistentVolumeClaims, but these volumes stay. `pivot uninstall` lists them; delete them with `kubectl delete pv` when you're sure you don't need Gitea's data.
+- **crucible, on a hub.** Its Clusters, NodePools and Networks are live clusters, and deleting one whose `deletionPolicy` is `Delete` deletes the cluster, so `pivot uninstall` never touches crucible-operator, its CRDs or anything of its kinds, whichever Application syncs them. Without `--force` it stops on a hub; with it, crucible-operator keeps running without the Argo CD and cert-manager it relies on. To remove crucible, decide what happens to each cluster first, then delete its objects and its `crucible` Application yourself.
 - **Your own apps' objects**, with `--force`. Instances of pivot's CRDs, such as your own `Certificate`s, are deleted with cert-manager, whichever app made them.
 
 ## By hand

@@ -257,6 +257,8 @@ var releaseManifests = map[string]string{
 		git.DefaultVersions.ValkeyOperator + "/install.yaml",
 	ForgeOperator: "https://github.com/hyperspike/forge-operator/releases/download/" +
 		git.DefaultVersions.ForgeOperator + "/install.yaml",
+	Crucible: "https://github.com/hyperspike/crucible/releases/download/" +
+		git.DefaultVersions.Crucible + "/install.yaml",
 }
 
 // chartImages are the images a chart runs instead of its release

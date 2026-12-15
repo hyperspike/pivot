@@ -44,6 +44,8 @@ const (
 
 	kindCRD           = "CustomResourceDefinition"
 	kindClusterIssuer = "ClusterIssuer"
+	// secretNameKey is a cert-manager Certificate's spec.secretName.
+	secretNameKey = "secretName"
 	// pathTemplate is an ApplicationSet element's path, in its template.
 	pathTemplate = "{{.path}}"
 
@@ -325,9 +327,6 @@ func (k *K8s) GiteaHost() string {
 // ClusterIssuer, the CA Certificate it signs, and a ClusterIssuer that issues
 // from that CA.
 func CAObjects() []*unstructured.Unstructured {
-	issuerRef := func(name string) map[string]interface{} {
-		return map[string]interface{}{NAME: name, KIND: kindClusterIssuer, "group": certManagerGroup}
-	}
 	return []*unstructured.Unstructured{
 		{Object: map[string]interface{}{
 			APIVERSION: "cert-manager.io/v1",
@@ -340,12 +339,12 @@ func CAObjects() []*unstructured.Unstructured {
 			KIND:       "Certificate",
 			METADATA:   map[string]interface{}{NAME: CAName, NAMESPACE: CertManagerNamespace},
 			SPEC: map[string]interface{}{
-				"isCA":       true,
-				"commonName": CAName,
-				"secretName": CAName,
-				"duration":   "87600h",
-				"privateKey": map[string]interface{}{"algorithm": "ECDSA", "size": int64(256)},
-				"issuerRef":  issuerRef(selfSignedIssuer),
+				"isCA":        true,
+				"commonName":  CAName,
+				secretNameKey: CAName,
+				"duration":    "87600h",
+				"privateKey":  map[string]interface{}{"algorithm": "ECDSA", "size": int64(256)},
+				"issuerRef":   clusterIssuerRef(selfSignedIssuer),
 			},
 		}},
 		{Object: map[string]interface{}{
@@ -355,6 +354,12 @@ func CAObjects() []*unstructured.Unstructured {
 			SPEC:       map[string]interface{}{"ca": map[string]interface{}{"secretName": CAName}},
 		}},
 	}
+}
+
+// clusterIssuerRef is a Certificate's spec.issuerRef for the ClusterIssuer
+// name.
+func clusterIssuerRef(name string) map[string]interface{} {
+	return map[string]interface{}{NAME: name, KIND: kindClusterIssuer, "group": certManagerGroup}
 }
 
 // CreateCA creates the pivot CA with cert-manager, waits for it to be

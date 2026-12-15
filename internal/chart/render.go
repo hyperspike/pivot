@@ -41,6 +41,10 @@ var Releases = map[string]Release{
 	CloudNativePG:  {Name: CloudNativePG, Namespace: "cnpg-system"},
 	ValkeyOperator: {Name: ValkeyOperator, Namespace: ValkeyOperator},
 	ForgeOperator:  {Name: ForgeOperator, Namespace: ForgeOperator},
+	// The hub's Identity for crucible-operator binds its ServiceAccount,
+	// crucible-system/crucible-controller-manager, which this release name
+	// and namespace give it.
+	Crucible: {Name: Crucible, Namespace: "crucible-system"},
 }
 
 //go:embed values/*.yaml

@@ -23,8 +23,33 @@ func TestResolveDefaults(t *testing.T) {
 	}
 	want := DefaultVersions
 	want.CertManager = "v1.0.0"
+	// crucible is optional: left empty, it isn't installed.
+	want.Crucible = ""
 	if got != want {
 		t.Errorf("Resolve() = %+v, want %+v", got, want)
+	}
+}
+
+func TestResolveOptional(t *testing.T) {
+	got, err := Versions{Crucible: "v0.2.0"}.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Crucible != "v0.2.0" || got.ArgoCD != DefaultVersions.ArgoCD {
+		t.Errorf("Resolve() = %+v", got)
+	}
+	if _, err := (Versions{Crucible: "../main"}).Resolve(); err == nil {
+		t.Error("Resolve() with a bad crucible tag: want error")
+	}
+	without, err := Versions{}.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md := without.Markdown(); strings.Contains(md, "crucible") {
+		t.Errorf("Markdown() lists crucible, which isn't installed:\n%s", md)
+	}
+	if md := got.Markdown(); !strings.Contains(md, "[crucible](https://github.com/hyperspike/crucible) | [v0.2.0]") {
+		t.Errorf("Markdown() missing the crucible row:\n%s", md)
 	}
 }
 
