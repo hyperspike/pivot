@@ -1,0 +1,59 @@
+# Values for argocd-agent's principal chart, installed on a crucible hub as
+# release "argocd-agent-principal", in Argo CD's namespace. Each workload
+# cluster's argocd-agent connects to it.
+
+# The principal refuses an agent whose version isn't exactly its own, so this
+# has to be the version crucible installs on workload clusters. The chart's
+# own default lags behind argocd-agent's releases.
+image:
+  tag: v0.11.1
+
+# Agents connect from other clusters. The host they use is pivot run's
+# --agent-host, which the principal's certificate is for: point its DNS record
+# at this Service.
+service:
+  type: LoadBalancer
+  port: 443
+
+principal:
+  listen:
+    # All interfaces; the chart's default is for a service mesh's sidecar.
+    host: ""
+  namespace: argocd
+  # Each agent's Applications are in the hub namespace named after it, which
+  # crucible-operator creates.
+  allowedNamespaces: "*"
+  # An agent is who its client certificate's subject says: crucible issues it
+  # with only a CN, the workload cluster's name.
+  auth: "mtls:subject:^CN=([^,]+)$"
+  tls:
+    server:
+      # Who may issue agents' certificates. The principal trusts this Secret's
+      # tls.crt and its ca.crt, so it must not be argocd-agent-ca: that one's
+      # ca.crt is the pivot CA, and anything with a certificate from it could
+      # then pose as an agent. This one's ca.crt is argocd-agent-ca itself.
+      rootCaSecretName: argocd-agent-principal-tls
+  # argocd-server would have to use the principal as its Redis to show the
+  # resource tree of a workload's Application. This only leaves out the
+  # proxy's Service and network access: the principal still listens.
+  redisProxy:
+    enabled: false
+  # The principal needs a cluster Secret for each agent, and makes it when the
+  # agent first connects. That needs the resource proxy.
+  selfRegistration:
+    enabled: true
+    clientCertSecretName: argocd-agent-proxy-client
+  resourceProxy:
+    enabled: true
+    ca:
+      # Not the agents' CA: a client of the proxy can name any agent.
+      secretName: argocd-agent-proxy-ca
+
+networkPolicy:
+  enabled: true
+  ingress:
+    extraRules:
+      # Agents, from anywhere. They need a certificate to get any further.
+      - ports:
+          - protocol: TCP
+            port: 8443

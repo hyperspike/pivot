@@ -65,10 +65,22 @@ type Pin struct {
 	// AppVersion is the chart's appVersion: the release of the component
 	// it installs, which is what pivot's --*-version flags name.
 	AppVersion string
+	// Release is the component's release, if pivot's values install another
+	// one than the chart's appVersion. Use ComponentRelease to read it.
+	Release string
 	// Digest is the chart archive's (.tgz) digest. It's what a .prov
 	// signs, so it's the same wherever the chart is copied, unlike the
 	// OCI manifest's digest.
 	Digest digest.Digest
+}
+
+// ComponentRelease is the release of the component pivot installs with the
+// chart.
+func (p Pin) ComponentRelease() string {
+	if p.Release != "" {
+		return p.Release
+	}
+	return p.AppVersion
 }
 
 // Chart is a pulled and checked chart.

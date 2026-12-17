@@ -25,6 +25,9 @@ const (
 	// Crucible is crucible-operator, which a hub runs to bootstrap
 	// workload clusters. pivot installs it only with --crucible.
 	Crucible = "crucible"
+	// ArgoCDAgent is argocd-agent's principal, which workload clusters'
+	// agents connect to. It's installed with Crucible.
+	ArgoCDAgent = "argocd-agent-principal"
 )
 
 // source is a Source before its keys are loaded.
@@ -35,6 +38,10 @@ type source struct {
 
 // The components' charts, by the name pivot calls the component. Each is
 // pushed with helm push, so its .prov is a layer of the OCI artifact.
+//
+// argocd-agent signs its charts with cosign and publishes no .prov, so pivot
+// checks its chart only against the pinned digest. Check the signature by
+// hand before pinning a new one: see keys/README.md.
 var sources = map[string]source{
 	ArgoCD: {ArgoCD, "ghcr.io/argoproj/argo-helm/argo-cd",
 		"argo-helm.asc", []string{"2B8F22F57260EFA67BE1C5824B11F800CD9D2252"}},
@@ -48,6 +55,7 @@ var sources = map[string]source{
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
 	Crucible: {Crucible, "ghcr.io/hyperspike/charts/crucible",
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
+	ArgoCDAgent: {chart: ArgoCDAgent, repository: "ghcr.io/argoproj-labs/argocd-agent/argocd-agent-principal"},
 }
 
 // Sources returns the components' charts, by the name pivot calls the
@@ -59,6 +67,10 @@ func Sources() (map[string]Source, error) { return loadSources() }
 var loadSources = sync.OnceValues(func() (map[string]Source, error) {
 	out := make(map[string]Source, len(sources))
 	for name, s := range sources {
+		if s.keyFile == "" {
+			out[name] = Source{Chart: s.chart, Repository: s.repository}
+			continue
+		}
 		signers, err := loadSigners(s.keyFile, s.fingerprints...)
 		if err != nil {
 			return nil, err
@@ -103,6 +115,14 @@ var DefaultPins = map[string]Pin{
 		Version:    "0.1.0",
 		AppVersion: "v0.1.0",
 		Digest:     "sha256:f74b9b544e387420af3a9d15db5862e78a552201d6cdb321b4ffdb9ea000eb23",
+	},
+	// Release is the version crucible's workload clusters run: bump it, and
+	// image.tag in values/argocd-agent-principal.yaml, with crucible.
+	ArgoCDAgent: {
+		Version:    "0.3.9",
+		AppVersion: "v0.10.0",
+		Release:    "v0.11.1",
+		Digest:     "sha256:1dbd93a8de90f336a5862efc49d7841165d5b1a45e41309877cd66b041bb8c2e",
 	},
 }
 

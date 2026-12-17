@@ -24,7 +24,7 @@ On macOS the CLI is `/Applications/draw.io.app/Contents/MacOS/draw.io`.
 | Diagram | Used in |
 |---|---|
 | [`workflow.drawio`](workflow.drawio) | [Workflow](workflow.md) |
-| [`multi-cluster.drawio`](multi-cluster.drawio) | [Workflow](workflow.md#planned-multi-cluster-209) |
+| [`multi-cluster.drawio`](multi-cluster.drawio) | [Workflow](workflow.md#multi-cluster-209) |
 | [`trust-boundaries.drawio`](trust-boundaries.drawio) | [Security model](security-model.md) |
 | [`changes.drawio`](changes.drawio) | [Day 2](day-2.md) |
 | [`roadmap.drawio`](roadmap.drawio) | [Roadmap](roadmap.md) |

@@ -99,6 +99,7 @@ var componentRepos = map[string]string{
 	chart.ValkeyOperator: "hyperspike/valkey-operator",
 	chart.ForgeOperator:  "hyperspike/forge-operator",
 	chart.Crucible:       "hyperspike/crucible",
+	chart.ArgoCDAgent:    "argoproj-labs/argocd-agent",
 }
 
 // componentByName returns the component a name on the command line names:
@@ -444,8 +445,8 @@ func drifted(r chart.Release, committed []byte) bool {
 	if err := yaml.Unmarshal(committed[len(prefix):], &settings); err != nil {
 		return true
 	}
-	// Every setting pivot can generate: the CA and keys are optional.
-	generated, err := kubernetes.ArgoSettings{CA: []byte("-"), Keys: []kubernetes.GPGKey{{}}}.Values()
+	// Every setting pivot can generate: the CA, the keys and Agents are optional.
+	generated, err := kubernetes.ArgoSettings{CA: []byte("-"), Keys: []kubernetes.GPGKey{{}}, Agents: true}.Values()
 	if err != nil || !generatedKeys(settings, generated, "") {
 		return true
 	}

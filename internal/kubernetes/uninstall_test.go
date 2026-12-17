@@ -450,6 +450,29 @@ func TestIsArgoFinalizer(t *testing.T) {
 	}
 }
 
+// argocd-agent's principal is stopped before an agent's Applications are
+// deleted from the hub: while it runs, it puts them back.
+func TestPlanUninstallStopsPrincipal(t *testing.T) {
+	k := dryK8s(t)
+	plan := k.plan([]listed{
+		crd(appRes, tracked("argocd")),
+		item(deployRes, "argocd", "argocd-agent-principal", tracked("argocd-agent-principal")),
+		item(roleRes, "", "argocd-agent-principal", byPivot, release("argocd-agent-principal")),
+		item(appRes, "argocd", "argocd-agent-principal", byPivot),
+		item(appRes, "prod-a", "web"),
+		item(nsRes, "", "argocd", byPivot),
+	}, nil)
+	if len(plan.Stages) == 0 || len(plan.Stages[0].Stop) != 1 || plan.Stages[0].Stop[0].Name != "argocd-agent-principal" {
+		t.Fatalf("the first stage doesn't stop the principal:\n%s", strings.Join(stages(plan), "\n"))
+	}
+	if !reflect.DeepEqual(plan.UserApps, []string{"web"}) {
+		t.Errorf("UserApps = %v, want only the agent's", plan.UserApps)
+	}
+	if all := strings.Join(stages(plan), "\n"); !strings.Contains(all, "ClusterRole.rbac.authorization.k8s.io argocd-agent-principal") {
+		t.Errorf("the principal's ClusterRole isn't deleted:\n%s", all)
+	}
+}
+
 // On a hub, pivot uninstall leaves crucible and everything of its: its
 // Clusters are live clusters. That holds before Argo CD has tracked what
 // pivot applied, and for a hub Cluster any Application syncs.

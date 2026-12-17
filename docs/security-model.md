@@ -75,15 +75,27 @@ branchProtections:
 | Gitea's signing key (created by forge-operator for the Forge) | pivot | Signing as Gitea, which lets a commit sync |
 | `pivot-ca` | cert-manager | The CA private key. Anyone with it can impersonate Gitea to Argo CD. |
 | `argocd-agent-ca`, with `--crucible` | argocd | An intermediate of the pivot CA, read by crucible-operator. Anyone with it can pose as a workload cluster's argocd-agent or as the principal, but not as Gitea or argocd-server: those trust the pivot CA, and this is a different key. |
+| `argocd-agent-principal-tls`, on a hub | argocd | The principal's certificate from `argocd-agent-ca`. Anyone with its key can pose as the principal to workload clusters' agents. Its `ca.crt` is also what the principal checks agents with. |
+| `argocd-agent-jwt`, on a hub | argocd | The key the principal signs agents' tokens with, the resource proxy's included. Anyone with it can forge one for any agent. |
+| `argocd-agent-proxy-ca`, `argocd-agent-proxy-client` and each `cluster-<name>`, on a hub | argocd | Access to the resource proxy, which passes argocd-server's requests on to a workload's agent. |
 | `infra-repo` | argocd | Argo CD's reader credentials |
 | `argocd-gitea-oauth`, `argocd-cli-gitea-oauth` | argocd | The OAuth clients for Argo CD SSO ([#213](https://github.com/hyperspike/pivot/issues/213)) |
 | `argocd-webhook`, and `webhook.gogs.secret` in `argocd-secret` | pivot, argocd | The webhook from Gitea. Anyone with it can make Argo CD refresh early. That's only a refresh: Argo CD still syncs only signed commits. |
 
 None of them are committed to `infra`. For your own Secrets, see [Secrets](day-2.md#secrets).
 
+## Workload clusters on a hub
+
+`pivot run --crucible` installs argocd-agent's principal on the hub. Agents connect to it from other clusters, so it's the one part of pivot that's meant to face the internet.
+
+- **Who can connect.** Only an agent with a client certificate from `argocd-agent-ca`. The principal doesn't trust the pivot CA: it would also trust the `ca.crt` of `argocd-agent-ca`'s own Secret, which is the pivot CA, so pivot points it at its own certificate's Secret instead. Don't change `rootCaSecretName` in `argocd-agent-principal/values.yaml` back to the chart's default.
+- **What an agent can do.** It writes Applications to the hub namespace named after it, and AppProjects, prefixed with its name, to `argocd`. The hub's application controller reconciles Applications only in `argocd`, so nothing an agent sends is deployed on the hub.
+- **The name `argocd` is taken.** The principal refuses an agent named after Argo CD's own namespace, which would otherwise own the hub's Applications.
+- **What the hub can do to a workload.** In autonomous mode, crucible's default, the workload's git is its own and the principal reverts edits made on the hub. But an Argo CD admin on the hub can still start a sync, and the principal's resource proxy passes argocd-server's requests for live resources, changes included, to the agent. What the agent then allows is up to its settings and RBAC on the workload cluster.
+- **Cutting off a cluster.** Add its certificate's fingerprint to argocd-agent's [blocklist](https://github.com/argoproj-labs/argocd-agent/blob/v0.11.1/docs/operations/blocklist.md), since crucible's agent certificates last a year.
+
 ## Planned
 
 - [#240](https://github.com/hyperspike/pivot/issues/240): optional OPA Gatekeeper policies and Argo CD notifications, as guardrails on what a merge can do and to report failed syncs.
 - [#241](https://github.com/hyperspike/pivot/issues/241): argocd-image-updater. It would add a second identity that writes to `infra`, so its credential has to be scoped to pull requests or protected file patterns.
 - [#236](https://github.com/hyperspike/pivot/issues/236): publicly trusted certificates (ACME) for the Gitea and Argo CD ingresses, keeping `pivot-ca` for traffic inside the cluster.
-- [#209](https://github.com/hyperspike/pivot/issues/209): argocd-agent's principal, with a server certificate from `argocd-agent-ca`, the CA crucible-operator issues the agents' certificates from.

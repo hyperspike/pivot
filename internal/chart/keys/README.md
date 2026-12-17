@@ -11,6 +11,18 @@ every key in a file.
 | `cloudnative-pg.asc` | `cloudnative-pg` | `699875E68BBFC9800CBD86AEE3C68F93B50C5EC0` | 2034-02-20 | [`provenance.gpg`](https://github.com/cloudnative-pg/charts/blob/main/provenance.gpg) in cloudnative-pg/charts |
 | `hyperspike.asc` | `valkey-operator`, `forge-operator`, `crucible` | `55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A` | never | `KEYS` in [valkey-operator](https://github.com/hyperspike/valkey-operator/blob/main/KEYS), [forge-operator](https://github.com/hyperspike/forge-operator/blob/main/KEYS) and [crucible](https://github.com/hyperspike/crucible/blob/main/KEYS) |
 
+argocd-agent's charts have no `.prov`. They're signed with cosign, which pivot
+doesn't check, so `pivot run` only compares the chart with the digest in
+`DefaultPins`. Before pinning a new one, check its signature:
+
+```sh
+cosign verify ghcr.io/argoproj-labs/argocd-agent/argocd-agent-principal:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/argoproj-labs/argocd-agent/.github/workflows/release-principal-chart.yaml@refs/heads/main
+```
+
+That covers the OCI manifest. Pin the digest of the manifest's chart layer.
+
 Check a file against its fingerprint with:
 
 ```sh

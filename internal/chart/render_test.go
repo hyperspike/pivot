@@ -294,7 +294,12 @@ func TestRenderUpstream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			compareToRelease(t, r, m, download(t, releaseManifests[name]))
+			if name == ArgoCDAgent {
+				// It publishes no release manifest.
+				checkPrincipal(t, m)
+			} else {
+				compareToRelease(t, r, m, download(t, releaseManifests[name]))
+			}
 
 			again, err := c.Render(ctx, r, testCluster, vals)
 			if err != nil {
@@ -304,6 +309,65 @@ func TestRenderUpstream(t *testing.T) {
 				t.Error("two renders differ, so Argo CD would never be in sync")
 			}
 		})
+	}
+}
+
+// checkPrincipal checks the rendered principal: it runs the pinned release,
+// and is set up with Secrets that keep the pivot CA out of what it trusts.
+func checkPrincipal(t *testing.T, m *Manifests) {
+	t.Helper()
+	if got, want := images(m.Objects), []string{"quay.io/argoprojlabs/argocd-agent:" + git.DefaultVersions.ArgoCDAgent}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the chart runs %v, want %v", got, want)
+	}
+	params := map[string]string{}
+	for _, o := range m.Objects {
+		if ns := o.GetNamespace(); ns != "" && ns != Releases[ArgoCDAgent].Namespace {
+			t.Errorf("%s %s is in namespace %s, not the release's", o.GetKind(), o.GetName(), ns)
+		}
+		if o.GetKind() == "ConfigMap" {
+			params, _, _ = unstructured.NestedStringMap(o.Object, "data")
+		}
+	}
+	for key, want := range map[string]string{
+		"principal.listen.host":                          "",
+		"principal.auth":                                 "mtls:subject:^CN=([^,]+)$",
+		"principal.allowed-namespaces":                   "*",
+		"principal.tls.secret-name":                      "argocd-agent-principal-tls",
+		"principal.tls.server.root-ca-secret-name":       "argocd-agent-principal-tls",
+		"principal.tls.server.allow-generate":            "false",
+		"principal.tls.insecure-plaintext":               "false",
+		"principal.jwt.allow-generate":                   "false",
+		"principal.jwt.secret-name":                      "argocd-agent-jwt",
+		"principal.resource-proxy.secret-name":           "argocd-agent-resource-proxy-tls",
+		"principal.resource-proxy.ca.secret-name":        "argocd-agent-proxy-ca",
+		"principal.self-registration.enabled":            "true",
+		"principal.self-registration.client-cert-secret": "argocd-agent-proxy-client",
+	} {
+		if got, ok := params[key]; !ok || got != want {
+			t.Errorf("%s = %q (set: %v), want %q", key, got, ok, want)
+		}
+	}
+}
+
+// The principal refuses an agent of another version, so pivot's has to be
+// the one its crucible installs on workload clusters.
+func TestAgentVersionIsCrucibles(t *testing.T) {
+	if os.Getenv("PIVOT_TEST_UPSTREAM") == "" {
+		t.Skip("set PIVOT_TEST_UPSTREAM=1 to read crucible's agent version from GitHub")
+	}
+	res, err := http.Get("https://raw.githubusercontent.com/hyperspike/crucible/" +
+		git.DefaultVersions.Crucible + "/hack/seed-manifests.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\nARGOCD_AGENT_VERSION=" + git.DefaultVersions.ArgoCDAgent + "\n"; !strings.Contains(string(body), want) {
+		t.Errorf("crucible %s (%s) doesn't install argocd-agent %s", git.DefaultVersions.Crucible, res.Status,
+			git.DefaultVersions.ArgoCDAgent)
 	}
 }
 

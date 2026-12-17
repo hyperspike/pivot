@@ -61,7 +61,9 @@ func (k *K8s) components() []component {
 			apps:       []string{r[chart.CloudNativePG].Name, "postgres-operator"},
 			namespaces: []string{r[chart.CloudNativePG].Namespace, "postgres-operator"},
 			crdGroups:  []string{"acid.zalan.do"}},
-		{name: r[chart.ArgoCD].Name, apps: []string{r[chart.ArgoCD].Name, INIT},
+		// argocd-agent's principal is stopped with Argo CD's controllers:
+		// while it runs, it puts an agent's Applications back.
+		{name: r[chart.ArgoCD].Name, apps: []string{r[chart.ArgoCD].Name, INIT, r[chart.ArgoCDAgent].Name},
 			namespaces: []string{r[chart.ArgoCD].Namespace}},
 		{name: r[chart.CertManager].Name, apps: []string{r[chart.CertManager].Name},
 			namespaces: []string{r[chart.CertManager].Namespace}},

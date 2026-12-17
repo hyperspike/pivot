@@ -144,6 +144,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			InClusterHost: k8s.GiteaHost(),
 			CA:            ca,
 			Keys:          signingKeys,
+			Agents:        r.Versions.ArgoCDAgent != "",
 		}
 		values, err := argoValues(argo)
 		if err != nil {
@@ -162,7 +163,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			}
 		}
 		if r.Versions.Crucible != "" {
-			if err := installCrucible(ctx, in); err != nil {
+			if err := installCrucible(ctx, in, viper.GetString("PIVOT_AGENT_HOST")); err != nil {
 				log.Fatalw("failed to install crucible", "error", err)
 			}
 		}
@@ -515,7 +516,18 @@ func versionsFromFlags() git.Versions {
 		CNPG:           viper.GetString("PIVOT_CNPG_VERSION"),
 		ForgeOperator:  viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
 		Crucible:       crucibleVersion(),
+		ArgoCDAgent:    agentVersion(),
 	}
+}
+
+// agentVersion is the argocd-agent release to install: none without
+// --crucible. It has no flag, since it has to be the one crucible installs
+// on workload clusters.
+func agentVersion() string {
+	if !viper.GetBool("PIVOT_CRUCIBLE") {
+		return ""
+	}
+	return git.DefaultVersions.ArgoCDAgent
 }
 
 // crucibleVersion is the crucible release to install: none without
@@ -624,8 +636,14 @@ func init() {
 		panic(err)
 	}
 	runCmd.Flags().Bool("crucible", false,
-		"make this cluster a crucible hub: install crucible-operator and the argocd-agent CA [env PIVOT_CRUCIBLE]")
+		"make this cluster a crucible hub: install crucible-operator and argocd-agent's principal [env PIVOT_CRUCIBLE]")
 	if err := viper.BindPFlag("PIVOT_CRUCIBLE", runCmd.Flags().Lookup("crucible")); err != nil {
+		panic(err)
+	}
+	runCmd.Flags().String("agent-host", "argocd-agent.local.net",
+		"with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at "+
+			"[env PIVOT_AGENT_HOST]")
+	if err := viper.BindPFlag("PIVOT_AGENT_HOST", runCmd.Flags().Lookup("agent-host")); err != nil {
 		panic(err)
 	}
 	for _, f := range []struct{ flag, env, def string }{

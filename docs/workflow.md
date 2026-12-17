@@ -80,33 +80,48 @@ See [Day 2](day-2.md) for details, including how to add an app and when Argo CD 
 
 [crucible](https://github.com/hyperspike/crucible) provisions the hub from outside, since no cluster exists yet to run anything in. Then:
 
-1. You run `pivot run --crucible` against the new cluster (steps 1–8 above). `--crucible` also installs crucible-operator from its signed chart, taking over the copy `crucible bootstrap` installed, and issues the argocd-agent CA, `argocd/argocd-agent-ca`, from the pivot CA.
+1. You run `pivot run --crucible` against the new cluster (steps 1–8 above). `--crucible` also installs crucible-operator from its signed chart, taking over the copy `crucible bootstrap` installed, issues the argocd-agent CA, `argocd/argocd-agent-ca`, from the pivot CA, and installs argocd-agent's principal for workload clusters to connect to at `--agent-host`.
 2. You commit the hub's own cluster definition into the `infra` repo.
 3. Argo CD on the hub manages the hub from git, like every other component, and crucible-operator reconciles the hub's cloud resources with the hub's own identity.
 
 crucible's CLI isn't needed again after that. See crucible's [hub bootstrap](https://github.com/hyperspike/crucible/blob/main/docs/hub-bootstrap.md).
 
-## Planned: multi-cluster ([#209](https://github.com/hyperspike/pivot/issues/209))
+## Multi-cluster ([#209](https://github.com/hyperspike/pivot/issues/209))
 
-![planned multi-cluster flow](multi-cluster.png)
+![multi-cluster flow](multi-cluster.png)
 
 > Source: [`multi-cluster.drawio`](multi-cluster.drawio). Re-export it the same way as the workflow diagram.
 
-This part isn't built yet. The hub from the section above becomes the control plane for workload clusters (spokes), using [argocd-agent](https://github.com/argoproj-labs/argocd-agent):
+The hub from the section above is the control plane for workload clusters (spokes), using [argocd-agent](https://github.com/argoproj-labs/argocd-agent). pivot sets up the hub's side, and crucible the workload's. The two haven't been tried together on real clusters yet.
 
 - **Pull-based.** Each spoke runs an argocd-agent *agent* that dials out to the *principal* on the hub over gRPC with mTLS. The hub needs no inbound access to spokes and holds no credentials for them.
-- **The mTLS certificates come from the argocd-agent CA**, an intermediate of the pivot CA from #210 that `pivot run --crucible` issues. crucible-operator holds its key, not the pivot CA's, and gives each workload's agent its certificate when it bootstraps the cluster. The principal isn't installed yet.
+- **The mTLS certificates come from the argocd-agent CA**, an intermediate of the pivot CA that `pivot run --crucible` issues. crucible-operator holds its key, not the pivot CA's, and gives each workload's agent its certificate when it bootstraps the cluster.
 - **Each spoke reconciles locally** with its own Argo CD application-controller. Karpenter manages nodes where the provider supports it.
-- **The hub keeps managing itself.** By default, argocd-agent's control plane doesn't reconcile Applications at all, including its own, so the hub also runs an application-controller. Upstream calls this the [hybrid architecture](https://github.com/argoproj-labs/argocd-agent/blob/main/docs/user-guide/managed-agent/hybrid-architecture.md).
+- **The hub keeps managing itself.** argocd-server on the hub shows every agent's Applications, but the hub's application-controller only looks at the `argocd` namespace, so it never reconciles a spoke's.
 - **There are two kinds of workload cluster:**
-  - managed services (EKS, GKE, AKS, LKE, DOKS);
-  - self-managed control planes on VMs (k3s/k0s/kubeadm) backed by kine.
+  - managed services (EKS, GKE, AKS, DOKS);
+  - self-managed control planes.
+
+### Connecting a workload cluster
+
+1. Run `pivot run --crucible --agent-host agents.example.com` on the hub.
+2. Point that name at the principal's load balancer: `kubectl get service -n argocd argocd-agent-principal`.
+3. Set `hub.principal: agents.example.com:443` in the workload's crucible `Cluster`, and bootstrap it as in crucible's [workload bootstrap](https://github.com/hyperspike/crucible/blob/main/docs/workload-bootstrap.md).
+4. The agent connects, and the principal makes the Secret `argocd/cluster-<name>` for it. Its Applications appear in the hub's namespace `<name>`.
+
+To change the host later, edit the `argocd-agent-principal-tls` Certificate in `infra/argocd-agent-principal/principal.yaml`.
+
+### What to know
+
+- **Versions move together.** The principal refuses an agent whose version isn't exactly its own, so upgrading it cuts off every workload cluster until its agent is upgraded too. They keep running and syncing from git meanwhile, but the hub doesn't hear from them.
+- **The UI has no resource tree for a spoke's Applications**, only their status. That would need argocd-server to use the principal as its Redis.
+- **A hub bootstrapped before pivot installed the principal doesn't get it from `pivot upgrade`**, which only upgrades components the repo already has. Generate the files with `pivot run --dry-run --crucible --agent-host ...` in another directory, then copy them into `infra` in a pull request: `argocd-agent-principal/`, its entries in `init/init.yaml`, and `server.extraArgs` in `argocd/values.yaml`. The chart has to be in the registry first, as in [By hand](upgrading.md#by-hand), and the `argocd-agent-jwt` Secret has to be created by hand, with `argocd-agentctl jwt create-key`.
+- **Managed mode isn't set up.** Autonomous is crucible's default: Applications come from git on the spoke, and the hub observes.
 
 Still open (tracked in #209):
 
-- Agent mode: *managed* (Applications created on the hub) or *autonomous* (Applications come from git on the spoke, and the hub only observes).
-- Where the kine datastore for self-managed spokes lives: an independent database, or one hosted on the hub.
 - In autonomous mode, which git spokes pull from.
+- Where the kine datastore for self-managed spokes lives: an independent database, or one hosted on the hub.
 
 ## Logo credits
 
