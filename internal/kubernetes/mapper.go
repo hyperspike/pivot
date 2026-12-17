@@ -1,227 +1,128 @@
 package kubernetes
 
 import (
-	"encoding/json"
-	"fmt"
-	"net/http"
+	"cmp"
+	"slices"
 	"strings"
-	"sync"
 
 	"github.com/pkg/errors"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/restmapper"
 )
 
-// restMapper maps kinds to API resources by reading the API server's
-// discovery documents for one group version at a time, and caches them.
-//
-// client-go's restmapper would do this. It was written while kustomize
-// v0.21.3 kept client-go's discovery package from building (see go.mod), and
-// can be replaced now that kustomize is held back.
+// restMapper maps kinds to API resources with client-go's discovery, which
+// it caches.
 type restMapper struct {
-	client *http.Client
-	base   string
-	mu     sync.Mutex
-	cache  map[schema.GroupVersion][]metav1.APIResource
+	discovery discovery.CachedDiscoveryInterface
+	mapper    *restmapper.DeferredDiscoveryRESTMapper
 }
 
 func newRESTMapper(config *rest.Config) (*restMapper, error) {
-	client, err := rest.HTTPClientFor(config)
+	client, err := discovery.NewDiscoveryClientForConfig(config)
 	if err != nil {
-		return nil, errors.Wrap(err, "creating discovery http client")
+		return nil, errors.Wrap(err, "creating discovery client")
 	}
-	base, _, err := rest.DefaultServerUrlFor(config)
-	if err != nil {
-		return nil, errors.Wrap(err, "finding API server URL")
-	}
+	cached := memory.NewMemCacheClient(client)
 	return &restMapper{
-		client: client,
-		base:   strings.TrimSuffix(base.String(), "/"),
-		cache:  map[schema.GroupVersion][]metav1.APIResource{},
+		discovery: cached,
+		mapper:    restmapper.NewDeferredDiscoveryRESTMapper(cached),
 	}, nil
 }
 
 // Reset forgets cached discovery, so newly installed CRDs are found.
 func (m *restMapper) Reset() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.cache = map[schema.GroupVersion][]metav1.APIResource{}
+	m.mapper.Reset()
 }
 
 // Mapping returns the resource for gvk and whether it is namespaced. A kind
-// the server doesn't serve returns a meta.NoKindMatchError.
+// the server doesn't serve returns an error meta.IsNoMatchError matches, and
+// the next call reads discovery again: client-go's mapper only does that
+// once, and a CRD an operator installs can take longer to appear.
 func (m *restMapper) Mapping(gvk schema.GroupVersionKind) (schema.GroupVersionResource, bool, error) {
-	resources, err := m.resources(gvk.GroupVersion())
+	mapping, err := m.mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
 	if err != nil {
+		if meta.IsNoMatchError(err) {
+			m.Reset()
+		}
 		return schema.GroupVersionResource{}, false, err
 	}
-	for _, r := range resources {
-		// Skip subresources such as deployments/status, which share the kind.
-		if r.Kind == gvk.Kind && !strings.Contains(r.Name, "/") {
-			return gvk.GroupVersion().WithResource(r.Name), r.Namespaced, nil
-		}
-	}
-	return schema.GroupVersionResource{}, false, &meta.NoKindMatchError{
-		GroupKind:        gvk.GroupKind(),
-		SearchedVersions: []string{gvk.Version},
-	}
-}
-
-func (m *restMapper) resources(gv schema.GroupVersion) ([]metav1.APIResource, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if r, ok := m.cache[gv]; ok {
-		return r, nil
-	}
-	path := "/apis/" + gv.String()
-	if gv.Group == "" {
-		path = "/api/" + gv.Version
-	}
-	resp, err := m.client.Get(m.base + path)
-	if err != nil {
-		return nil, errors.Wrapf(err, "discovering %s", gv)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		// The group version isn't served (yet); don't cache that.
-		return nil, &meta.NoResourceMatchError{PartialResource: gv.WithResource("")}
-	default:
-		return nil, fmt.Errorf("discovering %s: %s", gv, resp.Status)
-	}
-	list := metav1.APIResourceList{}
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, errors.Wrapf(err, "decoding discovery for %s", gv)
-	}
-	m.cache[gv] = list.APIResources
-	return list.APIResources, nil
-}
-
-// get decodes the discovery document at path into v.
-func (m *restMapper) get(path string, v interface{}) error {
-	resp, err := m.client.Get(m.base + path)
-	if err != nil {
-		return errors.Wrapf(err, "GET %s", path)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", path, resp.Status)
-	}
-	return errors.Wrapf(json.NewDecoder(resp.Body).Decode(v), "decoding %s", path)
+	return mapping.Resource, mapping.Scope.Name() == meta.RESTScopeNameNamespace, nil
 }
 
 // apiResource is a resource the API server serves, at its group's
-// preferred version.
+// preferred version, or at another if that one doesn't have it.
 type apiResource struct {
 	gvr        schema.GroupVersionResource
 	kind       string
 	namespaced bool
 }
 
-// listable returns every resource the API server serves at its group's
-// preferred version that can be both listed and deleted, without
-// subresources. A group version whose resources can't be read, such as an
-// aggregated API that is down, is returned in skipped rather than failing
-// the rest.
+// listable returns every resource the API server serves that can be both
+// listed and deleted, once each, without subresources. A group version
+// whose resources can't be read, such as an aggregated API that is down, is
+// returned in skipped rather than failing the rest.
 func (m *restMapper) listable() (out []apiResource, skipped []string, err error) {
-	core := metav1.APIVersions{}
-	if err := m.get("/api", &core); err != nil {
-		return nil, nil, err
+	lists, err := m.discovery.ServerPreferredResources()
+	failed, partial := discovery.GroupDiscoveryFailedErrorGroups(err)
+	if err != nil && !partial {
+		return nil, nil, errors.Wrap(err, "reading discovery")
 	}
-	groups := metav1.APIGroupList{}
-	if err := m.get("/apis", &groups); err != nil {
-		return nil, nil, err
+	for gv := range failed {
+		skipped = append(skipped, gv.String())
 	}
-	var gvs []schema.GroupVersion
-	for _, v := range core.Versions {
-		gvs = append(gvs, schema.GroupVersion{Version: v})
-	}
-	for _, g := range groups.Groups {
-		v := g.PreferredVersion.Version
-		if v == "" && len(g.Versions) > 0 {
-			v = g.Versions[0].Version
-		}
-		if v != "" {
-			gvs = append(gvs, schema.GroupVersion{Group: g.Name, Version: v})
-		}
-	}
-	for _, gv := range gvs {
-		resources, err := m.resources(gv)
+	slices.Sort(skipped)
+	for _, list := range discovery.FilteredBy(discovery.SupportsAllVerbs{Verbs: []string{"list", "delete"}}, lists) {
+		gv, err := schema.ParseGroupVersion(list.GroupVersion)
 		if err != nil {
-			skipped = append(skipped, gv.String())
-			continue
+			return nil, nil, errors.Wrap(err, "reading discovery")
 		}
-		for _, r := range resources {
-			if strings.Contains(r.Name, "/") || !hasVerbs(r.Verbs, "list", "delete") {
-				continue
-			}
+		// client-go returns a group version's resources in random order.
+		slices.SortFunc(list.APIResources, func(a, b metav1.APIResource) int { return cmp.Compare(a.Name, b.Name) })
+		for _, r := range list.APIResources {
 			out = append(out, apiResource{gvr: gv.WithResource(r.Name), kind: r.Kind, namespaced: r.Namespaced})
 		}
 	}
 	return out, skipped, nil
 }
 
-// hasVerbs reports whether verbs has every one of want.
-func hasVerbs(verbs []string, want ...string) bool {
-	for _, w := range want {
-		if !includes(verbs, w) {
-			return false
-		}
-	}
-	return true
-}
-
-// server returns the API server's version, such as "v1.37.3", and the
+// server returns the API server's version, such as "v1.38.0", and the
 // group versions it serves, such as "apps/v1", each followed by its kinds,
 // such as "apps/v1/Deployment", as Helm and Argo CD give a chart's
 // .Capabilities.APIVersions. A group version whose resources can't be read,
 // such as an aggregated API that is down, is listed without its kinds, as
 // Helm does.
 func (m *restMapper) server() (string, []string, error) {
-	var version struct {
-		GitVersion string `json:"gitVersion"`
+	version, err := m.discovery.ServerVersion()
+	if err != nil {
+		return "", nil, errors.Wrap(err, "reading the API server's version")
 	}
-	if err := m.get("/version", &version); err != nil {
-		return "", nil, err
+	groups, lists, err := m.discovery.ServerGroupsAndResources()
+	if err != nil && !discovery.IsGroupDiscoveryFailedError(err) {
+		return "", nil, errors.Wrap(err, "reading discovery")
 	}
-	core := metav1.APIVersions{}
-	if err := m.get("/api", &core); err != nil {
-		return "", nil, err
-	}
-	groups := metav1.APIGroupList{}
-	if err := m.get("/apis", &groups); err != nil {
-		return "", nil, err
-	}
-	gvs := append([]string(nil), core.Versions...)
-	for _, g := range groups.Groups {
-		for _, v := range g.Versions {
-			gvs = append(gvs, v.GroupVersion)
-		}
-	}
-	out := make([]string, 0, len(gvs))
-	for _, s := range gvs {
-		out = append(out, s)
-		gv, err := schema.ParseGroupVersion(s)
-		if err != nil {
-			continue
-		}
-		resources, err := m.resources(gv)
-		if err != nil {
-			continue
-		}
-		seen := map[string]bool{}
-		for _, r := range resources {
-			// Subresources such as deployments/scale aren't kinds of
-			// the group version.
-			if strings.Contains(r.Name, "/") || seen[r.Kind] {
-				continue
+	kinds := map[string][]string{}
+	for _, list := range lists {
+		for _, r := range list.APIResources {
+			// Subresources such as deployments/scale aren't kinds of the
+			// group version.
+			if !strings.Contains(r.Name, "/") && !slices.Contains(kinds[list.GroupVersion], r.Kind) {
+				kinds[list.GroupVersion] = append(kinds[list.GroupVersion], r.Kind)
 			}
-			seen[r.Kind] = true
-			out = append(out, s+"/"+r.Kind)
+		}
+	}
+	var out []string
+	for _, g := range groups {
+		for _, v := range g.Versions {
+			out = append(out, v.GroupVersion)
+			for _, kind := range kinds[v.GroupVersion] {
+				out = append(out, v.GroupVersion+"/"+kind)
+			}
 		}
 	}
 	return version.GitVersion, out, nil

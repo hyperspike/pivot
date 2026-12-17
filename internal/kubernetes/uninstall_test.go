@@ -399,6 +399,10 @@ func TestListable(t *testing.T) {
 			{"name":"deployments","namespaced":true,"kind":"Deployment","verbs":["list","delete"]}]}`,
 		"/apis/example.com/v2": `{"kind":"APIResourceList","groupVersion":"example.com/v2","resources":[
 			{"name":"widgets","namespaced":true,"kind":"Widget","verbs":["list","delete"]}]}`,
+		// Not the preferred version, but the only one with gadgets.
+		"/apis/example.com/v1": `{"kind":"APIResourceList","groupVersion":"example.com/v1","resources":[
+			{"name":"widgets","namespaced":true,"kind":"Widget","verbs":["list","delete"]},
+			{"name":"gadgets","namespaced":true,"kind":"Gadget","verbs":["list","delete"]}]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := docs[r.URL.Path]
@@ -422,6 +426,7 @@ func TestListable(t *testing.T) {
 		res("", "v1", "namespaces", "Namespace", false),
 		res("apps", "v1", "deployments", "Deployment", true),
 		res("example.com", "v2", "widgets", "Widget", true),
+		res("example.com", "v1", "gadgets", "Gadget", true),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("listable = %+v, want %+v", got, want)

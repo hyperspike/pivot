@@ -124,7 +124,7 @@ func comments(s string) string {
 
 // Cluster is what a chart's templates may ask about the cluster.
 type Cluster struct {
-	// KubeVersion is the API server's version, e.g. "v1.37.3". It's
+	// KubeVersion is the API server's version, e.g. "v1.38.0". It's
 	// required: Helm's fallback depends on how the binary was built.
 	KubeVersion string
 	// APIVersions are the group versions, and "group/version/Kind"s, the

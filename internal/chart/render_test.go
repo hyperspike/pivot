@@ -77,13 +77,13 @@ func find(t *testing.T, objs []*unstructured.Unstructured, id string) *unstructu
 }
 
 // testCluster has a version every pinned chart supports.
-var testCluster = Cluster{KubeVersion: "v1.37.3"}
+var testCluster = Cluster{KubeVersion: "v1.38.0"}
 
 var demoRelease = Release{Name: "rel", Namespace: "ns"}
 
 func TestRender(t *testing.T) {
 	m, err := renderable(t, nil).Render(context.Background(), demoRelease,
-		Cluster{KubeVersion: "v1.37.3-gke.100", APIVersions: []string{"monitoring.coreos.com/v1"}},
+		Cluster{KubeVersion: "v1.38.0-gke.100", APIVersions: []string{"monitoring.coreos.com/v1"}},
 		[]byte("greeting: bonjour\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]string{"greeting": "bonjour", "kube": "v1.37.3-gke.100", "monitoring": "true",
+	if want := map[string]string{"greeting": "bonjour", "kube": "v1.38.0-gke.100", "monitoring": "true",
 		"install": "true", "lookup": "0"}; !reflect.DeepEqual(data, want) {
 		t.Errorf("data = %v, want %v", data, want)
 	}
@@ -127,7 +127,7 @@ func TestRenderDefaults(t *testing.T) {
 	c := renderable(t, nil)
 	// Extra API versions must not leak into the next render.
 	if _, err := c.Render(context.Background(), demoRelease,
-		Cluster{KubeVersion: "v1.37.3", APIVersions: []string{"monitoring.coreos.com/v1"}}, nil); err != nil {
+		Cluster{KubeVersion: "v1.38.0", APIVersions: []string{"monitoring.coreos.com/v1"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, err := c.Render(context.Background(), demoRelease, testCluster, []byte("sub:\n  enabled: true\n"))
