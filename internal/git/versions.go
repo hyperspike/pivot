@@ -37,9 +37,9 @@ type Versions struct {
 var DefaultVersions = Versions{
 	ArgoCD:         "v3.6.4",
 	CertManager:    "v1.21.3",
-	ValkeyOperator: "v0.5.0",
+	ValkeyOperator: "v0.5.1",
 	CNPG:           "v1.31.0",
-	ForgeOperator:  "v0.9.0",
+	ForgeOperator:  "v0.9.1",
 	Crucible:       "v0.1.0",
 	ArgoCDAgent:    "v0.11.1",
 }

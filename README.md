@@ -54,14 +54,14 @@ Flags:
       --crucible[=true|false]            make this cluster a crucible hub: install crucible-operator and argocd-agent's principal [env PIVOT_CRUCIBLE]
       --crucible-version string          release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.1.0")
   -d, --dry-run[=true|false]             generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]
-      --forge-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.9.0")
+      --forge-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.9.1")
   -h, --help[=true|false]                help for run
   -n, --namespace string                 namespace for Gitea and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
       --password-file string             file holding the Gitea admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
   -r, --remote string                    remote repository [env PIVOT_REMOTE] (default "git.local.net")
   -u, --user string                      remote user [env PIVOT_USER] (default "pivot")
   -k, --valkey[=true|false]              enable valkey support
-      --valkey-operator-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.5.0")
+      --valkey-operator-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.5.1")
 
 Global Flags:
   -c, --context string   use an explicit Kubernetes context [env PIVOT_CONTEXT]
@@ -186,9 +186,9 @@ Each pivot release installs fixed, tested versions of its components:
 |---|---|---|
 | [Argo CD](https://github.com/argoproj/argo-cd) | `v3.6.4` | `--argocd-version` |
 | [cert-manager](https://github.com/cert-manager/cert-manager) | `v1.21.3` | `--cert-manager-version` |
-| [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.5.0` | `--valkey-operator-version` |
+| [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.5.1` | `--valkey-operator-version` |
 | [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.31.0` | `--cnpg-version` |
-| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.9.0` | `--forge-operator-version` |
+| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.9.1` | `--forge-operator-version` |
 | [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.1.0` | `--crucible-version` |
 | [argocd-agent](https://github.com/argoproj-labs/argocd-agent)'s principal, with `--crucible` | `v0.11.1` | none: it has to be the version crucible installs on workload clusters |
 
