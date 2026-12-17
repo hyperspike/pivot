@@ -209,6 +209,7 @@ func (k *K8s) CreateWorkloadGit(w WorkloadGit, user, readerPassword string, ca [
 	// Not limited to the pivot AppProject, as infra-repo is: an agent's
 	// Applications are in projects of their own.
 	creds := k.repoSecret("workload-repos", "git", "https://"+w.Host+"/"+Workloads+"/", readerPassword)
+	// #nosec G101 -- a label that tells Argo CD the Secret's type, not a credential
 	creds.SetLabels(map[string]string{"argocd.argoproj.io/secret-type": "repo-creds"})
 	unstructured.RemoveNestedField(creds.Object, "stringData", "project")
 	unstructured.RemoveNestedField(creds.Object, "stringData", NAME)
