@@ -42,12 +42,12 @@ Two checks can only warn. pivot resolves `--remote` and `--argocd-host` from you
 
 ```text
 $ pivot check --pre
-ok   Kubernetes                      API server v1.37.0
+ok   Kubernetes                      API server v1.38.0
 ok   cluster-admin                   allowed
 ok   default StorageClass            standard
 FAIL IngressClass                    none: install an ingress controller; the Forge gets an Ingress for --remote
 ...
-ok   chart argo-cd                   10.20.6 pulled, checked and renders for v1.37.0
+ok   chart argo-cd                   10.20.6 pulled, checked and renders for v1.38.0
 ```
 
 `-f json` prints the checks as JSON. After a bootstrap, `pivot check` without `--pre` checks that what pivot set up is healthy; see [Checking a bootstrap](day-2.md#checking-a-bootstrap).
@@ -60,7 +60,7 @@ It still:
 
 - runs `git init infra/` and makes signed commits to it
 - pulls and checks every component's chart, so it needs the same internet access as a real run, though it gives up after 30 seconds and only warns
-- renders every chart, for Kubernetes `v1.37.3` since it has no cluster to ask, and writes all the generated files, including `gitea/gitea.yaml` and `init/init.yaml`
+- renders every chart, for Kubernetes `v1.38.0` since it has no cluster to ask, and writes all the generated files, including `gitea/gitea.yaml` and `init/init.yaml`
 
 It skips everything that needs the cluster: applying, creating objects, issuing the pivot CA, the port-forward, fetching Gitea's signing key, and both pushes. So the repo it leaves differs from a real run's:
 

@@ -34,7 +34,13 @@ type apiServer struct {
 	crdApplied   bool
 }
 
-var discovery = map[string]string{
+var discoveryDocs = map[string]string{
+	"/api": `{"kind":"APIVersions","versions":["v1"]}`,
+	"/apis": `{"kind":"APIGroupList","groups":[
+		{"name":"apps","versions":[{"groupVersion":"apps/v1","version":"v1"}]},
+		{"name":"networking.k8s.io","versions":[{"groupVersion":"networking.k8s.io/v1","version":"v1"}]},
+		{"name":"apiextensions.k8s.io","versions":[{"groupVersion":"apiextensions.k8s.io/v1","version":"v1"}]},
+		{"name":"example.com","versions":[{"groupVersion":"example.com/v1","version":"v1"}]}]}`,
 	"/api/v1": `{"kind":"APIResourceList","groupVersion":"v1","resources":[
 		{"name":"namespaces","namespaced":false,"kind":"Namespace"},
 		{"name":"configmaps","namespaced":true,"kind":"ConfigMap"}]}`,
@@ -55,7 +61,7 @@ func (s *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	if body, ok := discovery[r.URL.Path]; ok && r.Method == http.MethodGet {
+	if body, ok := discoveryDocs[r.URL.Path]; ok && r.Method == http.MethodGet {
 		_, _ = w.Write([]byte(body))
 		return
 	}

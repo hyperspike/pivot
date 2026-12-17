@@ -296,9 +296,9 @@ func permanent(err error) bool {
 
 // DryRunKubeVersion is the Kubernetes version a dry run renders charts
 // for, having no cluster to ask.
-const DryRunKubeVersion = "v1.37.3"
+const DryRunKubeVersion = "v1.38.0"
 
-// Server returns the API server's version, such as "v1.37.3", and the
+// Server returns the API server's version, such as "v1.38.0", and the
 // group versions it serves, for rendering charts.
 // A dry run returns DryRunKubeVersion and no group versions.
 func (k *K8s) Server() (string, []string, error) {
