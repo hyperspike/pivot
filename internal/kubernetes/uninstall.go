@@ -50,7 +50,7 @@ type component struct {
 func (k *K8s) components() []component {
 	r := chart.Releases
 	return []component{
-		{name: GITEA, apps: []string{GITEA}, namespaces: []string{k.namespace}},
+		{name: GITEA, apps: []string{GITEA, Workloads}, namespaces: []string{k.namespace}},
 		{name: r[chart.ForgeOperator].Name,
 			apps:       []string{r[chart.ForgeOperator].Name, "gitea-operator"},
 			namespaces: []string{r[chart.ForgeOperator].Namespace, "gitea-operator"},
@@ -78,8 +78,10 @@ func (k *K8s) components() []component {
 // it's left to whoever owns them.
 func keptComponents() []component {
 	r := chart.Releases[chart.Crucible]
-	return []component{{name: r.Name, apps: []string{r.Name}, namespaces: []string{r.Namespace},
-		crdGroups: []string{crucibleGroup}}}
+	return []component{{name: r.Name, apps: []string{r.Name},
+		// The workloads' namespace stays because their Seeds are in it.
+		namespaces: []string{r.Namespace, Workloads},
+		crdGroups:  []string{crucibleGroup}}}
 }
 
 // crucibleGroup is the API group of crucible's kinds.

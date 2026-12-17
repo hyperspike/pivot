@@ -44,6 +44,7 @@ const (
 
 	kindCRD           = "CustomResourceDefinition"
 	kindClusterIssuer = "ClusterIssuer"
+	kindCertificate   = "Certificate"
 	// secretNameKey is a cert-manager Certificate's spec.secretName.
 	secretNameKey = "secretName"
 	// pathTemplate is an ApplicationSet element's path, in its template.
@@ -336,7 +337,7 @@ func CAObjects() []*unstructured.Unstructured {
 		}},
 		{Object: map[string]interface{}{
 			APIVERSION: "cert-manager.io/v1",
-			KIND:       "Certificate",
+			KIND:       kindCertificate,
 			METADATA:   map[string]interface{}{NAME: CAName, NAMESPACE: CertManagerNamespace},
 			SPEC: map[string]interface{}{
 				"isCA":        true,
@@ -604,12 +605,16 @@ func applicationSet(name string, elements []interface{}, spec map[string]interfa
 
 // dirApps is the init ApplicationSet: an Application for each of the
 // infra directories that hold plain manifests, init/ (the AppProject and
-// these ApplicationSets) and gitea/.
+// these ApplicationSets), gitea/ and, on a hub, workloads/.
 func (k *K8s) dirApps() *unstructured.Unstructured {
-	return applicationSet(INIT, []interface{}{
+	elements := []interface{}{
 		map[string]interface{}{PATH: INIT},
 		map[string]interface{}{PATH: GITEA},
-	}, map[string]interface{}{
+	}
+	if len(k.list[Workloads]) > 0 {
+		elements = append(elements, map[string]interface{}{PATH: Workloads})
+	}
+	return applicationSet(INIT, elements, map[string]interface{}{
 		"destination": map[string]interface{}{
 			NAMESPACE: ARGOCD,
 			"server":  inClusterServer,
@@ -875,12 +880,33 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 	return k.createNewForge("repoes", k.infraRepo([]string{user}))
 }
 
-// infraRepo returns the infra Repo, whose main branch only pushers may push
-// to. Argo CD syncs only a signed commit at the head of main, so changes go
-// through pull requests, merged with a merge commit or a squash: the forge
-// makes and signs those. A rebase or a fast-forward would leave the pull
-// request's own, unsigned, commit at the head.
+// infraRepo returns the infra Repo, a protectedRepo.
 func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
+	spec := protectedRepo(pushers)
+	spec["org"] = map[string]interface{}{NAME: infraOrg}
+	// Tells Argo CD about each push, so it needn't wait for its next poll
+	// (#230).
+	spec["webhooks"] = []interface{}{argoWebhook()}
+	return &unstructured.Unstructured{
+		Object: map[string]interface{}{
+			APIVERSION: forgeAPIVersion,
+			KIND:       "Repo",
+			METADATA: map[string]interface{}{
+				NAME:      "infra",
+				NAMESPACE: k.namespace,
+			},
+			SPEC: spec,
+		},
+	}
+}
+
+// protectedRepo returns the spec of a private Repo an Argo CD syncs, whose
+// main branch only pushers may push to. Argo CD syncs only a signed commit at
+// the head of main, so changes go through pull requests, merged with a merge
+// commit or a squash: the forge makes and signs those. A rebase or a
+// fast-forward would leave the pull request's own, unsigned, commit at the
+// head.
+func protectedRepo(pushers []string) map[string]interface{} {
 	// No requiredApprovals: Gitea doesn't count an author's own approval,
 	// so on a forge with one admin nothing could merge. Anyone who may
 	// merge can therefore change the cluster; see README's Security model.
@@ -899,34 +925,18 @@ func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
 		}
 		protection["pushAllowlistUsers"] = users
 	}
-	return &unstructured.Unstructured{
-		Object: map[string]interface{}{
-			APIVERSION: forgeAPIVersion,
-			KIND:       "Repo",
-			METADATA: map[string]interface{}{
-				NAME:      "infra",
-				NAMESPACE: k.namespace,
-			},
-			SPEC: map[string]interface{}{
-				"org": map[string]interface{}{
-					NAME: infraOrg,
-				},
-				"private": true,
-				"settings": map[string]interface{}{
-					"hasPullRequests":           true,
-					"allowMergeCommits":         true,
-					"allowSquashMerge":          true,
-					"allowRebase":               false,
-					"allowRebaseExplicit":       false,
-					"allowFastForwardOnlyMerge": false,
-					"defaultMergeStyle":         "merge",
-				},
-				"branchProtections": []interface{}{protection},
-				// Tells Argo CD about each push, so it needn't wait
-				// for its next poll (#230).
-				"webhooks": []interface{}{argoWebhook()},
-			},
+	return map[string]interface{}{
+		"private": true,
+		"settings": map[string]interface{}{
+			"hasPullRequests":           true,
+			"allowMergeCommits":         true,
+			"allowSquashMerge":          true,
+			"allowRebase":               false,
+			"allowRebaseExplicit":       false,
+			"allowFastForwardOnlyMerge": false,
+			"defaultMergeStyle":         "merge",
 		},
+		"branchProtections": []interface{}{protection},
 	}
 }
 

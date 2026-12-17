@@ -45,6 +45,8 @@ Usage:
 
 Flags:
       --agent-host string                with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at [env PIVOT_AGENT_HOST] (default "argocd-agent.local.net")
+      --workload-git-host string         with --crucible, the DNS name workload clusters pull their git repos from; it can't be --remote [env PIVOT_WORKLOAD_GIT_HOST] (default "workloads.local.net")
+      --workload-allow-from string       with --crucible, the IPs or CIDRs, separated by commas, that may connect to --workload-git-host; any if not set [env PIVOT_WORKLOAD_ALLOW_FROM]
       --argocd-host string               host Argo CD is served at, for SSO through Gitea [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
       --argocd-version string            release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
       --cert-manager-version string      release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
@@ -72,7 +74,9 @@ Gitea's database runs on [CloudNativePG](https://cloudnative-pg.io/): pivot sets
 
 `--crucible` makes the cluster a [crucible](https://github.com/hyperspike/crucible) hub, which bootstraps workload clusters on AWS, GCP, Azure and DigitalOcean. pivot then also installs crucible-operator, and issues `argocd/argocd-agent-ca`, an intermediate of the pivot CA that crucible-operator gives each workload cluster's argocd-agent a certificate from. It's off by default. Run it on a hub `crucible bootstrap` provisioned, which already runs crucible-operator; pivot takes it over and from then on Argo CD delivers it.
 
-A hub also runs [argocd-agent](https://github.com/argoproj-labs/argocd-agent)'s principal, which workload clusters' agents connect to. Set `--agent-host` to the DNS name or IP address they reach it at: it's in the principal's certificate, and has to match `hub.principal` in each workload's crucible `Cluster`. See [Workflow](docs/workflow.md#provisioning-the-hub-209).
+A hub also runs [argocd-agent](https://github.com/argoproj-labs/argocd-agent)'s principal, which workload clusters' agents connect to. Set `--agent-host` to the DNS name or IP address they reach it at: it's in the principal's certificate, and has to match `hub.principal` in each workload's crucible `Cluster`.
+
+Each workload cluster pulls from a git repo of its own in the hub's Gitea, at `--workload-git-host`. `pivot workload add <cluster>` makes the repo, and a Gitea user that can read it and nothing else. See [Workflow](docs/workflow.md#provisioning-the-hub-209).
 
 ## How it works
 

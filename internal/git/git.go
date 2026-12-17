@@ -267,10 +267,18 @@ func (s *Spool) AddComponent(dir, namespace string, values []byte) error {
 // component's directory has, since only one Application can own it. The
 // directory holds file, with the component's other objects, in its place.
 func (s *Spool) AddSharedComponent(dir, namespace string, values []byte, file string, objects []byte) error {
-	w, err := s.Repo.Worktree()
-	if err != nil {
-		return err
-	}
+	return s.addDirectory(dir, namespace, file, objects, map[string][]byte{ValuesFile: values})
+}
+
+// AddDirectory adds dir, a directory of plain manifests in namespace, and
+// commits it: file, which holds objects, and a kustomization of it.
+func (s *Spool) AddDirectory(dir, namespace, file string, objects []byte) error {
+	return s.addDirectory(dir, namespace, file, objects, nil)
+}
+
+// addDirectory is AddDirectory with more files, by name, that the
+// kustomization doesn't list.
+func (s *Spool) addDirectory(dir, namespace, file string, objects []byte, more map[string][]byte) error {
 	k, err := sigsyaml.Marshal(&kusttypes.Kustomization{
 		Namespace: namespace,
 		Resources: []string{file},
@@ -278,19 +286,14 @@ func (s *Spool) AddSharedComponent(dir, namespace string, values []byte, file st
 	if err != nil {
 		return err
 	}
-	files := []struct {
-		name    string
-		content []byte
-	}{{file, objects}, {"kustomization.yaml", k}, {ValuesFile, values}}
-	for _, f := range files {
-		if err := s.writeFile(dir, f.name, f.content); err != nil {
-			return err
-		}
-		if _, err = w.Add(filepath.Join(dir, f.name)); err != nil {
-			return err
-		}
+	files := map[string][]byte{
+		filepath.Join(dir, file):                 objects,
+		filepath.Join(dir, "kustomization.yaml"): k,
 	}
-	return s.commit("adding " + dir)
+	for name, content := range more {
+		files[filepath.Join(dir, name)] = content
+	}
+	return s.Commit("adding "+dir, files)
 }
 
 // WriteValues replaces dir's values.yaml with values and commits it, if

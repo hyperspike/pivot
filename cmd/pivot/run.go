@@ -55,6 +55,13 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err != nil {
 			log.Fatalw("failed to create k8s", "error", err)
 		}
+		hubGit := workloadGit()
+		if viper.GetBool("PIVOT_CRUCIBLE") {
+			if err := hubGit.Validate(viper.GetString("PIVOT_REMOTE"), k8s.Namespace()); err != nil {
+				log.Fatalw("workload clusters can't be given git like this; "+
+					"check --workload-git-host and --workload-allow-from", "error", err)
+			}
+		}
 		pass, err := readPassword(cmd.Flag("password-file").Value.String())
 		if err != nil {
 			log.Fatalw("failed to read password", "error", err)
@@ -146,6 +153,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			Keys:          signingKeys,
 			Agents:        r.Versions.ArgoCDAgent != "",
 		}
+		if r.Versions.Crucible != "" {
+			argo.WorkloadGitHost = hubGit.Host
+		}
 		values, err := argoValues(argo)
 		if err != nil {
 			log.Fatalw("failed to build Argo CD's values", "error", err)
@@ -189,6 +199,18 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		valkey := viper.GetBool("PIVOT_VALKEY")
 		if err := k8s.CreateGitea(user, pass, readerPass, remote, valkey); err != nil {
 			log.Fatalw("failed to create gitea", "error", err)
+		}
+		if r.Versions.Crucible != "" {
+			if err := k8s.CreateWorkloadGit(hubGit, user, readerPass, ca); err != nil {
+				log.Fatalw("failed to set up git for workload clusters", "error", err)
+			}
+			objects, err := k8s.WorkloadsYAML()
+			if err != nil {
+				log.Fatalw("failed to marshal the workloads directory", "error", err)
+			}
+			if err := r.AddDirectory(kubernetes.Workloads, kubernetes.Workloads, "workloads.yaml", objects); err != nil {
+				log.Fatalw("failed to add the workloads directory to the repo", "error", err)
+			}
 		}
 		if err := k8s.WriteGiteaToFile("infra/gitea/gitea.yaml"); err != nil {
 			log.Fatalw("failed to write gitea to file", "error", err)
@@ -644,6 +666,18 @@ func init() {
 		"with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at "+
 			"[env PIVOT_AGENT_HOST]")
 	if err := viper.BindPFlag("PIVOT_AGENT_HOST", runCmd.Flags().Lookup("agent-host")); err != nil {
+		panic(err)
+	}
+	runCmd.Flags().String("workload-git-host", "workloads.local.net",
+		"with --crucible, the DNS name workload clusters pull their git repos from; it can't be --remote "+
+			"[env PIVOT_WORKLOAD_GIT_HOST]")
+	if err := viper.BindPFlag("PIVOT_WORKLOAD_GIT_HOST", runCmd.Flags().Lookup("workload-git-host")); err != nil {
+		panic(err)
+	}
+	runCmd.Flags().String("workload-allow-from", "",
+		"with --crucible, the IPs or CIDRs, separated by commas, that may connect to --workload-git-host; "+
+			"any if not set [env PIVOT_WORKLOAD_ALLOW_FROM]")
+	if err := viper.BindPFlag("PIVOT_WORKLOAD_ALLOW_FROM", runCmd.Flags().Lookup("workload-allow-from")); err != nil {
 		panic(err)
 	}
 	for _, f := range []struct{ flag, env, def string }{

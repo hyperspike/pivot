@@ -49,6 +49,7 @@ If a stage doesn't finish in time, `pivot uninstall` stops, names the object and
 - **`infra/`**, unless you give `--remove-repo`. Once Gitea is gone, it's the only copy of the repo. `pivot uninstall` warns if it has commits Gitea doesn't, or if there's no `infra/` at all.
 - **PersistentVolumes whose reclaim policy is `Retain`.** Deleting a namespace deletes its PersistentVolumeClaims, but these volumes stay. `pivot uninstall` lists them; delete them with `kubectl delete pv` when you're sure you don't need Gitea's data.
 - **crucible, on a hub.** Its Clusters, NodePools and Networks are live clusters, and deleting one whose `deletionPolicy` is `Delete` deletes the cluster, so `pivot uninstall` never touches crucible-operator, its CRDs or anything of its kinds, whichever Application syncs them. Without `--force` it stops on a hub; with it, crucible-operator keeps running without the Argo CD and cert-manager it relies on. To remove crucible, decide what happens to each cluster first, then delete its objects and its `crucible` Application yourself.
+- **The `workloads` namespace, on a hub.** The crucible Seeds for your workload clusters are in it. Their git tokens stop working when Gitea goes, so move the clusters to another git server first: without one they keep running but get no more changes.
 - **Your own apps' objects**, with `--force`. Instances of pivot's CRDs, such as your own `Certificate`s, are deleted with cert-manager, whichever app made them.
 
 ## By hand

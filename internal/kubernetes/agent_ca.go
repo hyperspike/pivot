@@ -39,7 +39,7 @@ const (
 func AgentCACertificate() *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: certManagerGroup + "/v1",
-		KIND:       "Certificate",
+		KIND:       kindCertificate,
 		METADATA:   map[string]interface{}{NAME: AgentCAName, NAMESPACE: ARGOCD},
 		SPEC: map[string]interface{}{
 			"isCA":        true,

@@ -111,6 +111,19 @@ The hub from the section above is the control plane for workload clusters (spoke
 
 To change the host later, edit the `argocd-agent-principal-tls` Certificate in `infra/argocd-agent-principal/principal.yaml`.
 
+### Workload clusters' git
+
+A spoke's Argo CD reads git itself: argocd-agent doesn't carry it. Each spoke has a repo of its own in the hub's Gitea, `workloads/<cluster>`.
+
+1. Bootstrap the hub with `--workload-git-host workloads.example.com`, and `--workload-allow-from` with the addresses the workload clusters and the hub connect from, if you know them.
+2. Run `pivot workload add prod-use1` beside `infra/`. It commits the repo and its read-only user to a branch.
+3. Push the branch and merge the pull request. forge-operator makes the repo, with a first commit, and writes the user's token to the Secret `workloads/prod-use1-git`.
+4. Give the workload cluster the URL, the token, and the CA in the ConfigMap `workloads/workload-git-ca`. The crucible version pivot installs, v0.1.0, can't deliver them, so for now make the [repository Secret](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#repositories) on the workload cluster by hand.
+
+`workloads/` in `infra` is also the place for the cluster's crucible `Seed`, in the namespace `workloads`.
+
+To take a cluster's access away, remove its directory and its line in `workloads/kustomization.yaml`, merge that, then delete its `User` from the hub: Argo CD doesn't prune.
+
 ### What to know
 
 - **Versions move together.** The principal refuses an agent whose version isn't exactly its own, so upgrading it cuts off every workload cluster until its agent is upgraded too. They keep running and syncing from git meanwhile, but the hub doesn't hear from them.
@@ -120,7 +133,7 @@ To change the host later, edit the `argocd-agent-principal-tls` Certificate in `
 
 Still open (tracked in #209):
 
-- In autonomous mode, which git spokes pull from.
+- Serving that git over the agents' mTLS instead of exposing part of Gitea ([#269](https://github.com/hyperspike/pivot/issues/269)).
 - Where the kine datastore for self-managed spokes lives: an independent database, or one hosted on the hub.
 
 ## Logo credits

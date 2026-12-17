@@ -575,7 +575,13 @@ func upgradePassword(k8s *kubernetes.K8s, passwordFile, user string) (string, er
 // AppProject must allow for it, and its version in the README. It checks
 // main out again when it's done, or fails; if it fails, it deletes the
 // branch too, so a run that fixes the cause can make it again.
-func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade) (err error) {
+func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade) error {
+	return onBranch(repo, branch, func() error { return commitPlan(repo, plan) })
+}
+
+// onBranch runs commit on a new branch, then checks main out again. If
+// commit fails, it deletes the branch.
+func onBranch(repo *git.Spool, branch string, commit func() error) (err error) {
 	if err := repo.NewBranch(branch); err != nil {
 		return branchError(err)
 	}
@@ -592,6 +598,11 @@ func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade) (err
 			}
 		}
 	}()
+	return commit()
+}
+
+// commitPlan commits each of plan's upgrades to the branch that's checked out.
+func commitPlan(repo *git.Spool, plan []*plannedUpgrade) error {
 	for _, p := range plan {
 		initYAML, err := repo.ReadFile(git.InitFile)
 		if err != nil {

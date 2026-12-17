@@ -25,6 +25,10 @@ type ArgoSettings struct {
 	// Agents is whether workload clusters' agents connect to this hub, and
 	// keep their Applications in namespaces of their own.
 	Agents bool
+	// WorkloadGitHost is the host workload clusters pull their repos from,
+	// if this is a hub. argocd-server does too, to look up the commit to
+	// sync.
+	WorkloadGitHost string
 }
 
 // Values returns s as Argo CD chart values:
@@ -68,10 +72,14 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 		},
 	}
 	if len(s.CA) > 0 {
-		configs["tls"] = map[string]interface{}{"certificates": map[string]interface{}{
+		certs := map[string]interface{}{
 			s.InClusterHost: string(s.CA),
 			s.GiteaHost:     string(s.CA),
-		}}
+		}
+		if s.WorkloadGitHost != "" {
+			certs[s.WorkloadGitHost] = string(s.CA)
+		}
+		configs["tls"] = map[string]interface{}{"certificates": certs}
 	}
 	if len(s.Keys) > 0 {
 		configs["gpg"] = map[string]interface{}{"keys": gpgKeyData(s.Keys)}
