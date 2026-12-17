@@ -29,6 +29,8 @@
 
 On a hub (`--crucible`), workload clusters connect to argocd-agent's principal on port 443 of a `LoadBalancer` Service, so the cluster needs a load balancer implementation, and the name in `--agent-host` a DNS record for it.
 
+They pull their git repos from `--workload-git-host`, which the same ingress controller serves as `--remote`, so it needs a DNS record that resolves from the workload clusters and from inside the hub. `--workload-allow-from` limits who can connect. It's an ingress-nginx annotation, so another controller ignores it, and the controller has to see the clients' own addresses: with a cloud load balancer that usually means `externalTrafficPolicy: Local` or the PROXY protocol.
+
 | Check | Fails or warns when |
 |---|---|
 | Kubernetes | the API server can't be reached |

@@ -493,6 +493,9 @@ func TestPlanUninstallKeepsCrucible(t *testing.T) {
 		item(seed, "crucible-system", "prod-a"),
 		item(appRes, "argocd", "crucible", finalizers("resources-finalizer.argocd.argoproj.io")),
 		item(appRes, "argocd", "init", byPivot),
+		// Seeds are in the workloads' namespace, so it stays.
+		item(nsRes, "", "workloads", byPivot),
+		item(seed, "workloads", "prod-b"),
 		// pivot's, so deleted.
 		item(certRes, "argocd", "argocd-agent-ca", byPivot),
 		item(nsRes, "", "argocd", byPivot),
@@ -504,7 +507,7 @@ func TestPlanUninstallKeepsCrucible(t *testing.T) {
 		t.Errorf("UserApps = %v; crucible is kept, not a user's", plan.UserApps)
 	}
 	all := strings.Join(stages(plan), "\n")
-	for _, s := range []string{"crucible", "Cluster", "Seed", "seeds"} {
+	for _, s := range []string{"crucible", "Cluster", "Seed", "seeds", "workloads"} {
 		if strings.Contains(all, s) {
 			t.Errorf("plan deletes something of crucible's (%s):\n%s", s, all)
 		}

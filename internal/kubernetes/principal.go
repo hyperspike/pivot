@@ -1,7 +1,6 @@
 package kubernetes
 
 import (
-	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -9,7 +8,6 @@ import (
 	"net"
 
 	"github.com/pkg/errors"
-	goyaml "gopkg.in/yaml.v2"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -93,7 +91,7 @@ func PrincipalObjects(agentHost string) []*unstructured.Unstructured {
 		spec["privateKey"] = map[string]interface{}{
 			"algorithm": "ECDSA", "size": int64(256), "rotationPolicy": "Always",
 		}
-		return argoObject(certManagerV1, "Certificate", name, spec)
+		return argoObject(certManagerV1, kindCertificate, name, spec)
 	}
 	// names are the names a Service of the hub's is reached at.
 	names := func(service string) []interface{} {
@@ -158,7 +156,7 @@ func (k *K8s) CreatePrincipal(agentHost string) error {
 	objs := PrincipalObjects(agentHost)
 	k.list[principalList] = objs
 	gvrs := map[string]schema.GroupVersionResource{
-		"Issuer": issuersGVR, "Certificate": certificatesGVR, "NetworkPolicy": networkPoliciesGVR,
+		"Issuer": issuersGVR, kindCertificate: certificatesGVR, "NetworkPolicy": networkPoliciesGVR,
 	}
 	for _, obj := range objs {
 		k.record(obj)
@@ -200,14 +198,5 @@ func (k *K8s) PrincipalYAML() ([]byte, error) {
 	if len(k.list[principalList]) == 0 {
 		return nil, errors.New("no objects to write, you may need to run CreatePrincipal first")
 	}
-	var b bytes.Buffer
-	for _, obj := range k.list[principalList] {
-		y, err := goyaml.Marshal(obj.Object)
-		if err != nil {
-			return nil, errors.Wrap(err, "")
-		}
-		b.WriteString("---\n")
-		b.Write(y)
-	}
-	return b.Bytes(), nil
+	return marshalAll(k.list[principalList])
 }
