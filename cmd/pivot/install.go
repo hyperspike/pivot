@@ -37,6 +37,12 @@ func (in *installer) install(ctx context.Context, name string, values []byte) er
 	if err := in.repo.AddComponent(r.Name, r.Namespace, values); err != nil {
 		return fmt.Errorf("adding %s to the repo: %w", r.Name, err)
 	}
+	return in.apply(ctx, name, r, values)
+}
+
+// apply renders the chart of name, whose directory is committed, and applies
+// it as r.
+func (in *installer) apply(ctx context.Context, name string, r chart.Release, values []byte) error {
 	c, ok := in.charts[name]
 	if !ok {
 		if in.dryRun {
@@ -66,9 +72,10 @@ func (in *installer) install(ctx context.Context, name string, values []byte) er
 
 // installCrucible makes the cluster a crucible hub: the argocd-agent CA,
 // an intermediate of the pivot CA committed with Argo CD's directory, then
-// crucible-operator, which issues each workload's agent a certificate
-// from it. Argo CD, cert-manager and the pivot CA must be installed.
-func installCrucible(ctx context.Context, in *installer) error {
+// argocd-agent's principal, which workload clusters' agents reach at
+// agentHost, then crucible-operator, which issues each agent a certificate
+// from the CA. Argo CD, cert-manager and the pivot CA must be installed.
+func installCrucible(ctx context.Context, in *installer, agentHost string) error {
 	if err := in.k8s.CreateAgentCA(); err != nil {
 		return fmt.Errorf("issuing the argocd-agent CA: %w", err)
 	}
@@ -80,11 +87,35 @@ func installCrucible(ctx context.Context, in *installer) error {
 	if err := in.repo.AddToKustomization(argo, kubernetes.AgentCAName+".yaml", "resources", ca); err != nil {
 		return fmt.Errorf("adding the argocd-agent CA to the repo: %w", err)
 	}
+	if err := installPrincipal(ctx, in, agentHost); err != nil {
+		return err
+	}
 	values, err := chart.Releases[chart.Crucible].Values()
 	if err != nil {
 		return err
 	}
 	return in.install(ctx, chart.Crucible, values)
+}
+
+// installPrincipal installs argocd-agent's principal in Argo CD's namespace,
+// with its certificates, for agents that reach it at agentHost.
+func installPrincipal(ctx context.Context, in *installer, agentHost string) error {
+	if err := in.k8s.CreatePrincipal(agentHost); err != nil {
+		return fmt.Errorf("setting up argocd-agent's principal: %w", err)
+	}
+	objects, err := in.k8s.PrincipalYAML()
+	if err != nil {
+		return err
+	}
+	r := chart.Releases[chart.ArgoCDAgent]
+	values, err := r.Values()
+	if err != nil {
+		return err
+	}
+	if err := in.repo.AddSharedComponent(r.Name, r.Namespace, values, kubernetes.PrincipalFile, objects); err != nil {
+		return fmt.Errorf("adding %s to the repo: %w", r.Name, err)
+	}
+	return in.apply(ctx, chart.ArgoCDAgent, r, values)
 }
 
 // argoValues are the values Argo CD is installed with: pivot's, and the

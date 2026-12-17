@@ -455,6 +455,7 @@ func TestDrifted(t *testing.T) {
 	full, err := kubernetes.ArgoSettings{
 		ArgoHost: "argocd.example.com", GiteaHost: "git.example.com", InClusterHost: "gitea.pivot.svc",
 		CA: []byte("ca"), Keys: []kubernetes.GPGKey{{ID: "0A0632B0EAA0EA16", Public: []byte("key")}},
+		Agents: true,
 	}.Values()
 	if err != nil {
 		t.Fatal(err)

@@ -22,6 +22,9 @@ type ArgoSettings struct {
 	CA []byte
 	// Keys are the keys Argo CD trusts to sign the infra repo's commits.
 	Keys []GPGKey
+	// Agents is whether workload clusters' agents connect to this hub, and
+	// keep their Applications in namespaces of their own.
+	Agents bool
 }
 
 // Values returns s as Argo CD chart values:
@@ -35,6 +38,11 @@ type ArgoSettings struct {
 //     no access.
 //   - argocd-tls-certs-cm, trusting the pivot CA for Gitea's hosts
 //   - argocd-gpg-keys-cm, holding Keys
+//   - on a hub with Agents, argocd-server's --application-namespaces, so it
+//     shows the Applications of every agent. It's a flag and not the
+//     application.namespaces setting, which the application controller reads
+//     too: an agent's Applications are its cluster's to reconcile, and the
+//     hub's controller must leave them alone.
 func (s ArgoSettings) Values() (map[string]interface{}, error) {
 	// #nosec G117 -- clientSecret is a $secret:key reference Argo CD resolves, not a value
 	oidc, err := goyaml.Marshal(oidcConfig{
@@ -68,8 +76,12 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 	if len(s.Keys) > 0 {
 		configs["gpg"] = map[string]interface{}{"keys": gpgKeyData(s.Keys)}
 	}
-	return map[string]interface{}{
+	values := map[string]interface{}{
 		"global":  map[string]interface{}{"domain": s.ArgoHost},
 		"configs": configs,
-	}, nil
+	}
+	if s.Agents {
+		values["server"] = map[string]interface{}{"extraArgs": []string{"--application-namespaces=*"}}
+	}
+	return values, nil
 }

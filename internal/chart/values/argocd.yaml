@@ -2,7 +2,8 @@
 #
 # pivot run adds the settings it generates for this cluster (the public URL,
 # SSO, RBAC, the pivot CA and the commit signing keys) at the end, under
-# global and configs, so neither may be set above them.
+# global and configs, and server on a crucible hub, so none may be set above
+# them.
 
 crds:
   install: true

@@ -65,7 +65,9 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 			// --crucible is pivot check's own.
 			if hub, _ := cmd.Flags().GetBool("crucible"); hub && versions.Crucible == "" {
 				versions.Crucible = git.DefaultVersions.Crucible
+				versions.ArgoCDAgent = git.DefaultVersions.ArgoCDAgent
 			}
+			argo.Agents = versions.ArgoCDAgent != ""
 			checks = append(checks, checkCharts(ctx, log, k8s, versions, argo)...)
 		} else {
 			if k8s != nil {
@@ -390,5 +392,5 @@ func init() {
 	checkCmd.Flags().String("argocd-host", "argocd.local.net",
 		"--argocd-host passed to pivot run [env PIVOT_ARGOCD_HOST]")
 	checkCmd.Flags().Bool("crucible", false,
-		"--crucible passed to pivot run: check crucible's chart too [env PIVOT_CRUCIBLE]")
+		"--crucible passed to pivot run: check crucible's and argocd-agent's charts too [env PIVOT_CRUCIBLE]")
 }

@@ -22,7 +22,7 @@ import (
 )
 
 // componentVersions are v's releases, by the name the chart package calls
-// each component. crucible is there only if v installs it.
+// each component. crucible and argocd-agent are there only if v installs them.
 func componentVersions(v git.Versions) map[string]string {
 	out := map[string]string{
 		chart.ArgoCD:         v.ArgoCD,
@@ -33,6 +33,9 @@ func componentVersions(v git.Versions) map[string]string {
 	}
 	if v.Crucible != "" {
 		out[chart.Crucible] = v.Crucible
+	}
+	if v.ArgoCDAgent != "" {
+		out[chart.ArgoCDAgent] = v.ArgoCDAgent
 	}
 	return out
 }
@@ -51,7 +54,7 @@ func pinnedCharts(v git.Versions) (map[string]chart.Pin, []string) {
 	var unpinned []string
 	for name, version := range componentVersions(v) {
 		p, ok := chart.DefaultPins[name]
-		if ok && sameRelease(version, p.AppVersion) {
+		if ok && sameRelease(version, p.ComponentRelease()) {
 			pins[name] = p
 		} else {
 			unpinned = append(unpinned, name)
@@ -82,7 +85,7 @@ func pullCharts(ctx context.Context, log *zap.SugaredLogger, v git.Versions) (ma
 	for _, name := range unpinned {
 		want := ""
 		if p, ok := chart.DefaultPins[name]; ok {
-			want = "; this pivot installs " + p.AppVersion
+			want = "; this pivot installs " + p.ComponentRelease()
 		}
 		errs = append(errs, fmt.Errorf("%s %s: %w%s", name, versions[name], errUnpinned, want))
 	}

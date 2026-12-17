@@ -26,6 +26,9 @@ type Versions struct {
 	// Crucible is crucible-operator's release. It's optional: empty means
 	// pivot doesn't install it, so Resolve leaves it empty.
 	Crucible string
+	// ArgoCDAgent is argocd-agent's release, for the principal. It's
+	// installed with Crucible, and is optional in the same way.
+	ArgoCDAgent string
 }
 
 // DefaultVersions are the releases this version of pivot installs and was
@@ -38,6 +41,7 @@ var DefaultVersions = Versions{
 	CNPG:           "v1.31.0",
 	ForgeOperator:  "v0.9.0",
 	Crucible:       "v0.1.0",
+	ArgoCDAgent:    "v0.11.1",
 }
 
 // component is one entry of Versions, with the GitHub repo it is released
@@ -57,6 +61,7 @@ func (v *Versions) components() []component {
 		{"cloudnative-pg", "cloudnative-pg/cloudnative-pg", &v.CNPG, false},
 		{"forge-operator", "hyperspike/forge-operator", &v.ForgeOperator, false},
 		{"crucible", "hyperspike/crucible", &v.Crucible, true},
+		{"argocd-agent", "argoproj-labs/argocd-agent", &v.ArgoCDAgent, true},
 	}
 }
 

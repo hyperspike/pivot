@@ -26,6 +26,12 @@ const (
 	// the way before it expires.
 	agentCADuration = "43800h"
 	agentCAList     = "agent-ca"
+
+	// durationKey and usagesKey are a Certificate's spec.duration and
+	// spec.usages, and usageSign the usage all of pivot's have.
+	durationKey = "duration"
+	usagesKey   = "usages"
+	usageSign   = "digital signature"
 )
 
 // AgentCACertificate is the agent CA: a CA Certificate issued by the pivot
@@ -39,13 +45,13 @@ func AgentCACertificate() *unstructured.Unstructured {
 			"isCA":        true,
 			"commonName":  AgentCAName,
 			secretNameKey: AgentCAName,
-			"duration":    agentCADuration,
+			durationKey:   agentCADuration,
 			"privateKey": map[string]interface{}{
 				"algorithm":      "ECDSA",
 				"size":           int64(256),
 				"rotationPolicy": "Never",
 			},
-			"usages":    []interface{}{"cert sign", "crl sign", "digital signature"},
+			usagesKey:   []interface{}{"cert sign", "crl sign", usageSign},
 			"issuerRef": clusterIssuerRef(CAName),
 		},
 	}}

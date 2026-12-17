@@ -128,7 +128,7 @@ func TestInstallCrucible(t *testing.T) {
 	if err := in.install(ctx, chart.ArgoCD, argoValues); err != nil {
 		t.Fatal(err)
 	}
-	if err := installCrucible(ctx, in); err != nil {
+	if err := installCrucible(ctx, in, "agents.example.com"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -146,6 +146,22 @@ func TestInstallCrucible(t *testing.T) {
 	if ca := read("argocd/argocd-agent-ca.yaml"); !strings.Contains(ca, "kind: Certificate") ||
 		!strings.Contains(ca, "isCA: true") || !strings.Contains(ca, "name: pivot-ca") {
 		t.Errorf("argocd-agent-ca.yaml isn't a CA issued by the pivot CA:\n%s", ca)
+	}
+	// The principal shares Argo CD's namespace, which only Argo CD's
+	// directory may hold.
+	if k := read("argocd-agent-principal/kustomization.yaml"); !strings.Contains(k, "principal.yaml") ||
+		strings.Contains(k, "namespace.yaml") {
+		t.Errorf("argocd-agent-principal/kustomization.yaml:\n%s", k)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "argocd-agent-principal", "namespace.yaml")); !os.IsNotExist(err) {
+		t.Errorf("argocd-agent-principal has a namespace.yaml: %v", err)
+	}
+	if p := read("argocd-agent-principal/principal.yaml"); !strings.Contains(p, "agents.example.com") ||
+		strings.Contains(p, "PRIVATE KEY") {
+		t.Errorf("principal.yaml isn't for the agent host, or holds a key:\n%s", p)
+	}
+	if v := read("argocd-agent-principal/values.yaml"); !strings.Contains(v, git.DefaultVersions.ArgoCDAgent) {
+		t.Errorf("the principal's values don't set its release:\n%s", v)
 	}
 	want, err := chart.Releases[chart.Crucible].Values()
 	if err != nil {
@@ -175,6 +191,9 @@ func TestCrucibleOptional(t *testing.T) {
 	if _, ok := pins[chart.Crucible]; ok {
 		t.Error("crucible's chart is pulled without --crucible")
 	}
+	if _, ok := pins[chart.ArgoCDAgent]; ok {
+		t.Error("argocd-agent's chart is pulled without --crucible")
+	}
 	v.Crucible = git.DefaultVersions.Crucible
 	if pins, _ := pinnedCharts(v); pins[chart.Crucible] != chart.DefaultPins[chart.Crucible] {
 		t.Error("crucible's pinned chart isn't pulled with --crucible")
@@ -183,6 +202,9 @@ func TestCrucibleOptional(t *testing.T) {
 
 func TestCrucibleVersion(t *testing.T) {
 	t.Cleanup(viper.Reset)
+	if got := agentVersion(); got != "" {
+		t.Errorf("argocd-agent without --crucible: %q, want none", got)
+	}
 	viper.Set("PIVOT_CRUCIBLE_VERSION", "v0.2.0")
 	if got := crucibleVersion(); got != "" {
 		t.Errorf("without --crucible: %q, want none", got)
@@ -194,5 +216,12 @@ func TestCrucibleVersion(t *testing.T) {
 	viper.Set("PIVOT_CRUCIBLE_VERSION", "")
 	if got := crucibleVersion(); got != git.DefaultVersions.Crucible {
 		t.Errorf("with --crucible: %q, want %s", got, git.DefaultVersions.Crucible)
+	}
+	if got := agentVersion(); got != git.DefaultVersions.ArgoCDAgent {
+		t.Errorf("argocd-agent with --crucible: %q, want %s", got, git.DefaultVersions.ArgoCDAgent)
+	}
+	// The chart's appVersion is another release than the one it installs.
+	if pins, unpinned := pinnedCharts(git.DefaultVersions); len(unpinned) != 0 || pins[chart.ArgoCDAgent].Version == "" {
+		t.Errorf("a hub's charts aren't all pinned: %v", unpinned)
 	}
 }

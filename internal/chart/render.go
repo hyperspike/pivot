@@ -45,6 +45,8 @@ var Releases = map[string]Release{
 	// crucible-system/crucible-controller-manager, which this release name
 	// and namespace give it.
 	Crucible: {Name: Crucible, Namespace: "crucible-system"},
+	// The principal works on Argo CD's objects, in Argo CD's namespace.
+	ArgoCDAgent: {Name: ArgoCDAgent, Namespace: "argocd"},
 }
 
 //go:embed values/*.yaml

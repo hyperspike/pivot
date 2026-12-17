@@ -25,6 +25,7 @@ func TestResolveDefaults(t *testing.T) {
 	want.CertManager = "v1.0.0"
 	// crucible is optional: left empty, it isn't installed.
 	want.Crucible = ""
+	want.ArgoCDAgent = ""
 	if got != want {
 		t.Errorf("Resolve() = %+v, want %+v", got, want)
 	}

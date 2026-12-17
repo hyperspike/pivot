@@ -342,7 +342,7 @@ func CAObjects() []*unstructured.Unstructured {
 				"isCA":        true,
 				"commonName":  CAName,
 				secretNameKey: CAName,
-				"duration":    "87600h",
+				durationKey:   "87600h",
 				"privateKey":  map[string]interface{}{"algorithm": "ECDSA", "size": int64(256)},
 				"issuerRef":   clusterIssuerRef(selfSignedIssuer),
 			},

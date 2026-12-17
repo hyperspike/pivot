@@ -432,6 +432,7 @@ func TestDefaultPins(t *testing.T) {
 		"valkey-operator": v.ValkeyOperator,
 		"forge-operator":  v.ForgeOperator,
 		"crucible":        v.Crucible,
+		ArgoCDAgent:       v.ArgoCDAgent,
 	}
 	sources, err := Sources()
 	if err != nil {
@@ -453,7 +454,8 @@ func TestDefaultPins(t *testing.T) {
 		if src.Chart != name {
 			t.Errorf("%s: source is for chart %s", name, src.Chart)
 		}
-		if len(src.Signers) == 0 {
+		// argocd-agent signs with cosign only; see sources.
+		if len(src.Signers) == 0 && name != ArgoCDAgent {
 			t.Errorf("%s: no signing key", name)
 		}
 		for _, e := range src.Signers {
@@ -467,7 +469,7 @@ func TestDefaultPins(t *testing.T) {
 			continue
 		}
 		// CloudNativePG's appVersion has no "v".
-		if strings.TrimPrefix(p.AppVersion, "v") != strings.TrimPrefix(app, "v") {
+		if strings.TrimPrefix(p.ComponentRelease(), "v") != strings.TrimPrefix(app, "v") {
 			t.Errorf("%s: pinned chart %s is for %s, but pivot installs %s", name, p.Version, p.AppVersion, app)
 		}
 		if err := p.Digest.Validate(); err != nil {

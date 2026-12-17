@@ -64,7 +64,7 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 	}
 	log.Infow("component versions", "argocd", v.ArgoCD, "cert-manager", v.CertManager,
 		"valkey-operator", v.ValkeyOperator, "cloudnative-pg", v.CNPG,
-		"forge-operator", v.ForgeOperator, "crucible", v.Crucible)
+		"forge-operator", v.ForgeOperator, "crucible", v.Crucible, "argocd-agent", v.ArgoCDAgent)
 	repo, err := git.PlainInitWithOptions(path, &git.PlainInitOptions{
 		Bare: false,
 		InitOptions: git.InitOptions{
@@ -252,10 +252,6 @@ const ValuesFile = "values.yaml"
 // the chart is installed in. Argo CD renders the chart with the values, and
 // applies the kustomization as well.
 func (s *Spool) AddComponent(dir, namespace string, values []byte) error {
-	w, err := s.Repo.Worktree()
-	if err != nil {
-		return err
-	}
 	ns, err := sigsyaml.Marshal(map[string]interface{}{
 		"apiVersion": "v1",
 		"kind":       "Namespace",
@@ -264,9 +260,20 @@ func (s *Spool) AddComponent(dir, namespace string, values []byte) error {
 	if err != nil {
 		return err
 	}
+	return s.AddSharedComponent(dir, namespace, values, "namespace.yaml", ns)
+}
+
+// AddSharedComponent is AddComponent for a component in a namespace another
+// component's directory has, since only one Application can own it. The
+// directory holds file, with the component's other objects, in its place.
+func (s *Spool) AddSharedComponent(dir, namespace string, values []byte, file string, objects []byte) error {
+	w, err := s.Repo.Worktree()
+	if err != nil {
+		return err
+	}
 	k, err := sigsyaml.Marshal(&kusttypes.Kustomization{
 		Namespace: namespace,
-		Resources: []string{"namespace.yaml"},
+		Resources: []string{file},
 	})
 	if err != nil {
 		return err
@@ -274,7 +281,7 @@ func (s *Spool) AddComponent(dir, namespace string, values []byte) error {
 	files := []struct {
 		name    string
 		content []byte
-	}{{"namespace.yaml", ns}, {"kustomization.yaml", k}, {ValuesFile, values}}
+	}{{file, objects}, {"kustomization.yaml", k}, {ValuesFile, values}}
 	for _, f := range files {
 		if err := s.writeFile(dir, f.name, f.content); err != nil {
 			return err

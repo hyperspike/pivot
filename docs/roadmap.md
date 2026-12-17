@@ -13,7 +13,7 @@ The order is security → bootstrap (managed clusters first) → multi-cluster.
 1. **Security model.** Done: the pivot CA, a read-only Argo CD user, the `pivot` namespace and AppProject, and `--password-file` ([#210](https://github.com/hyperspike/pivot/pull/210)); Argo CD SSO through Gitea ([#213](https://github.com/hyperspike/pivot/issues/213)); signed commits that Argo CD verifies ([#243](https://github.com/hyperspike/pivot/issues/243)). See [Security model](security-model.md).
 2. **Remove single-cluster assumptions.** Make the org and repo names configurable, and add per-provider overlays for the StorageClass and for how Gitea is exposed.
 3. **Bootstrap**, in [crucible](https://github.com/hyperspike/crucible). Provision the hub on EKS, GKE, AKS or DOKS, run `pivot run --crucible` on it once, then import the hub's cluster definition into `infra`. pivot's part, `--crucible`, is done. See [Provisioning the hub](workflow.md#provisioning-the-hub-209).
-4. **Multi-cluster** with argocd-agent: pull-based hub and spokes, with mTLS certificates from an intermediate of the pivot CA. The CA is done; the principal is next. See [Planned: multi-cluster](workflow.md#planned-multi-cluster-209).
+4. **Multi-cluster** with argocd-agent: pull-based hub and spokes, with mTLS certificates from an intermediate of the pivot CA. The hub's side is done: `pivot run --crucible` installs the principal. It hasn't been tried with a workload cluster yet. See [Multi-cluster](workflow.md#multi-cluster-209).
 5. **kine** as the datastore for self-managed workload clusters. Where that datastore lives is still open.
 
 ## Documentation
