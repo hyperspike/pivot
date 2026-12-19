@@ -30,7 +30,7 @@ $ pivot upgrade --dry-run
 argo-cd: v3.6.4 → v3.7.0 (chart 10.21.0)
 cert-manager: up to date, chart v1.21.3
 ...
-forgejo: 11.0.1 → 17.0.3 (spec.image of the Forge in forgejo/forgejo.yaml)
+forgejo: 11.0.1 → 17.0.4 (spec.image of the Forge in forgejo/forgejo.yaml)
 $ pivot upgrade argo-cd
 argo-cd: v3.6.4 → v3.7.0 (chart 10.21.0)
 

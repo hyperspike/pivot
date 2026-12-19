@@ -196,10 +196,11 @@ func TestForgejoUpgrade(t *testing.T) {
 		repo + "11.0.1":          {to: ForgejoImage},
 		repo + "16.2.0-rootless": {to: ForgejoImage + "-rootless"},
 		repo + "17.0.2":          {to: ForgejoImage},
+		repo + "17.0.3":          {to: ForgejoImage},
 		// Up to date, or newer: left.
-		repo + "17.0.3":          {note: "up to date"},
-		repo + "17.0.3-rootless": {note: "up to date"},
-		repo + "17.0.4":          {note: "not downgraded"},
+		repo + "17.0.4":          {note: "up to date"},
+		repo + "17.0.4-rootless": {note: "up to date"},
+		repo + "17.0.5":          {note: "not downgraded"},
 		repo + "18.0.0-rootless": {note: "not downgraded"},
 		// Gitea, which forge-operator upgrades.
 		"": {note: "runs Gitea"},

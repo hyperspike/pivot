@@ -118,7 +118,7 @@ A spoke's Argo CD reads git itself: argocd-agent doesn't carry it. Each spoke ha
 1. Bootstrap the hub with `--workload-git-host workloads.example.com`, and `--workload-allow-from` with the addresses the workload clusters and the hub connect from, if you know them.
 2. Run `pivot workload add prod-use1` beside `infra/`. It commits the repo and its read-only user to a branch.
 3. Push the branch and merge the pull request. forge-operator makes the repo, with a first commit, and writes the user's token to the Secret `workloads/prod-use1-git`.
-4. Give the workload cluster the URL, the token, and the CA in the ConfigMap `workloads/workload-git-ca`. The crucible version pivot installs, v0.1.0, can't deliver them, so for now make the [repository Secret](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#repositories) on the workload cluster by hand.
+4. Point the cluster's crucible `Seed` at them, in `spec.git`: `url` is the repo `pivot workload add` printed, `credentials` names the Secret `prod-use1-git`, and `ca` names the ConfigMap `workload-git-ca`, unless the host's certificate is publicly trusted. The `Seed` has to be in `workloads`, the namespace both are in. The seed writes Argo CD's repository Secret on the workload cluster and adds the CA to `argocd-tls-certs-cm`. Until both the Secret and the ConfigMap exist, the `Seed` stays `Pending` with reason `GitCredentials`, and no cluster is created. When either changes, the hub launches the seed again within 10 minutes, which also renews the agent's certificate. The seed makes no Application, so something on the workload cluster still has to sync the repo.
 
 `workloads/` in `infra` is also the place for the cluster's crucible `Seed`, in the namespace `workloads`.
 
