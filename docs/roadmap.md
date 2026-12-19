@@ -10,8 +10,8 @@ The open issues, grouped. The order of the next phase is set in [#209](https://g
 
 The order is security → bootstrap (managed clusters first) → multi-cluster.
 
-1. **Security model.** Done: the pivot CA, a read-only Argo CD user, the `pivot` namespace and AppProject, and `--password-file` ([#210](https://github.com/hyperspike/pivot/pull/210)); Argo CD SSO through Gitea ([#213](https://github.com/hyperspike/pivot/issues/213)); signed commits that Argo CD verifies ([#243](https://github.com/hyperspike/pivot/issues/243)). See [Security model](security-model.md).
-2. **Remove single-cluster assumptions.** Make the org and repo names configurable, and add per-provider overlays for the StorageClass and for how Gitea is exposed.
+1. **Security model.** Done: the pivot CA, a read-only Argo CD user, the `pivot` namespace and AppProject, and `--password-file` ([#210](https://github.com/hyperspike/pivot/pull/210)); Argo CD SSO through the forge ([#213](https://github.com/hyperspike/pivot/issues/213)); signed commits that Argo CD verifies ([#243](https://github.com/hyperspike/pivot/issues/243)). See [Security model](security-model.md).
+2. **Remove single-cluster assumptions.** Make the org and repo names configurable, and add per-provider overlays for the StorageClass and for how the forge is exposed.
 3. **Bootstrap**, in [crucible](https://github.com/hyperspike/crucible). Provision the hub on EKS, GKE, AKS or DOKS, run `pivot run --crucible` on it once, then import the hub's cluster definition into `infra`. pivot's part, `--crucible`, is done. See [Provisioning the hub](workflow.md#provisioning-the-hub-209).
 4. **Multi-cluster** with argocd-agent: pull-based hub and spokes, with mTLS certificates from an intermediate of the pivot CA. The hub's side is done: `pivot run --crucible` installs the principal. It hasn't been tried with a workload cluster yet. See [Multi-cluster](workflow.md#multi-cluster-209).
 5. **kine** as the datastore for self-managed workload clusters. Where that datastore lives is still open.
@@ -40,11 +40,11 @@ These issues ask for documentation. Each now has a page, and the issue stays ope
 ## Optional components
 
 - [#228](https://github.com/hyperspike/pivot/issues/228) Secrets management: sealed-secrets, SOPS or External Secrets Operator
-- [#236](https://github.com/hyperspike/pivot/issues/236) Public TLS (ACME) and external-dns for Gitea and Argo CD
+- [#236](https://github.com/hyperspike/pivot/issues/236) Public TLS (ACME) and external-dns for the forge and Argo CD
 - [#237](https://github.com/hyperspike/pivot/issues/237) Push-mirror `infra` outside the cluster
 - [#240](https://github.com/hyperspike/pivot/issues/240) OPA Gatekeeper policies and Argo CD notifications
-- [#239](https://github.com/hyperspike/pivot/issues/239) A Gitea Actions runner and a sample app
-- [#241](https://github.com/hyperspike/pivot/issues/241) argocd-image-updater, pulling from the Gitea registry
+- [#239](https://github.com/hyperspike/pivot/issues/239) An Actions runner for the forge, and a sample app
+- [#241](https://github.com/hyperspike/pivot/issues/241) argocd-image-updater, pulling from the forge's registry
 - [#238](https://github.com/hyperspike/pivot/issues/238) An air-gapped bundle (scope undecided)
 
 ## CI

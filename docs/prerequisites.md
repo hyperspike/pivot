@@ -5,14 +5,14 @@
 ## The cluster
 
 - **cluster-admin rights** for the context pivot uses (`--context`, or the current one). pivot installs CRDs, ClusterIssuers, ClusterRoles and webhook configurations, and creates namespaces.
-- **A default StorageClass.** Gitea and its Postgres database use PersistentVolumeClaims and don't name a class.
+- **A default StorageClass.** The forge and its Postgres database use PersistentVolumeClaims and don't name a class.
 - **An ingress controller.** pivot doesn't install one. The `Forge` gets an Ingress for `--remote` (default `git.local.net`). For SSO, Argo CD must also be reachable at `https://<--argocd-host>` (default `argocd.local.net`). pivot doesn't create an Ingress for Argo CD, so you expose `argocd-server` yourself.
-- **DNS that resolves from inside the cluster.** argocd-server checks SSO tokens against Gitea's public address, `https://<--remote>/`, so that name must resolve and be reachable from pods. An `/etc/hosts` entry on your workstation isn't enough. Public certificates and external-dns are proposed in [#236](https://github.com/hyperspike/pivot/issues/236).
+- **DNS that resolves from inside the cluster.** argocd-server checks SSO tokens against the forge's public address, `https://<--remote>/`, so that name must resolve and be reachable from pods. An `/etc/hosts` entry on your workstation isn't enough. Public certificates and external-dns are proposed in [#236](https://github.com/hyperspike/pivot/issues/236).
 - **Outbound internet access** while `pivot run` runs and while the components start:
   - the registries the components' Helm charts come from: `ghcr.io` (Argo CD, CloudNativePG, valkey-operator, forge-operator) and `quay.io` (cert-manager)
   - the container registries the component images come from
 
-  Once pivot has pushed the charts to Gitea's package registry, Argo CD pulls them from there, not from the internet.
+  Once pivot has pushed the charts to the forge's package registry, Argo CD pulls them from there, not from the internet.
 
   Air-gapped installs aren't supported. See [#238](https://github.com/hyperspike/pivot/issues/238).
 - **A Kubernetes version that every pinned component supports.** pivot stops if a chart's `kubeVersion` excludes the cluster's, but doesn't test or enforce a minimum of its own yet. Check the release notes of the versions in [Component versions](../README.md#component-versions).
@@ -66,10 +66,10 @@ It still:
 - pulls and checks every component's chart, so it needs the same internet access as a real run, though it gives up after 30 seconds and only warns
 - renders every chart, for Kubernetes `v1.38.0` since it has no cluster to ask, and writes all the generated files, including `gitea/gitea.yaml` and `init/init.yaml`
 
-It skips everything that needs the cluster: applying, creating objects, issuing the pivot CA, the port-forward, fetching Gitea's signing key, and both pushes. So the repo it leaves differs from a real run's:
+It skips everything that needs the cluster: applying, creating objects, issuing the pivot CA, the port-forward, fetching the forge's signing key, and both pushes. So the repo it leaves differs from a real run's:
 
 - `argocd/values.yaml` has no `configs.tls`, and its `oidc.config` no `rootCA`, since no CA was issued.
-- The `pivot` AppProject trusts only pivot's bootstrap key, since there is no Gitea to fetch a key from.
+- The `pivot` AppProject trusts only pivot's bootstrap key, since there is no forge to fetch a key from.
 - The AppProject's namespaces and cluster-scoped kinds still come from the charts pivot would have applied, with each kind's scope guessed from a list rather than asked of the cluster.
 - A chart it couldn't pull isn't rendered, and is left out of the `charts` ApplicationSet.
 

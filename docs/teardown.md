@@ -11,7 +11,7 @@ pivot uninstall             # print it, ask you to type the context's name, then
 
 ## Why the order matters
 
-- **Argo CD manages itself and Gitea.** It has to stop reconciling first, or it may recreate what's deleted.
+- **Argo CD manages itself and the forge.** It has to stop reconciling first, or it may recreate what's deleted.
 - **The operators' finalizers need their controllers.** A `Forge` can't finish deleting without forge-operator, and its database can't without CloudNativePG (or postgres-operator, on repos bootstrapped before [#249](https://github.com/hyperspike/pivot/issues/249)). A namespace hangs in `Terminating` if a controller goes before the objects it finalizes.
 - **Deleting a CRD deletes every object of that kind.** CRDs go last.
 
@@ -26,7 +26,7 @@ It lists every object on the cluster and keeps the ones that are pivot's:
 Then it deletes them in stages, waiting until each stage's objects, and what they own, are gone before starting the next:
 
 1. **Stop Argo CD.** Its controllers are scaled to zero, then its Applications, ApplicationSets and AppProjects are deleted with Argo CD's finalizers removed, so Argo CD deletes nothing of what they deployed. While the ApplicationSet controller runs, it could put a finalizer back on an Application it generated.
-2. **Gitea.** Its users, orgs, repos and OAuth apps, then the `Forge`, then Gitea's namespace, while forge-operator, valkey-operator and CloudNativePG still run.
+2. **The forge.** Its users, orgs, repos and OAuth apps, then the `Forge`, then the forge's namespace, while forge-operator, valkey-operator and CloudNativePG still run.
 3. **The operators' remaining custom resources**, such as the Valkey and the database.
 4. **Each component**, in the reverse of the order `pivot run` installed them: forge-operator, valkey-operator, CloudNativePG, then Argo CD. Each one's webhook configurations go first and its namespace last.
 5. **cert-manager's custom resources**, the pivot CA among them, then cert-manager.
@@ -41,15 +41,15 @@ If a stage doesn't finish in time, `pivot uninstall` stops, names the object and
 | `--dry-run`, `-d` | Print what would be deleted, and stop. `-f json` prints it as JSON. |
 | `--yes`, `-y` | Don't ask. Without it, `pivot uninstall` needs a terminal to ask on. |
 | `--force` | Uninstall even when Argo CD manages Applications that aren't pivot's, or the cluster is a crucible hub. Without it, `pivot uninstall` lists them and stops. With it, their Applications are removed without deleting what they deployed, which stays in the cluster, unmanaged. |
-| `--remove-repo` | Remove `infra/` too, once the cluster is clean. It's refused, before anything is deleted, if `infra/` has commits Gitea doesn't. |
+| `--remove-repo` | Remove `infra/` too, once the cluster is clean. It's refused, before anything is deleted, if `infra/` has commits the forge doesn't. |
 | `--namespace`, `-n` | The `--namespace` you gave `pivot run`, if you changed it. |
 
 ### What it leaves
 
-- **`infra/`**, unless you give `--remove-repo`. Once Gitea is gone, it's the only copy of the repo. `pivot uninstall` warns if it has commits Gitea doesn't, or if there's no `infra/` at all.
-- **PersistentVolumes whose reclaim policy is `Retain`.** Deleting a namespace deletes its PersistentVolumeClaims, but these volumes stay. `pivot uninstall` lists them; delete them with `kubectl delete pv` when you're sure you don't need Gitea's data.
+- **`infra/`**, unless you give `--remove-repo`. Once the forge is gone, it's the only copy of the repo. `pivot uninstall` warns if it has commits the forge doesn't, or if there's no `infra/` at all.
+- **PersistentVolumes whose reclaim policy is `Retain`.** Deleting a namespace deletes its PersistentVolumeClaims, but these volumes stay. `pivot uninstall` lists them; delete them with `kubectl delete pv` when you're sure you don't need the forge's data.
 - **crucible, on a hub.** Its Clusters, NodePools and Networks are live clusters, and deleting one whose `deletionPolicy` is `Delete` deletes the cluster, so `pivot uninstall` never touches crucible-operator, its CRDs or anything of its kinds, whichever Application syncs them. Without `--force` it stops on a hub; with it, crucible-operator keeps running without the Argo CD and cert-manager it relies on. To remove crucible, decide what happens to each cluster first, then delete its objects and its `crucible` Application yourself.
-- **The `workloads` namespace, on a hub.** The crucible Seeds for your workload clusters are in it. Their git tokens stop working when Gitea goes, so move the clusters to another git server first: without one they keep running but get no more changes.
+- **The `workloads` namespace, on a hub.** The crucible Seeds for your workload clusters are in it. Their git tokens stop working when the forge goes, so move the clusters to another git server first: without one they keep running but get no more changes.
 - **Your own apps' objects**, with `--force`. Instances of pivot's CRDs, such as your own `Certificate`s, are deleted with cert-manager, whichever app made them.
 
 ## By hand
@@ -66,7 +66,7 @@ These are the same steps, run with `kubectl`. Run them from the directory that h
    kubectl -n argocd delete applications --all
    ```
 
-2. **Delete Gitea and its resources** while forge-operator, CloudNativePG and valkey-operator are still running, and wait for them to go:
+2. **Delete the forge and its resources** while forge-operator, CloudNativePG and valkey-operator are still running, and wait for them to go:
 
    ```bash
    kubectl -n pivot delete repoes,orgs,users --all --wait
