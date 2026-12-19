@@ -9,6 +9,7 @@
 - [From Zalando postgres-operator to CloudNativePG](#from-zalando-postgres-operator-to-cloudnativepg) ([#249](https://github.com/hyperspike/pivot/issues/249))
 - [Syncing with server-side apply](#syncing-with-server-side-apply), needed before upgrading Argo CD or CloudNativePG through git
 - [Fixing the SSO issuer](#fixing-the-sso-issuer), for repos whose `oidc.config` issuer ends in a slash
+- [Giving the forge's Ingress a certificate](#giving-the-forges-ingress-a-certificate), for repos whose `Forge` has no `spec.ingress.certificate`
 
 `pivot upgrade` ([#235](https://github.com/hyperspike/pivot/issues/235)) moves the components to the releases a newer pivot pins. It doesn't do the migrations below. Renovate pull requests are another option discussed in [#229](https://github.com/hyperspike/pivot/issues/229).
 
@@ -304,3 +305,21 @@ configs:
 ```
 
 Merge it through a pull request.
+
+## Giving the forge's Ingress a certificate
+
+pivot used to create the `Forge` without `spec.ingress.certificate`. forge-operator then issues no certificate for the Ingress at `--remote`, and the ingress controller serves its own default one. Argo CD refuses it, so it can't pull the charts from the forge's registry, whose token endpoint is at `--remote`, and SSO fails too. The Applications from the `charts` ApplicationSet show `x509: certificate is valid for ingress.local, not git.example.com`.
+
+If you made the `gitea-ingress-tls` Secret in the pivot namespace yourself, leave this alone: cert-manager would overwrite it. Otherwise, in `gitea/gitea.yaml`, add `certificate` to the `Forge`'s `ingress`:
+
+```yaml
+kind: Forge
+spec:
+  ingress:
+    host: git.example.com
+    certificate:
+      issuer: pivot-ca
+      issuerKind: ClusterIssuer
+```
+
+Merge it through a pull request. The `gitea` Application comes from git, not the registry, so Argo CD syncs it even while the charts fail.

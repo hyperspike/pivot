@@ -153,6 +153,14 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 	if issuer, _, _ := unstructured.NestedString(gitea.Object, SPEC, "certIssuer"); issuer != CAName {
 		t.Errorf("certIssuer = %q", issuer)
 	}
+	// The Ingress serves domain with a pivot CA certificate, which Argo CD
+	// trusts for SSO and the registry's token endpoint.
+	if issuer, _, _ := unstructured.NestedString(gitea.Object, SPEC, "ingress", "certificate", "issuer"); issuer != CAName {
+		t.Errorf("ingress.certificate.issuer = %q, want %q", issuer, CAName)
+	}
+	if kind, _, _ := unstructured.NestedString(gitea.Object, SPEC, "ingress", "certificate", "issuerKind"); kind != kindClusterIssuer {
+		t.Errorf("ingress.certificate.issuerKind = %q, want %q", kind, kindClusterIssuer)
+	}
 	if provider, _, _ := unstructured.NestedString(gitea.Object, SPEC, "postgres", "provider"); provider != PostgresProvider {
 		t.Errorf("postgres.provider = %q, want %q", provider, PostgresProvider)
 	}

@@ -790,6 +790,15 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 				"trustCertIssuer": true,
 				"ingress": map[string]interface{}{
 					"host": domain,
+					// The Ingress's own certificate, from the pivot CA.
+					// forge-operator issues none without this, and the
+					// ingress controller then serves its default one,
+					// which Argo CD refuses at domain: as the OIDC
+					// issuer, and as the registry's token endpoint.
+					"certificate": map[string]interface{}{
+						"issuer":     CAName,
+						"issuerKind": kindClusterIssuer,
+					},
 				},
 				// The forge signs the commits it makes, merges above
 				// all, with a key the operator generates. Argo CD
