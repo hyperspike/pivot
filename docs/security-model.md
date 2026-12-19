@@ -22,14 +22,14 @@ Since signed commits ([#243](https://github.com/hyperspike/pivot/issues/243)), t
 The same applies to anything that can act as one of those:
 
 - **The forge's admin credentials.** The `pivot` user's password is in the `<user>-password` Secret in the pivot namespace. `pivot password` reads it.
-- **`pivot proxy`.** It port-forwards to `gitea-0`. Anyone who can port-forward in the pivot namespace can reach the forge directly.
+- **`pivot proxy`.** It port-forwards to the forge's pod, `forgejo-0`. Anyone who can port-forward in the pivot namespace can reach the forge directly.
 - **The forge itself, and its database.** Both run in the cluster they manage.
 
 **kubectl with cluster-admin bypasses git entirely.** Self-heal reverts changes to objects Argo CD manages, but cluster-admin can still create objects outside git, read Secrets, or change the Applications and Argo CD itself. See [Sync policy](day-2.md#sync-policy).
 
 ## How Argo CD decides what to sync
 
-1. argocd-repo-server pulls `https://gitea.<namespace>.svc/infra/infra` as the `argocd` user. That user is only in the `readers` team, which can read code and packages and nothing else. TLS is verified against the pivot CA (`configs.tls` in `argocd/values.yaml`).
+1. argocd-repo-server pulls `https://forgejo.<namespace>.svc/infra/infra` as the `argocd` user. That user is only in the `readers` team, which can read code and packages and nothing else. TLS is verified against the pivot CA (`configs.tls` in `argocd/values.yaml`).
 2. The `pivot` AppProject's `sourceIntegrity` policy (`init/init.yaml`) uses `mode: head`. The commit at the target revision must be signed by a key in `argocd-gpg-keys-cm` (`configs.gpg` in `argocd/values.yaml`) whose ID the policy lists. Only the head commit is checked, not its ancestors, because a pull request's own commits are unsigned and only the merge commit is signed.
 3. If the check passes, Argo CD applies the commit, but only to the namespaces and cluster-scoped kinds that `pivot run` applied, since those are all the `pivot` AppProject allows. A change that needs a new namespace or kind has to widen the AppProject first. See [Adding an app](day-2.md#adding-an-app).
 4. If the check fails, the Application shows a `ComparisonError` and nothing is synced. See [Troubleshooting](../TUTORIAL.md#troubleshooting).
@@ -54,7 +54,7 @@ A rebase or fast-forward merge would leave a pull request's own commit, which is
 
 A signature shows that a change reached `main` through the forge. It doesn't show that anyone reviewed it. pivot doesn't require approvals: the forge doesn't count an author's approval of their own pull request, so on a forge with a single admin nothing could ever merge.
 
-Once there's more than one admin, require reviews. Do it through a pull request, by setting these on the `main` rule under `branchProtections` of the `infra` `Repo` in `gitea/gitea.yaml`:
+Once there's more than one admin, require reviews. Do it through a pull request, by setting these on the `main` rule under `branchProtections` of the `infra` `Repo` in `forgejo/forgejo.yaml`:
 
 ```yaml
 branchProtections:
@@ -101,7 +101,7 @@ None of them are committed to `infra`. For your own Secrets, see [Secrets](day-2
 Each workload cluster's Argo CD pulls from the hub's forge over HTTPS, so part of the forge is reachable from outside the hub. pivot keeps that part small:
 
 - **One path.** `--workload-git-host` has an Ingress of its own, `gitea-workloads`, that serves only `/workloads`, the org with the workloads' repos. The forge's API, its sign-in page, its package registry and `infra` aren't served there. git itself takes a password, though, so someone who has an admin's could still use it there: `main` takes no pushes, but other branches do.
-- **Limited addresses.** `--workload-allow-from` sets which addresses may connect. Without it, any may. To change it later, edit the `nginx.ingress.kubernetes.io/whitelist-source-range` annotation in `infra/gitea/gitea.yaml`, and keep the hub's own outbound address in it, since argocd-server uses the same host to look up commits.
+- **Limited addresses.** `--workload-allow-from` sets which addresses may connect. Without it, any may. To change it later, edit the `nginx.ingress.kubernetes.io/whitelist-source-range` annotation in `infra/forgejo/forgejo.yaml`, and keep the hub's own outbound address in it, since argocd-server uses the same host to look up commits.
 - **A credential each.** `pivot workload add` gives a cluster a forge bot that can read its own repo and nothing else, so a stolen token exposes one cluster's repo. A token is valid from any allowed address until it's replaced: delete the Secret `workloads/<cluster>-git` and forge-operator revokes it and makes another.
 - **Apart from the forge's own Secrets.** The tokens are in the namespace `workloads`, because a crucible Seed can hand a Secret in its namespace to a cloud account. Put Seeds there, not in `pivot`, which has the admin password.
 

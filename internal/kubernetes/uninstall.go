@@ -50,7 +50,9 @@ type component struct {
 func (k *K8s) components() []component {
 	r := chart.Releases
 	return []component{
-		{name: GITEA, apps: []string{GITEA, Workloads}, namespaces: []string{k.namespace}},
+		// The forge's Application is named after its Forge: forgejo, or
+		// gitea, as pivot v0.6.0 and earlier named every Forge.
+		{name: GITEA, apps: []string{Forgejo.Name(), Gitea.Name(), Workloads}, namespaces: []string{k.namespace}},
 		{name: r[chart.ForgeOperator].Name,
 			apps:       []string{r[chart.ForgeOperator].Name, "gitea-operator"},
 			namespaces: []string{r[chart.ForgeOperator].Namespace, "gitea-operator"},

@@ -25,7 +25,7 @@
 
 ## Checking first
 
-`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote`, `--argocd-host` and `--crucible` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
+`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote`, `--argocd-host`, `--forge` and `--crucible` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
 
 On a hub (`--crucible`), workload clusters connect to argocd-agent's principal on port 443 of a `LoadBalancer` Service, so the cluster needs a load balancer implementation, and the name in `--agent-host` a DNS record for it.
 
@@ -64,7 +64,7 @@ It still:
 
 - runs `git init infra/` and makes signed commits to it
 - pulls and checks every component's chart, so it needs the same internet access as a real run, though it gives up after 30 seconds and only warns
-- renders every chart, for Kubernetes `v1.38.0` since it has no cluster to ask, and writes all the generated files, including `gitea/gitea.yaml` and `init/init.yaml`
+- renders every chart, for Kubernetes `v1.38.0` since it has no cluster to ask, and writes all the generated files, including `forgejo/forgejo.yaml` and `init/init.yaml`
 
 It skips everything that needs the cluster: applying, creating objects, issuing the pivot CA, the port-forward, fetching the forge's signing key, and both pushes. So the repo it leaves differs from a real run's:
 

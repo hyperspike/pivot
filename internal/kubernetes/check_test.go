@@ -18,6 +18,7 @@ func checkK8s(t *testing.T, objs ...runtime.Object) (*K8s, *dynamicfake.FakeDyna
 		storageClassesGVR: "StorageClassList",
 		ingressClassesGVR: "IngressClassList",
 		applicationsGVR:   "ApplicationList",
+		forgesGVR:         "ForgeList",
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, objs...)
 	k := dryK8s(t)
@@ -247,6 +248,37 @@ func TestHealthFindsProblems(t *testing.T) {
 		}
 		if c.Outcome != want.outcome || !strings.Contains(c.Detail, want.detail) {
 			t.Errorf("%s: %s %q, want %s containing %q", name, c.Outcome, c.Detail, want.outcome, want.detail)
+		}
+	}
+}
+
+// A cluster pivot run bootstrapped with Forgejo: the Forge and its
+// Application are forgejo, and the Forge has ForgeLabel.
+func TestHealthForgejo(t *testing.T) {
+	objs := healthy()
+	objs = append(objs[:0:0], objs...)
+	for i, o := range objs {
+		u := o.(*unstructured.Unstructured)
+		if u.GetKind() == "Forge" || u.GetKind() == "Application" && u.GetName() == GITEA {
+			u = u.DeepCopy()
+			u.SetName(Forgejo.Name())
+			if u.GetKind() == "Forge" {
+				u.SetLabels(map[string]string{ForgeLabel: forgeLabelValue})
+			}
+		}
+		objs[i] = u
+	}
+	k, _ := checkK8s(t, objs...)
+	checks := k.Health()
+	for _, c := range checks {
+		if c.Outcome != Pass {
+			t.Errorf("%s: %s (%s)", c.Name, c.Outcome, c.Detail)
+		}
+	}
+	byName := outcomes(checks)
+	for _, name := range []string{"Forge pivot/forgejo", "Application forgejo"} {
+		if _, ok := byName[name]; !ok {
+			t.Errorf("no check %q in %v", name, checks)
 		}
 	}
 }

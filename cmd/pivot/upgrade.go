@@ -500,6 +500,9 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 	if err != nil {
 		return err
 	}
+	if _, err := k8s.FindForge(); err != nil {
+		return fmt.Errorf("finding the forge to push the charts to: %w", err)
+	}
 	// ForwardPorts waits minutes for a pod that isn't Running; this
 	// bounds that wait, and only that: the forward stops with the stop
 	// channel.
@@ -515,7 +518,7 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 	forwardErr := make(chan error, 1)
 	// Local port 0, which the forward picks itself, not 3000, which pivot
 	// proxy may be holding.
-	go func() { forwardErr <- forwarder.ForwardPorts("", k8s.Namespace(), ":3000") }()
+	go func() { forwardErr <- forwarder.ForwardPorts(k8s.ForgePod(), k8s.Namespace(), ":3000") }()
 	defer close(forwarder.StopChannel)
 	select {
 	case err := <-forwardErr:

@@ -220,6 +220,40 @@ func TestPlanUninstall(t *testing.T) {
 	}
 }
 
+// On a cluster bootstrapped with Forgejo, the forge's Application is
+// forgejo: pivot's, not a user's, so it's stopped with the rest.
+func TestPlanUninstallForgejo(t *testing.T) {
+	k := dryK8s(t)
+	objs := []listed{
+		crd(appRes, tracked("argocd")),
+		crd(forgeRes),
+		crd(repoRes),
+		item(appRes, "argocd", "init", byPivot),
+		item(appRes, "argocd", "forgejo"),
+		item(forgeRes, DefaultNamespace, "forgejo", tracked("forgejo")),
+		item(repoRes, DefaultNamespace, "infra", tracked("forgejo")),
+		item(nsRes, "", DefaultNamespace, byPivot),
+	}
+	plan := k.plan(objs, nil)
+	want := []string{
+		"Stop Argo CD: its Applications, ApplicationSets and AppProjects: " +
+			"Application.argoproj.io argocd/forgejo, Application.argoproj.io argocd/init",
+		"Gitea's users, orgs, repos and OAuth apps: Repo.hyperspike.io pivot/infra",
+		"Gitea: Forge.hyperspike.io pivot/forgejo",
+		"Gitea's namespace: Namespace pivot",
+		"The components' CustomResourceDefinitions: " +
+			"CustomResourceDefinition.apiextensions.k8s.io applications.argoproj.io, " +
+			"CustomResourceDefinition.apiextensions.k8s.io forges.hyperspike.io, " +
+			"CustomResourceDefinition.apiextensions.k8s.io repoes.hyperspike.io",
+	}
+	if got := stages(plan); !reflect.DeepEqual(got, want) {
+		t.Errorf("stages:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(plan.UserApps) != 0 {
+		t.Errorf("UserApps = %v, want none", plan.UserApps)
+	}
+}
+
 func TestPlanUninstallNothing(t *testing.T) {
 	k := dryK8s(t)
 	plan := k.plan([]listed{item(secretRes, "kube-system", "token"), item(nsRes, "", "default")}, nil)

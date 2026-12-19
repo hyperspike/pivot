@@ -110,7 +110,7 @@ func (k *K8s) CreateWorkloadGit(w WorkloadGit, user, readerPassword string, ca [
 		SPEC: map[string]interface{}{
 			descriptionKey: "Workload clusters, a repo each",
 			"visibility":   "private",
-			instanceKey:    map[string]interface{}{NAME: GITEA},
+			instanceKey:    map[string]interface{}{NAME: k.forge},
 			"teams": []interface{}{
 				map[string]interface{}{
 					NAME:              AdminTeam,
@@ -170,7 +170,7 @@ func (k *K8s) CreateWorkloadGit(w WorkloadGit, user, readerPassword string, ca [
 					PATH:       "/" + Workloads,
 					"pathType": "Prefix",
 					"backend": map[string]interface{}{"service": map[string]interface{}{
-						NAME: GITEA, "port": map[string]interface{}{NAME: "http"},
+						NAME: k.forge, "port": map[string]interface{}{NAME: "http"},
 					}},
 				}}},
 			}},
@@ -254,9 +254,9 @@ func NewWorkload(name string) (Workload, error) {
 }
 
 // YAML returns the forge-operator objects that give w its repo, and a token
-// that can read it. giteaNamespace is where Gitea is, and host its public
-// host.
-func (w Workload) YAML(giteaNamespace, host string) ([]byte, error) {
+// that can read it. forge is the Forge's name, giteaNamespace where it is,
+// and host its public host.
+func (w Workload) YAML(forge, giteaNamespace, host string) ([]byte, error) {
 	user := &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: forgeAPIVersion,
 		KIND:       "User",
@@ -266,7 +266,7 @@ func (w Workload) YAML(giteaNamespace, host string) ([]byte, error) {
 			"bot":       true,
 			"email":     w.User + "@" + host,
 			"fullName":  "Workload cluster " + w.Name,
-			instanceKey: map[string]interface{}{NAME: GITEA, NAMESPACE: giteaNamespace},
+			instanceKey: map[string]interface{}{NAME: forge, NAMESPACE: giteaNamespace},
 			"tokens": []interface{}{map[string]interface{}{
 				NAME:         "git",
 				"scopes":     []interface{}{"read:repository"},

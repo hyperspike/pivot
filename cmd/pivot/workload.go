@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/util/yaml"
 
 	"hyperspike.io/pivot/internal/git"
 	"hyperspike.io/pivot/internal/kubernetes"
@@ -54,28 +52,23 @@ the last fetch: pull it first. When it's done, main is checked out again.`,
 
 // gitServer is how the infra repo says workload clusters reach Gitea.
 type gitServer struct {
-	// host is the workload clusters' hostname for it, and namespace where
-	// it runs.
-	host, namespace string
+	// host is the workload clusters' hostname for it, namespace where it
+	// runs, and forge the Forge's name.
+	host, namespace, forge string
 }
 
 // errNoWorkloadGit is returned for an infra repo that doesn't serve git to
 // workload clusters.
 var errNoWorkloadGit = errors.New("the infra repo doesn't serve git to workload clusters")
 
-// workloadGitServer reads how workload clusters reach Gitea from giteaYAML,
-// the infra repo's gitea/gitea.yaml.
-func workloadGitServer(giteaYAML []byte) (gitServer, error) {
-	dec := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(giteaYAML), 4096)
-	for {
-		o := unstructured.Unstructured{}
-		err := dec.Decode(&o.Object)
-		if errors.Is(err, io.EOF) {
-			return gitServer{}, errNoWorkloadGit
-		}
-		if err != nil {
-			return gitServer{}, fmt.Errorf("%s: %w", giteaFile, err)
-		}
+// workloadGitServer reads how workload clusters reach the forge from rf,
+// the infra repo's Forge and its file.
+func workloadGitServer(rf repoForge) (gitServer, error) {
+	objs, err := manifestObjects(rf.data)
+	if err != nil {
+		return gitServer{}, fmt.Errorf("%s: %w", rf.file, err)
+	}
+	for _, o := range objs {
 		if o.GetKind() != "Ingress" || o.GetName() != kubernetes.WorkloadGitIngress {
 			continue
 		}
@@ -83,15 +76,13 @@ func workloadGitServer(giteaYAML []byte) (gitServer, error) {
 		for _, r := range rules {
 			rule, _ := r.(map[string]interface{})
 			if host, _, _ := unstructured.NestedString(rule, "host"); host != "" {
-				return gitServer{host: host, namespace: o.GetNamespace()}, nil
+				return gitServer{host: host, namespace: o.GetNamespace(), forge: rf.forge.GetName()}, nil
 			}
 		}
-		return gitServer{}, fmt.Errorf("%s: the Ingress %s has no host", giteaFile, kubernetes.WorkloadGitIngress)
+		return gitServer{}, fmt.Errorf("%s: the Ingress %s has no host", rf.file, kubernetes.WorkloadGitIngress)
 	}
+	return gitServer{}, errNoWorkloadGit
 }
-
-// giteaFile is the file in the infra repo with Gitea and what serves it.
-const giteaFile = kubernetes.GITEA + "/gitea.yaml"
 
 func addWorkload(ctx context.Context, log *zap.SugaredLogger, out io.Writer, name, dir, branch string) error {
 	w, err := kubernetes.NewWorkload(name)
@@ -108,11 +99,11 @@ func addWorkload(ctx context.Context, log *zap.SugaredLogger, out io.Writer, nam
 	if err := readyToUpgrade(repo, upgradeOptions{dir: dir, branch: branch}); err != nil {
 		return err
 	}
-	giteaYAML, err := repo.ReadFile(giteaFile)
+	rf, err := findRepoForge(repo)
 	if err != nil {
 		return err
 	}
-	server, err := workloadGitServer(giteaYAML)
+	server, err := workloadGitServer(rf)
 	if errors.Is(err, errNoWorkloadGit) {
 		return fmt.Errorf("%w: it isn't a hub's, or an earlier pivot made it; "+
 			"see \"Workload clusters' git\" in docs/workflow.md", err)
@@ -126,7 +117,7 @@ func addWorkload(ctx context.Context, log *zap.SugaredLogger, out io.Writer, nam
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	objects, err := w.YAML(server.namespace, server.host)
+	objects, err := w.YAML(server.forge, server.namespace, server.host)
 	if err != nil {
 		return err
 	}

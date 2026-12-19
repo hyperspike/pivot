@@ -279,10 +279,14 @@ func current(name string, o *unstructured.Unstructured) Check {
 }
 
 // checkForge checks the Forge pivot created, and that it signs commits:
-// Argo CD only syncs merges Gitea signed.
+// Argo CD only syncs merges Gitea signed. It finds the Forge first; see
+// FindForge.
 func (k *K8s) checkForge() Check {
-	name := "Forge " + k.namespace + "/" + GITEA
-	o, c, _ := k.get(name, forgesGVR, k.namespace, GITEA)
+	if _, err := k.FindForge(); err != nil {
+		return fail("Forge", "%v", err)
+	}
+	name := "Forge " + k.namespace + "/" + k.forge
+	o, c, _ := k.get(name, forgesGVR, k.namespace, k.forge)
 	if c != nil {
 		return *c
 	}

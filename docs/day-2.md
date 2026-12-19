@@ -13,7 +13,7 @@ cd infra
 git switch -c my-change
 # edit, then
 git commit -am "My change"
-pivot proxy &          # tunnels localhost:3000 to gitea-0
+pivot proxy &          # tunnels localhost:3000 to forgejo-0
 pivot password         # the admin password, if it was generated
 git push local my-change
 # open a pull request at https://localhost:3000/infra/infra and merge it
@@ -42,7 +42,7 @@ Run it right after `pivot run`, and again after a merge if an Application doesn'
 
 ## When changes are applied
 
-The forge tells Argo CD about each push to `infra`, so a merge is applied within seconds. The `infra` Repo in `gitea/gitea.yaml` has a webhook to `https://argocd-server.argocd.svc/api/webhook`, of type `gogs`, which is the format Argo CD reads from Gitea and Forgejo. The forge signs it with the secret in the `argocd-webhook` Secret in the pivot namespace. Argo CD checks the signature against `webhook.gogs.secret` in `argocd-secret`. pivot puts the same random value in both, and commits neither.
+The forge tells Argo CD about each push to `infra`, so a merge is applied within seconds. The `infra` Repo in `forgejo/forgejo.yaml` has a webhook to `https://argocd-server.argocd.svc/api/webhook`, of type `gogs`, which is the format Argo CD reads from Gitea and Forgejo. The forge signs it with the secret in the `argocd-webhook` Secret in the pivot namespace. Argo CD checks the signature against `webhook.gogs.secret` in `argocd-secret`. pivot puts the same random value in both, and commits neither.
 
 For the forge to reach argocd-server and verify it:
 

@@ -119,9 +119,11 @@ func NewForwarder(ctx context.Context, log *zap.SugaredLogger, kubeContext strin
 	return f, nil
 }
 
+// ForwardPorts forwards port, by default 3000, to the pod name in namespace,
+// once it's running. For the forge, name is K8s.ForgePod.
 func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 	if name == "" {
-		name = "gitea-0"
+		return errors.New("no pod to forward a port to")
 	}
 	if namespace == "" {
 		namespace = kubernetes.DefaultNamespace
@@ -129,7 +131,7 @@ func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 	if port == "" {
 		port = "3000"
 	}
-	// GET /api/v1/namespaces/<namespace>/pods/gitea-0
+	// GET /api/v1/namespaces/<namespace>/pods/<name>
 	req := f.Client.Get().
 		Resource("pods").
 		Namespace(namespace).
@@ -165,7 +167,7 @@ func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 			return fmt.Errorf("pod %s/%s is %s, not Running", namespace, name, pod.Status.Phase)
 		}
 	}
-	// POST /api/v1/namespaces/<namespace>/pods/gitea-0/portforward
+	// POST /api/v1/namespaces/<namespace>/pods/<name>/portforward
 	req = f.Client.Post().
 		Resource("pods").
 		Namespace(namespace).
