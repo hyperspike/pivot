@@ -30,7 +30,9 @@ func TestArgoSettingsValues(t *testing.T) {
 	if err := goyaml.Unmarshal([]byte(oidc), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Issuer != "https://git.example.com/" {
+	// Exactly the issuer the forge's discovery document names, with no
+	// trailing slash, or Argo CD won't sign anyone in.
+	if cfg.Issuer != "https://git.example.com" {
 		t.Errorf("issuer = %q", cfg.Issuer)
 	}
 	if cfg.ClientID != "$argocd-gitea-oauth:clientID" || cfg.ClientSecret != "$argocd-gitea-oauth:clientSecret" {

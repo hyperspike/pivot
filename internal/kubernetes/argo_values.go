@@ -54,9 +54,10 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 	// #nosec G117 -- clientSecret is a $secret:key reference Argo CD resolves, not a value
 	oidc, err := goyaml.Marshal(oidcConfig{
 		Name: s.Forge.Title(),
-		// The forge's issuer is its ROOT_URL, with a trailing slash, and Argo
-		// CD compares it exactly.
-		Issuer:          "https://" + s.GiteaHost + "/",
+		// The forge's issuer is its ROOT_URL without the trailing slash
+		// (Gitea 1.27 and Forgejo 17 alike), and Argo CD's go-oidc refuses
+		// a provider whose discovery document names any other issuer.
+		Issuer:          "https://" + s.GiteaHost,
 		ClientID:        "$" + ArgoOAuthSecret + ":clientID",
 		ClientSecret:    "$" + ArgoOAuthSecret + ":clientSecret",
 		CLIClientID:     "$" + ArgoCLIOAuthSecret + ":clientID",
