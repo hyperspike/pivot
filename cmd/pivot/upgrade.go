@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -30,7 +31,8 @@ var upgradeCmd = &cobra.Command{
 	Short: "upgrade the components in an infra repo to the charts this pivot pins",
 	Long: `pivot upgrade moves the components of an infra repo that pivot run made to
 the releases this pivot pins: by default all of them, or the ones named
-(argo-cd, cert-manager, cloudnative-pg, valkey-operator, forge-operator).
+(argo-cd, cert-manager, cloudnative-pg, valkey-operator, forge-operator,
+forgejo).
 
 For each component whose chart differs from the one the repo pins, it pulls
 the new chart and checks it, as pivot run does, renders it with the repo's
@@ -50,6 +52,13 @@ the last fetch: pull it first. When it's done, main is checked out again.
 A component whose README lists the release this pivot pins, or no release,
 but whose chart differs, is only upgraded when it's named: pivot can't tell
 which chart is newer.
+
+forgejo is the Forge's spec.image. pivot upgrade moves it to the Forgejo
+release this pivot pins, ` + kubernetes.ForgejoImage + `, in a commit of its own,
+only if it's the official codeberg.org/forgejo/forgejo image at an older
+release, rootless or not, and the repo already pins this pivot's
+forge-operator. It never changes a Gitea Forge, which has no image, or a
+mirror's or another registry's image.
 
 --dry-run only reports what would change: it doesn't push or commit, and
 renders for Kubernetes ` + kubernetes.DryRunKubeVersion + ` without asking the cluster.`,
@@ -158,99 +167,33 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 		byPath[e.Path] = e
 	}
 
-	wanted, err := selectComponents(o.components)
+	plan, forge, err := planAll(ctx, log, out, repo, o, byPath, readme)
 	if err != nil {
 		return err
 	}
-	pins := map[string]chart.Pin{}
-	for _, name := range wanted {
-		if _, ok := byPath[chart.Releases[name].Name]; !ok {
-			printf(out, "%s: not in the %s ApplicationSet, so not upgraded\n", name, kubernetes.ChartsAppSet)
-			continue
-		}
-		pins[name] = chart.DefaultPins[name]
-	}
-	pullCtx, cancel := context.WithTimeout(ctx, chartPullTimeout)
-	charts, err := pullPins(pullCtx, log, pins)
-	cancel()
-	if err != nil {
-		return fmt.Errorf("pulling the charts: %w", err)
-	}
-
-	named := map[string]bool{}
-	if len(o.components) > 0 {
-		for _, name := range wanted {
-			named[name] = true
-		}
-	}
-	plan, err := planUpgrades(out, charts, byPath, readme, named)
-	if err != nil {
-		return err
-	}
-	if len(plan) == 0 {
+	if len(plan) == 0 && forge == nil {
 		printf(out, "Nothing to upgrade.\n")
 		return nil
 	}
 
-	var k8s *kubernetes.K8s
-	k8s, err = kubernetes.NewK8s(ctx, log, o.kubeContext, o.namespace, o.dryRun)
+	k8s, err := checkPlan(ctx, log, out, repo, o, initYAML, plan)
 	if err != nil {
 		return err
 	}
-	kubeVersion, apis, err := k8s.Server()
-	if err != nil {
-		return fmt.Errorf("reading the cluster's version and APIs: %w", err)
-	}
-	cluster := chart.Cluster{KubeVersion: kubeVersion, APIVersions: apis}
-	project := initYAML
-	for _, p := range plan {
-		// The digest is edited as text, so check now, before anything is
-		// pushed, that it can be.
-		if _, err := git.SetDigest(initYAML, p.from.Digest, p.digest); err != nil {
-			return fmt.Errorf("%s: %w", p.component, err)
-		}
-		values, err := repo.ReadFile(filepath.Join(p.release.Name, git.ValuesFile))
-		if err != nil {
-			return err
-		}
-		if drifted(p.release, values) {
-			printf(out, "%s: %s/%s differs from this pivot's defaults (internal/chart/values/%s.yaml), "+
-				"from your edits or a change in pivot; it's left as it is, so compare them\n",
-				p.component, p.release.Name, git.ValuesFile, p.release.Name)
-		}
-		// Rendered with the repo's values, as Argo CD will: a chart that
-		// needs other values fails here, not in Argo CD.
-		m, err := p.chart.Render(ctx, p.release, cluster, values)
-		if err != nil {
-			return fmt.Errorf("%s: %w; change %s/%s for the new chart, commit it and run pivot upgrade again",
-				p.component, err, p.release.Name, git.ValuesFile)
-		}
-		kinds, namespaces := k8s.Footprint(p.release.Namespace, m.PreInstall, m.Objects, m.PostInstall, m.UpgradeOnly)
-		want := git.Allowed{Namespaces: namespaces}
-		for _, gk := range kinds {
-			want.Kinds = append(want.Kinds, git.GroupKind{Group: gk.Group, Kind: gk.Kind})
-		}
-		// Against the AppProject as the earlier components leave it, so
-		// each kind is added once, by the first component that needs it.
-		if project, p.allow, err = git.AllowInProject(project, kubernetes.Project, want); err != nil {
-			return err
-		}
-		from := p.current
-		if from == "" {
-			from = shortDigest(p.from.Digest)
-		}
-		printf(out, "%s: %s → %s (chart %s)%s\n", p.component, from, p.tag, p.chart.Version,
-			describeAllow(p.allow))
+	if forge != nil {
+		printf(out, "%s\n", forge.describe())
 	}
 	if o.dryRun {
 		printf(out, "Dry run: nothing pushed or committed.\n")
 		return nil
 	}
 
-	if err := pushUpgrades(ctx, log, k8s, o, plan); err != nil {
-		return err
+	if len(plan) > 0 {
+		if err := pushUpgrades(ctx, log, k8s, o, plan); err != nil {
+			return err
+		}
 	}
-	if err := commitUpgrades(repo, o.branch, plan); err != nil {
+	if err := commitUpgrades(repo, o.branch, plan, forge); err != nil {
 		return err
 	}
 	printf(out, `
@@ -263,10 +206,141 @@ Committed to branch %s in %s/. Review it, then push it and open a pull request:
 Merge it with a merge commit or a squash, not a fast-forward or rebase: Argo CD
 only syncs a signed commit at the head of main, and Gitea signs the commit it
 makes, not these.
-
-Argo CD syncs init first, which updates the charts ApplicationSet, then each component.
 `, o.branch, o.dir, o.dir, o.branch)
+	if len(plan) > 0 {
+		printf(out, "\nArgo CD syncs init first, which updates the charts ApplicationSet, then each component.\n")
+	}
+	if forge != nil {
+		printf(out, "\nOnce Argo CD syncs %s, forge-operator upgrades Forgejo; the Forge's ImageApplied "+
+			"condition says if it holds the old release.\n", path.Dir(forge.file))
+	}
 	return nil
+}
+
+// checkPlan renders each of plan's charts for the cluster, with the repo's
+// values, works out what the AppProject must allow for it, and reports it.
+// It checks, before anything is pushed, that each digest can be edited. It
+// returns the K8s it asked the cluster through, or nil if plan is empty and
+// it needn't ask.
+func checkPlan(ctx context.Context, log *zap.SugaredLogger, out io.Writer, repo *git.Spool, o upgradeOptions,
+	initYAML []byte, plan []*plannedUpgrade) (*kubernetes.K8s, error) {
+	if len(plan) == 0 {
+		return nil, nil
+	}
+	k8s, err := kubernetes.NewK8s(ctx, log, o.kubeContext, o.namespace, o.dryRun)
+	if err != nil {
+		return nil, err
+	}
+	kubeVersion, apis, err := k8s.Server()
+	if err != nil {
+		return nil, fmt.Errorf("reading the cluster's version and APIs: %w", err)
+	}
+	cluster := chart.Cluster{KubeVersion: kubeVersion, APIVersions: apis}
+	project := initYAML
+	for _, p := range plan {
+		// The digest is edited as text, so check now, before anything is
+		// pushed, that it can be.
+		if _, err := git.SetDigest(initYAML, p.from.Digest, p.digest); err != nil {
+			return nil, fmt.Errorf("%s: %w", p.component, err)
+		}
+		values, err := repo.ReadFile(filepath.Join(p.release.Name, git.ValuesFile))
+		if err != nil {
+			return nil, err
+		}
+		if drifted(p.release, values) {
+			printf(out, "%s: %s/%s differs from this pivot's defaults (internal/chart/values/%s.yaml), "+
+				"from your edits or a change in pivot; it's left as it is, so compare them\n",
+				p.component, p.release.Name, git.ValuesFile, p.release.Name)
+		}
+		// Rendered with the repo's values, as Argo CD will: a chart that
+		// needs other values fails here, not in Argo CD.
+		m, err := p.chart.Render(ctx, p.release, cluster, values)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w; change %s/%s for the new chart, commit it and run pivot upgrade again",
+				p.component, err, p.release.Name, git.ValuesFile)
+		}
+		kinds, namespaces := k8s.Footprint(p.release.Namespace, m.PreInstall, m.Objects, m.PostInstall, m.UpgradeOnly)
+		want := git.Allowed{Namespaces: namespaces}
+		for _, gk := range kinds {
+			want.Kinds = append(want.Kinds, git.GroupKind{Group: gk.Group, Kind: gk.Kind})
+		}
+		// Against the AppProject as the earlier components leave it, so
+		// each kind is added once, by the first component that needs it.
+		if project, p.allow, err = git.AllowInProject(project, kubernetes.Project, want); err != nil {
+			return nil, err
+		}
+		from := p.current
+		if from == "" {
+			from = shortDigest(p.from.Digest)
+		}
+		printf(out, "%s: %s → %s (chart %s)%s\n", p.component, from, p.tag, p.chart.Version,
+			describeAllow(p.allow))
+	}
+	return k8s, nil
+}
+
+// planAll pulls the charts of the components o names, or of all of them,
+// and returns the ones whose chart pivot upgrade changes and, unless
+// components are named and forgejo isn't, the move of the Forge's image.
+func planAll(ctx context.Context, log *zap.SugaredLogger, out io.Writer, repo *git.Spool, o upgradeOptions,
+	byPath map[string]git.ChartElement, readme []byte) ([]*plannedUpgrade, *forgeUpgrade, error) {
+	chartNames, upgradeForge := splitForgejo(o.components)
+	var wanted []string
+	var err error
+	// Only forgejo named: no charts.
+	if len(chartNames) > 0 || len(o.components) == 0 {
+		if wanted, err = selectComponents(chartNames); err != nil {
+			return nil, nil, err
+		}
+	}
+	pins := map[string]chart.Pin{}
+	for _, name := range wanted {
+		if _, ok := byPath[chart.Releases[name].Name]; !ok {
+			printf(out, "%s: not in the %s ApplicationSet, so not upgraded\n", name, kubernetes.ChartsAppSet)
+			continue
+		}
+		pins[name] = chart.DefaultPins[name]
+	}
+	// The Forge's image moves only once forge-operator's chart is this
+	// pivot's, so pull that to compare, even if it isn't upgraded.
+	operatorPin := chart.ForgeOperator
+	if _, ok := pins[operatorPin]; !ok && upgradeForge {
+		if _, ok := byPath[chart.Releases[operatorPin].Name]; ok {
+			pins[operatorPin] = chart.DefaultPins[operatorPin]
+		}
+	}
+	pullCtx, cancel := context.WithTimeout(ctx, chartPullTimeout)
+	charts, err := pullPins(pullCtx, log, pins)
+	cancel()
+	if err != nil {
+		return nil, nil, fmt.Errorf("pulling the charts: %w", err)
+	}
+
+	named := map[string]bool{}
+	selected := map[string]*chart.Chart{}
+	for _, name := range wanted {
+		if c, ok := charts[name]; ok {
+			selected[name] = c
+		}
+		if len(o.components) > 0 {
+			named[name] = true
+		}
+	}
+	plan, err := planUpgrades(out, selected, byPath, readme, named)
+	if err != nil {
+		return nil, nil, err
+	}
+	var forge *forgeUpgrade
+	if upgradeForge {
+		current, err := operatorCurrent(charts, byPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		if forge, err = planForgeUpgrade(out, repo, current, len(o.components) > 0); err != nil {
+			return nil, nil, err
+		}
+	}
+	return plan, forge, nil
 }
 
 // readyToUpgrade returns an error unless repo can take an upgrade: it has
@@ -367,6 +441,7 @@ func selectComponents(names []string) ([]string, error) {
 			for name := range chart.Releases {
 				known = append(known, name)
 			}
+			known = append(known, forgejoComponent)
 			sort.Strings(known)
 			return nil, fmt.Errorf("unknown component %q; want one of %s", n, strings.Join(known, ", "))
 		}
@@ -575,11 +650,20 @@ func upgradePassword(k8s *kubernetes.K8s, passwordFile, user string) (string, er
 }
 
 // commitUpgrades commits each upgrade to a new branch: its digest, what the
-// AppProject must allow for it, and its version in the README. It checks
-// main out again when it's done, or fails; if it fails, it deletes the
-// branch too, so a run that fixes the cause can make it again.
-func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade) error {
-	return onBranch(repo, branch, func() error { return commitPlan(repo, plan) })
+// AppProject must allow for it, and its version in the README; then forge,
+// the Forge's new image, if there is one. It checks main out again when
+// it's done, or fails; if it fails, it deletes the branch too, so a run
+// that fixes the cause can make it again.
+func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade, forge *forgeUpgrade) error {
+	return onBranch(repo, branch, func() error {
+		if err := commitPlan(repo, plan); err != nil {
+			return err
+		}
+		if forge != nil {
+			return forge.commit(repo)
+		}
+		return nil
+	})
 }
 
 // onBranch runs commit on a new branch, then checks main out again. If

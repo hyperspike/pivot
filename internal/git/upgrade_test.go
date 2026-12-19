@@ -327,3 +327,28 @@ func TestCheckoutMainKeepsUntracked(t *testing.T) {
 		t.Errorf("after CheckoutMain: %v", err)
 	}
 }
+
+func TestSetImage(t *testing.T) {
+	const old, next = "codeberg.org/forgejo/forgejo:11.0.1", "codeberg.org/forgejo/forgejo:17.0.3"
+	for in, want := range map[string]string{
+		"spec:\n  image: " + old + "\n  tls: true\n":          "spec:\n  image: " + next + "\n  tls: true\n",
+		"spec:\n  image: \"" + old + "\"\n":                   "spec:\n  image: \"" + next + "\"\n",
+		"spec:\n  image: '" + old + "' # pinned\n":            "spec:\n  image: '" + next + "' # pinned\n",
+		"spec:\n  image: " + old + "\n  other: " + old + "\n": "spec:\n  image: " + next + "\n  other: " + old + "\n",
+	} {
+		got, err := SetImage([]byte(in), "forgejo/forgejo.yaml", old, next)
+		if err != nil || string(got) != want {
+			t.Errorf("SetImage(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{
+		"spec:\n  tls: true\n",
+		"spec:\n  image: " + old + "-rootless\n",
+		"spec:\n  image: " + old + "\n---\nspec:\n  image: " + old + "\n",
+	} {
+		if _, err := SetImage([]byte(in), "forgejo/forgejo.yaml", old, next); err == nil ||
+			!strings.Contains(err.Error(), "forgejo/forgejo.yaml") {
+			t.Errorf("SetImage(%q): %v, want an error naming the file", in, err)
+		}
+	}
+}

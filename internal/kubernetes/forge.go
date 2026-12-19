@@ -2,9 +2,11 @@ package kubernetes
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/pkg/errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -163,4 +165,53 @@ func chooseForge(forges []unstructured.Unstructured) (string, error) {
 	}
 	return "", fmt.Errorf("more than one Forge, %s, and none has the label %s, so pivot can't tell which is its own",
 		strings.Join(all, ", "), ForgeLabel)
+}
+
+// forgejoRepository is the official Forgejo image's repository, which
+// ForgejoImage is a release of.
+const forgejoRepository = "codeberg.org/forgejo/forgejo"
+
+// rootless is the tag suffix of Forgejo's rootless variant.
+const rootless = "-rootless"
+
+// forgejoTag matches the tag of a Forgejo release: its version, with all of
+// major, minor and patch, and the variant, if it's the rootless one.
+var forgejoTag = regexp.MustCompile(`^(\d+\.\d+\.\d+)(` + rootless + `)?$`)
+
+// ForgejoUpgrade returns the image pivot upgrade moves a Forge's spec.image
+// to: ForgejoImage's release, in image's variant, rootless or not. It only
+// moves the official image, codeberg.org/forgejo/forgejo, tagged with a
+// release older than ForgejoImage's. Otherwise it returns "" and why it
+// leaves image as it is: no image, which is Gitea; another registry, a
+// mirror or a digest; a tag that isn't a whole release; or a release that's
+// already ForgejoImage's or newer. It never switches forges: only a Forgejo
+// image is moved, and only to Forgejo.
+func ForgejoUpgrade(image string) (string, string) {
+	if image == "" {
+		return "", "the Forge has no spec.image, so it runs Gitea, which forge-operator picks the release of; " +
+			"it's upgraded with forge-operator"
+	}
+	pinned := strings.TrimPrefix(ForgejoImage, forgejoRepository+":")
+	tag, official := strings.CutPrefix(image, forgejoRepository+":")
+	if !official || strings.Contains(tag, "@") {
+		return "", fmt.Sprintf("%s isn't the official image, %s:<release>, so it's left as it is; "+
+			"move it to %s yourself", image, forgejoRepository, pinned)
+	}
+	m := forgejoTag.FindStringSubmatch(tag)
+	if m == nil {
+		return "", fmt.Sprintf("%s's tag isn't a whole release, such as %s or %s%s, so pivot can't tell "+
+			"whether it's older than %s; it's left as it is", image, pinned, pinned, rootless, pinned)
+	}
+	have, err := semver.StrictNewVersion(m[1])
+	if err != nil {
+		return "", fmt.Sprintf("%s: %v; it's left as it is", image, err)
+	}
+	want := semver.MustParse(pinned)
+	switch {
+	case have.Equal(want):
+		return "", "up to date, " + image
+	case have.GreaterThan(want):
+		return "", fmt.Sprintf("%s is newer than this pivot's %s; not downgraded", image, pinned)
+	}
+	return forgejoRepository + ":" + pinned + m[2], ""
 }

@@ -181,3 +181,53 @@ func TestArgoSignInNamesTheForge(t *testing.T) {
 		}
 	}
 }
+
+// What ForgejoUpgrade says of tags it can't compare and of images that
+// aren't Forgejo's own.
+const (
+	notWhole    = "isn't a whole release"
+	notOfficial = "isn't the official image"
+)
+
+func TestForgejoUpgrade(t *testing.T) {
+	const repo = "codeberg.org/forgejo/forgejo:"
+	for image, want := range map[string]struct{ to, note string }{
+		// Older official releases move to the pinned one, in their variant.
+		repo + "11.0.1":          {to: ForgejoImage},
+		repo + "16.2.0-rootless": {to: ForgejoImage + "-rootless"},
+		repo + "17.0.2":          {to: ForgejoImage},
+		// Up to date, or newer: left.
+		repo + "17.0.3":          {note: "up to date"},
+		repo + "17.0.3-rootless": {note: "up to date"},
+		repo + "17.0.4":          {note: "not downgraded"},
+		repo + "18.0.0-rootless": {note: "not downgraded"},
+		// Gitea, which forge-operator upgrades.
+		"": {note: "runs Gitea"},
+		// Tags that aren't a whole release.
+		repo + "17":                {note: notWhole},
+		repo + "17.0":              {note: notWhole},
+		repo + "latest":            {note: notWhole},
+		repo + "11.0.1-rootless-x": {note: notWhole},
+		repo + "v11.0.1":           {note: notWhole},
+		// Mirrors, other registries, digests, and other forges.
+		repo + "11.0.1@sha256:0000000000000000000000000000000000000000000000000000000000000000": {note: notOfficial},
+		"codeberg.org/forgejo/forgejo@sha256:0000000000000000000000000000000000000000000000000000000000000000": {
+			note: notOfficial},
+		"codeberg.org/forgejo/forgejo":                             {note: notOfficial},
+		"registry.example.com/codeberg.org/forgejo/forgejo:11.0.1": {note: notOfficial},
+		"registry.example.com/forgejo/forgejo:11.0.1":              {note: notOfficial},
+		"data.forgejo.org/forgejo/forgejo:11.0.1":                  {note: notOfficial},
+		"codeberg.org/forgejo-experimental/forgejo:11.0.1":         {note: notOfficial},
+		"docker.gitea.com/gitea:1.22.0":                            {note: notOfficial},
+		"gitea/gitea:1.22.0-rootless":                              {note: notOfficial},
+	} {
+		to, note := ForgejoUpgrade(image)
+		if to != want.to || !strings.Contains(note, want.note) || (to == "") == (note == "") {
+			t.Errorf("ForgejoUpgrade(%q) = %q, %q; want %q, a note with %q", image, to, note, want.to, want.note)
+		}
+		// Never another forge, or another registry.
+		if to != "" && !strings.HasPrefix(to, repo) {
+			t.Errorf("ForgejoUpgrade(%q) = %q, not the official Forgejo image", image, to)
+		}
+	}
+}
