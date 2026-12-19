@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# A new push makes the runs for the last one moot: they take most of an hour.
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   changes:
     uses: ./.github/workflows/changes.yaml

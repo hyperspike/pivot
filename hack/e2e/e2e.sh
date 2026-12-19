@@ -47,6 +47,17 @@ done
 case $FORGE in forgejo | gitea) ;; *) fail "FORGE must be forgejo or gitea, not $FORGE" ;; esac
 
 PF_PID=
+
+# forge_name is the Forge pivot run created: the one with pivot's label, or
+# gitea, as pivot v0.6.0 and earlier named it whichever forge ran. Its
+# directory in infra/, its Application and its pod are named after it.
+forge_name() {
+	local name
+	name=$(kubectl get forges -n "$NAMESPACE" -l pivot.hyperspike.io/forge=true \
+		-o jsonpath='{.items[0].metadata.name}' 2>/dev/null) || true
+	echo "${name:-gitea}"
+}
+
 diagnostics() {
 	log "diagnostics, also in $ARTIFACTS"
 	local d=$ARTIFACTS
@@ -78,7 +89,7 @@ diagnostics() {
 		(.status.operationState // {} | select(.phase != null) | "  operation \(.phase): \(.message)")' >&2 || true
 	echo "--- warning events" >&2
 	kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp 2>/dev/null | tail -40 >&2 || true
-	for target in "$NAMESPACE/gitea-0" "forge-operator/deploy/forge-operator-controller-manager" \
+	for target in "$NAMESPACE/$(forge_name)-0" "forge-operator/deploy/forge-operator-controller-manager" \
 		"$ARGOCD/deploy/argocd-server" "$ARGOCD/statefulset/argocd-application-controller"; do
 		echo "--- logs $target" >&2
 		kubectl logs -n "${target%%/*}" "${target#*/}" --all-containers --tail=60 >&2 2>/dev/null || true
@@ -87,6 +98,9 @@ diagnostics() {
 
 cleanup() {
 	local rc=$?
+	# A failing command here mustn't skip the rest: the diagnostics, the
+	# cluster's deletion, and exiting with the test's status.
+	set +e
 	[ -n "$PF_PID" ] && kill "$PF_PID" 2>/dev/null || true
 	if [ "$rc" -ne 0 ]; then
 		diagnostics
@@ -204,9 +218,12 @@ while :; do
 	sleep 20
 done
 "$PIVOT" check
+FORGE_NAME=$(forge_name)
+echo "the Forge is $FORGE_NAME" >&2
 jq -e 'any(.name | startswith("Forge ")) and any(.name | startswith("OAuthApp ")) and
-	any(.name == "pivot CA certificate") and any(.name == "Application gitea")' "$WORK/check.json" >/dev/null ||
-	fail "pivot check didn't report the CA, the Forge, the OAuthApps and the gitea Application"
+	any(.name == "pivot CA certificate") and any(.name == "Application \($app)")' --arg app "$FORGE_NAME" \
+	"$WORK/check.json" >/dev/null ||
+	fail "pivot check didn't report the CA, the Forge, the OAuthApps and the $FORGE_NAME Application"
 
 # Reach the ingress controller from here through a port-forward, with the
 # right Host and SNI, and trust the pivot CA.
@@ -263,7 +280,7 @@ api() { # api <method> <path> [json body]
 }
 RUN_ID=$(date +%s)
 BRANCH=e2e-$RUN_ID
-FILE=gitea/gitea.yaml
+FILE=$FORGE_NAME/$FORGE_NAME.yaml
 
 file=$(api GET "/repos/infra/infra/contents/$FILE?ref=main")
 old=$(jq -r .content <<<"$file" | base64 -d)
@@ -300,7 +317,8 @@ echo "merged #$pr as $SHA" >&2
 start=$SECONDS
 deadline=$((SECONDS + SYNC_TIMEOUT))
 while :; do
-	app=$(kubectl get application gitea -n "$ARGOCD" -o json)
+	# One failed get, such as a blip in the API server, is retried.
+	app=$(kubectl get application "$FORGE_NAME" -n "$ARGOCD" -o json 2>/dev/null) || app='{}'
 	revision=$(jq -r .status.sync.revision <<<"$app")
 	sync=$(jq -r .status.sync.status <<<"$app")
 	run=$(kubectl get configmap pivot-e2e -n "$NAMESPACE" -o jsonpath='{.data.run}' 2>/dev/null || true)
@@ -309,7 +327,7 @@ while :; do
 	fi
 	if [ "$SECONDS" -ge "$deadline" ]; then
 		jq '.status.conditions, .status.operationState.message' <<<"$app" >&2 || true
-		fail "Argo CD didn't sync $SHA within ${SYNC_TIMEOUT}s: the gitea Application is $sync at $revision"
+		fail "Argo CD didn't sync $SHA within ${SYNC_TIMEOUT}s: the $FORGE_NAME Application is $sync at $revision"
 	fi
 	sleep 3
 done
@@ -318,10 +336,10 @@ echo "ok: Argo CD synced $SHA in $((SECONDS - start))s" >&2
 # Argo CD also polls, so a sync alone doesn't show the webhook worked: it
 # must have asked for the Application's refresh when the push came in.
 server_log=$(kubectl logs -n "$ARGOCD" -l app.kubernetes.io/name=argocd-server --since-time="$MERGED_AFTER" --tail=-1)
-if ! grep -q "Requested app 'gitea' refresh" <<<"$server_log"; then
+if ! grep -q "Requested app '$FORGE_NAME' refresh" <<<"$server_log"; then
 	grep -i -E 'webhook|push event' <<<"$server_log" >&2 || true
-	fail "Argo CD synced $SHA, but not because of the forge's webhook: argocd-server didn't refresh the gitea Application"
+	fail "Argo CD synced $SHA, but not because of the forge's webhook: argocd-server didn't refresh the $FORGE_NAME Application"
 fi
-echo "ok: the forge's webhook made Argo CD refresh the gitea Application" >&2
+echo "ok: the forge's webhook made Argo CD refresh the $FORGE_NAME Application" >&2
 
 log "PASS: pivot run --forge $FORGE"
