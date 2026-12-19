@@ -441,6 +441,7 @@ func selectComponents(names []string) ([]string, error) {
 			for name := range chart.Releases {
 				known = append(known, name)
 			}
+			known = append(known, forgejoComponent)
 			sort.Strings(known)
 			return nil, fmt.Errorf("unknown component %q; want one of %s", n, strings.Join(known, ", "))
 		}

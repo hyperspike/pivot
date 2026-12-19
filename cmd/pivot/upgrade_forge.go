@@ -68,13 +68,18 @@ func planForgeUpgrade(out io.Writer, repo *git.Spool, operatorCurrent, named boo
 	}
 	if !operatorCurrent {
 		printf(out, "%s: %s waits for forge-operator: this pivot's Forgejo, %s, is the release its forge-operator, "+
-			"%s, is tested with. Upgrade forge-operator first, merge it, wait for it to sync, then run pivot upgrade again\n",
+			"%s, is tested with. Upgrade forge-operator first (pivot upgrade forge-operator), merge it, wait for it to sync, "+
+			"then run pivot upgrade again\n",
 			forgejoComponent, from, to, git.DefaultVersions.ForgeOperator)
 		return nil, nil
 	}
 	data, err := setForgeImage(rf, from, to)
 	if err != nil {
-		return nil, err
+		if named {
+			return nil, err
+		}
+		printf(out, "%s: %v; not upgraded\n", forgejoComponent, err)
+		return nil, nil
 	}
 	return &forgeUpgrade{file: rf.file, data: data, from: from, to: to}, nil
 }

@@ -308,3 +308,30 @@ func TestSplitForgejo(t *testing.T) {
 		}
 	}
 }
+
+// A Forge whose image pivot can't edit by itself, here because another
+// object in its file has the same image, is a note when forgejo isn't
+// named, so the charts still upgrade, and an error when it is.
+func TestPlanForgeUpgradeUneditable(t *testing.T) {
+	_, repo := forgeRepo(t, kubernetes.Forgejo.Name(), oldForgejo, false)
+	file := kubernetes.ForgeFile(kubernetes.Forgejo.Name())
+	data, err := repo.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := "---\napiVersion: v1\nkind: Pod\nmetadata:\n  name: x\nspec:\n  image: " + oldForgejo + "\n"
+	if err := repo.Commit("a Pod with the Forge's image", map[string][]byte{file: append(data, pod...)}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	f, err := planForgeUpgrade(&out, repo, true, false)
+	if err != nil || f != nil {
+		t.Fatalf("not named: got %v, %v; want a note", f, err)
+	}
+	if !strings.Contains(out.String(), "not upgraded") {
+		t.Errorf("not named: no note in %q", out.String())
+	}
+	if _, err := planForgeUpgrade(&bytes.Buffer{}, repo, true, true); err == nil {
+		t.Error("named: no error")
+	}
+}
