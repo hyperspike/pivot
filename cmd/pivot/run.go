@@ -138,6 +138,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			log.Infow("dry run: no CA issued, so Argo CD doesn't trust one for Gitea")
 		}
 		remote := viper.GetString("PIVOT_REMOTE")
+		if err := k8s.UseRemote(remote); err != nil {
+			log.Fatalw("check --remote", "error", err)
+		}
 		argoHost := viper.GetString("PIVOT_ARGOCD_HOST")
 		// Argo CD syncs only signed commits. Trust the key pivot signs
 		// its commits with before Argo CD is installed; the forge's

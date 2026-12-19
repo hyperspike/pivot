@@ -42,7 +42,7 @@ Run it right after `pivot run`, and again after a merge if an Application doesn'
 
 ## When changes are applied
 
-The forge tells Argo CD about each push to `infra`, so a merge is applied within seconds. The `infra` Repo in `forgejo/forgejo.yaml` has a webhook to `https://argocd-server.argocd.svc/api/webhook`, of type `gogs`, which is the format Argo CD reads from Gitea and Forgejo. The forge signs it with the secret in the `argocd-webhook` Secret in the pivot namespace. Argo CD checks the signature against `webhook.gogs.secret` in `argocd-secret`. pivot puts the same random value in both, and commits neither.
+The forge tells Argo CD about each push to `infra`, so a merge is applied within seconds. The `infra` Repo in `forgejo/forgejo.yaml` has a webhook to `https://argocd-server.argocd.svc/api/webhook`, of type `gogs`, which is the format Argo CD reads from Gitea and Forgejo. The forge signs it with the secret in the `argocd-webhook` Secret in the pivot namespace. Argo CD checks the signature against `webhook.gogs.secret` in `argocd-secret`. pivot puts the same random value in both, and commits neither. Argo CD refreshes the Applications whose `repoURL` is the repo the push names, by its public URL, `https://<--remote>/infra/infra`, which is why Argo CD pulls the repo from there. On a repo bootstrapped before that, see [Pulling the infra repo from --remote](upgrading.md#pulling-the-infra-repo-from---remote).
 
 For the forge to reach argocd-server and verify it:
 

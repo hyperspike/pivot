@@ -52,7 +52,7 @@ The numbers match the diagram.
 
 See [Security model](security-model.md) for the full picture, with a diagram.
 
-- ArgoCD pulls `https://forgejo.<namespace>.svc/infra/infra` and the charts in the `infra` org's registry as `argocd`, which can only read code and packages.
+- ArgoCD pulls `https://<--remote>/infra/infra`, the URL the forge's webhook reports, so a push refreshes the Applications that use it ([#230](https://github.com/hyperspike/pivot/issues/230)), and the charts in the `infra` org's registry in-cluster. It does both as `argocd`, which can only read code and packages.
 - Every pivot Application is in the `pivot` AppProject. Its only sources are `infra` and the charts' repositories, and it allows only the namespaces and cluster-scoped kinds that pivot applied in steps 2–5.
 - ArgoCD pulls each chart by the digest committed in `init/init.yaml`, so what it installs is the chart pivot checked, whoever can push to the registry.
 - ArgoCD syncs only commits signed by pivot's bootstrap key, whose private half is gone once pivot exits, or by the forge's key, which never leaves the cluster. `main` changes only through pull requests that the forge merges and signs.

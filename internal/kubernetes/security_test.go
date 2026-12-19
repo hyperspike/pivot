@@ -80,6 +80,9 @@ func dryK8s(t *testing.T) *K8s {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := k.UseRemote("git.local.net"); err != nil {
+		t.Fatal(err)
+	}
 	return k
 }
 
@@ -125,7 +128,7 @@ func TestDefaultsAwayFromDefaultNamespace(t *testing.T) {
 	if k.Namespace() != DefaultNamespace || DefaultNamespace == DEFAULT {
 		t.Fatalf("namespace = %q", k.Namespace())
 	}
-	if k.RepoURL() != "https://gitea.pivot.svc/infra/infra" {
+	if k.RepoURL() != "https://git.local.net/infra/infra" {
 		t.Errorf("RepoURL = %q", k.RepoURL())
 	}
 }
@@ -324,5 +327,35 @@ func TestApplicationSetsPreserveResources(t *testing.T) {
 		if err != nil || !found || !v {
 			t.Errorf("ApplicationSet %s: preserveResourcesOnDeletion = %v (found %v, %v)", appset.GetName(), v, found, err)
 		}
+	}
+}
+
+// Argo CD pulls the infra repo from the forge's public host, the one its
+// webhook reports, so a push refreshes the Applications (#230); charts stay
+// in-cluster.
+func TestRepoURLIsPublic(t *testing.T) {
+	k := dryK8s(t)
+	if got, want := k.RepoURL(), "https://git.local.net/infra/infra"; got != want {
+		t.Errorf("RepoURL = %q, want %q", got, want)
+	}
+	if got, want := k.ChartURL("argo-cd"), "oci://gitea.pivot.svc/infra/argo-cd"; got != want {
+		t.Errorf("ChartURL = %q, want %q", got, want)
+	}
+	for _, ok := range []string{"git.example.com", "git.example.com:8443"} {
+		if err := k.UseRemote(ok); err != nil {
+			t.Errorf("UseRemote(%q): %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "https://git.example.com", "git.example.com/x", "Git.Example.com"} {
+		if err := k.UseRemote(bad); err == nil {
+			t.Errorf("UseRemote(%q): want an error", bad)
+		}
+	}
+	k, err := NewK8s(context.Background(), zap.NewNop().Sugar(), "", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k.CreateArgoInit("r", []string{"AAAABBBBCCCCDDDD"}, nil); err == nil {
+		t.Error("CreateArgoInit with no --remote: want an error")
 	}
 }

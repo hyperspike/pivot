@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/exp/maps"
 	goyaml "gopkg.in/yaml.v2"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -98,6 +101,8 @@ type K8s struct {
 	namespace string
 	// forge is the name of the Forge; see ForgeName.
 	forge string
+	// remote is the forge's public host, --remote; see UseRemote.
+	remote string
 	// clusterKinds and namespaces record what pivot applies, so the
 	// AppProject only allows those.
 	clusterKinds map[schema.GroupKind]struct{}
@@ -319,9 +324,31 @@ func (k *K8s) Namespace() string {
 	return k.namespace
 }
 
-// RepoURL is the in-cluster URL ArgoCD pulls the infra repo from.
+// UseRemote sets the forge's public host, --remote, which Argo CD pulls the
+// infra repo from; see RepoURL.
+func (k *K8s) UseRemote(host string) error {
+	name := host
+	if h, port, err := net.SplitHostPort(host); err == nil {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("--remote %q: the port isn't a number from 1 to 65535", host)
+		}
+		name = h
+	}
+	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
+		return fmt.Errorf("--remote %q: %s", host, strings.Join(errs, "; "))
+	}
+	k.remote = host
+	return nil
+}
+
+// RepoURL is the URL Argo CD pulls the infra repo from: the forge's public
+// one, https://<--remote>/infra/infra, not its in-cluster host. Argo CD
+// matches a webhook's push to Applications by the URL the forge reports,
+// which is its public one, so with the in-cluster URL no push refreshed
+// anything, and merges waited for Argo CD's poll (#230). Charts are still
+// pulled in-cluster; see ChartURL.
 func (k *K8s) RepoURL() string {
-	return "https://" + k.ForgeHost() + "/infra/infra"
+	return "https://" + k.remote + "/infra/infra"
 }
 
 // ForgeHost is the forge's in-cluster service hostname: forge-operator
@@ -510,6 +537,9 @@ func (k *K8s) repoSecret(name, kind, url, readerPassword string) *unstructured.U
 // allows what those applied. Argo CD syncs only commits signed by one of
 // signingKeyIDs, which must already be in argocd-gpg-keys-cm.
 func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, charts []ChartApp) error {
+	if k.remote == "" {
+		return errors.New("no --remote for Argo CD to pull the infra repo from; call UseRemote first")
+	}
 	project, err := k.appProject(signingKeyIDs, charts)
 	if err != nil {
 		return err

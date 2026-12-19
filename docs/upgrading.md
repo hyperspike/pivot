@@ -329,3 +329,28 @@ Merge it through a pull request. The `gitea` Application comes from git, not the
 pivot used to commit the `init` Application to `init/init.yaml`, next to the `init` ApplicationSet that also generates it. With two writers, the Application never stays Synced: `pivot check` warns `Application init: OutOfSync, Healthy` indefinitely, and Argo CD syncs it again every few seconds. Argo CD adds its tracking annotation when it applies the committed copy, and the ApplicationSet controller, which sets all the annotations of the Applications it generates, takes it off again.
 
 To fix it, delete the `kind: Application` document named `init` from `init/init.yaml`, including its `---` separator, and merge it through a pull request. Leave the `init` ApplicationSet's `path: init` element alone: it's what keeps the Application. Deleting the document deletes nothing in the cluster, since prune is off and the ApplicationSet owns the live `init` Application. After the sync, `init` is Synced. The settings that [Syncing with server-side apply](#syncing-with-server-side-apply) adds in both places then live only in the ApplicationSet's template.
+
+## Pulling the infra repo from `--remote`
+
+pivot used to have Argo CD pull the infra repo in-cluster, from `https://gitea.<namespace>.svc/infra/infra`. The forge's webhook names the repo by its public URL, `https://<--remote>/infra/infra`, and Argo CD only refreshes Applications whose `repoURL` matches it, so no push refreshed anything: argocd-server logs `Received push event` and nothing else, and each merge waits up to three minutes for Argo CD's poll ([#230](https://github.com/hyperspike/pivot/issues/230)). pivot now uses the public URL. Charts are still pulled in-cluster.
+
+The forge's Ingress needs a certificate from the pivot CA first; see [Giving the forge's Ingress a certificate](#giving-the-forges-ingress-a-certificate). Then move the repo in this order, so Argo CD can pull and verify each commit at every step. The examples use the `pivot` namespace and `--remote git.example.com`.
+
+1. Give Argo CD the reader's credentials for the new URL. The `infra-repo` Secret isn't in git; copy it:
+
+   ```bash
+   kubectl -n argocd get secret infra-repo -o json |
+     jq '.metadata = {name: "infra-repo-public", namespace: "argocd", labels: .metadata.labels} |
+       .data.url = ("https://git.example.com/infra/infra" | @base64)' |
+     kubectl apply -f -
+   ```
+
+2. Through a pull request, allow the new URL in the `pivot` AppProject in `init/init.yaml`, next to the old one: add it to `spec.sourceRepos`, and add a `- url: https://git.example.com/infra/infra` entry under `repos` in `spec.sourceIntegrity`. Merge it and wait for `init` to sync.
+3. Through another pull request, replace `https://gitea.pivot.svc/infra/infra` with `https://git.example.com/infra/infra` in every `repoURL` in `init/init.yaml`: both ApplicationSets' templates, and the `init` Application if the file still has it (see [Taking the `init` Application out of `init/init.yaml`](#taking-the-init-application-out-of-initinityaml)). Merge it. Check that every Application moved:
+
+   ```bash
+   kubectl -n argocd get applications -o custom-columns='NAME:.metadata.name,REPO:.spec.source.repoURL,SOURCES:.spec.sources[*].repoURL'
+   ```
+
+4. Once they all have, you can take the old URL out of the AppProject through a third pull request, and delete the old `infra-repo` Secret.
+
