@@ -299,6 +299,17 @@ func SetDigest(initYAML []byte, old, new string) ([]byte, error) {
 	return re.ReplaceAll(initYAML, []byte("${1}"+new)), nil
 }
 
+// SetImage replaces the image old, which must be the value of exactly one
+// image key in data, file in the repo, with new. As SetDigest, it edits the
+// text, so nothing else in the file changes, and keeps the value's quotes.
+func SetImage(data []byte, file, old, new string) ([]byte, error) {
+	re := regexp.MustCompile(`(?m)^([ \t]*-?[ \t]*image:[ \t]*["']?)` + regexp.QuoteMeta(old) + `(["']?[ \t]*(#.*)?)$`)
+	if n := len(re.FindAllIndex(data, -1)); n != 1 {
+		return nil, fmt.Errorf("%s: want the image %s once, found it %d times", file, old, n)
+	}
+	return re.ReplaceAll(data, []byte("${1}"+new+"${2}")), nil
+}
+
 // GroupKind is a cluster-scoped kind, as the AppProject's
 // clusterResourceWhitelist lists it.
 type GroupKind struct{ Group, Kind string }

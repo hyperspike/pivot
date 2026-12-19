@@ -3,6 +3,7 @@
 `pivot run` is a one-shot, so a newer pivot only changes what a fresh bootstrap generates. An `infra` repo bootstrapped by an older pivot is changed through git, like everything else after bootstrap.
 
 - [Upgrading a component](#upgrading-a-component): a newer Argo CD, cert-manager or operator ([#229](https://github.com/hyperspike/pivot/issues/229))
+- [Upgrading Forgejo](#upgrading-forgejo): the release the `Forge` runs
 - [From gitea-operator to forge-operator](#from-gitea-operator-to-forge-operator) ([#214](https://github.com/hyperspike/pivot/issues/214))
 - [Adding ArgoCD SSO through Gitea](#adding-argocd-sso-through-gitea) ([#213](https://github.com/hyperspike/pivot/issues/213))
 - [From Zalando postgres-operator to CloudNativePG](#from-zalando-postgres-operator-to-cloudnativepg) ([#249](https://github.com/hyperspike/pivot/issues/249))
@@ -28,6 +29,7 @@ $ pivot upgrade --dry-run
 argo-cd: v3.6.4 → v3.7.0 (chart 10.21.0)
 cert-manager: up to date, chart v1.21.3
 ...
+forgejo: 11.0.1 → 17.0.3 (spec.image of the Forge in forgejo/forgejo.yaml)
 $ pivot upgrade argo-cd
 argo-cd: v3.6.4 → v3.7.0 (chart 10.21.0)
 
@@ -41,6 +43,7 @@ For each component named, or every component if none is, it:
 2. renders it with the repo's `<component>/values.yaml`, for the cluster's Kubernetes version and APIs, so a chart that needs different values fails now and not in Argo CD
 3. pushes it to the `infra` org's registry through a port-forward on a free local port, so a running `pivot proxy` doesn't get in the way, as the admin user. The password comes from `--password-file` or `PIVOT_PASSWD`, or else from the cluster, as `pivot password` reads it.
 4. on a new branch (`--branch`, default `pivot-upgrade`), commits a change per component: the new digest in the `charts` ApplicationSet, any cluster-scoped kinds or namespaces the new chart needs added to the `pivot` AppProject, and the version in `README.md`
+5. last, on the same branch, commits the `Forge`'s new Forgejo image, if it moves it; see [Upgrading Forgejo](#upgrading-forgejo)
 
 Nothing changes in the cluster until you merge, since Argo CD pulls each chart by the digest in git. Push the branch and merge it through a pull request as in step 4 of [By hand](#by-hand).
 
@@ -108,6 +111,22 @@ Things to watch:
 - **forge-operator installs its CRDs when it starts**, not from its chart. After an upgrade, wait for the new operator to be running before you merge changes that use new fields of `Forge`, `Repo` and the others.
 - **New namespaces or cluster-scoped kinds.** If a release adds a cluster-scoped kind (a new CRD, or a new kind of webhook configuration) that the `pivot` AppProject doesn't allow, the sync fails with a permission error. Add the kind to `clusterResourceWhitelist` in `init/init.yaml` first. See [Adding an app](day-2.md#adding-an-app).
 - **No prune.** Objects that a new release no longer ships aren't deleted (see [Sync policy](day-2.md#sync-policy)). Find them in the Argo CD UI, where they're marked for pruning, and delete them if the release notes say to.
+
+### Upgrading Forgejo
+
+A Forgejo `Forge` runs the image in its `spec.image`, which `pivot run` pins to the Forgejo release the pinned forge-operator is tested with. Upgrading forge-operator doesn't change it. `pivot upgrade` does: it moves the image to the release the newer pivot pins, as the component `forgejo`, so `pivot upgrade forgejo` moves only the image.
+
+It moves the image only when all of these hold:
+
+- it's the official image, `codeberg.org/forgejo/forgejo:<release>`, or its rootless variant, `<release>-rootless`. The variant stays as it is.
+- `<release>` is a whole release, such as `11.0.1`, older than the one this pivot pins. A floating tag such as `11` or `latest` is left alone, since pivot can't tell which release it is.
+- the repo already pins this pivot's forge-operator chart. The new release is the one that forge-operator is tested with. If forge-operator is upgraded in the same run, `pivot upgrade` says the image waits for it. Merge the forge-operator upgrade, wait for it to sync, and run `pivot upgrade` again.
+
+It leaves everything else alone and says why: a Gitea `Forge`, which has no `spec.image` and is upgraded with forge-operator; an image from a mirror or another registry, or pinned by digest; a release that's already this pivot's, or newer. It never switches a `Forge` from Gitea to Forgejo or back.
+
+The change is one line, `spec.image` of the `Forge` in `forgejo/forgejo.yaml`, or `gitea/gitea.yaml` for a cluster bootstrapped with `--forge gitea` or by pivot v0.6.0 and earlier. It's in a commit of its own, after the components'. It needs no cluster, since there's no chart to push. Once it's merged, forge-operator upgrades Forgejo. If the change is an upgrade path Forgejo doesn't support, or is waiting for its pre-upgrade backup, the pod keeps the old release, and the `Forge`'s `ImageApplied` condition says why. Check it after the sync.
+
+To move an image `pivot upgrade` leaves alone, such as a mirror's, change `spec.image` yourself, through a pull request.
 
 ### Repos with vendored manifests
 
