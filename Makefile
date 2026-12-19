@@ -46,6 +46,12 @@ container: Dockerfile pivot
 test:
 	$Qgo test $(VV) ./...
 
+.PHONY: e2e
+# e2e bootstraps a kind cluster with pivot and checks SSO and the GitOps
+# loop; FORGE=gitea tests Gitea instead of Forgejo.
+e2e: pivot
+	$QPIVOT=./pivot hack/e2e/e2e.sh
+
 .PHONY: clean real-clean
 clean:
 	$Qrm -rf pivot pivot-* infra postgres-operator
