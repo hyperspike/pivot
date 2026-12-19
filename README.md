@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
+    <img src="docs/img/logo.svg" alt="pivot logo: a reconcile loop around a lightning bolt in a purple heptagon" width="160">
+  </picture>
+</p>
+
 # Pivot
 
 pivot from cluster-bootstraping to GitOps, Self-hosted, and self-managed, with a single command. Using [Forgejo](https://forgejo.org) (or [Gitea](https://about.gitea.com)), run by [forge-operator](https://github.com/hyperspike/forge-operator), and [ArgoCD](https://argo-cd.readthedocs.io/en/stable/).
@@ -230,3 +237,7 @@ $ go install ./cmd/pivot
 ```
 
 The module path is `hyperspike.io/pivot`, so `go install <path>@latest` needs that vanity import to resolve. Until it does, install from a clone as shown.
+
+## License
+
+pivot is licensed under the Apache License, Version 2.0; see [LICENSE.md](LICENSE.md). The project logo (`docs/img/logo*`) is part of this repository and is covered by the same license.
