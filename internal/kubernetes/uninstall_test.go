@@ -273,7 +273,7 @@ func TestUninstall(t *testing.T) {
 		{Name: "argo", Stop: []Object{{Group: "apps", Kind: "Deployment", Namespace: "argocd",
 			Name: "argocd-applicationset-controller", gvr: deployRes.gvr}}, Objects: []Object{{Group: argoGroup, Kind: "Application", Namespace: "argocd", Name: "init",
 			Finalizers: []string{"resources-finalizer.argocd.argoproj.io"}, gvr: appRes.gvr}}},
-		{Name: "gitea", Objects: []Object{
+		{Name: GITEA, Objects: []Object{
 			{Group: forgeGroup, Kind: kindForge, Namespace: DefaultNamespace, Name: "gitea", gvr: forgeRes.gvr},
 			{Kind: "Namespace", Name: DefaultNamespace, gvr: nsRes.gvr},
 			// Already gone.

@@ -11,6 +11,9 @@ import (
 type ArgoSettings struct {
 	// ArgoHost is the host Argo CD is served at.
 	ArgoHost string
+	// Forge is the forge Argo CD signs people in through. It only names
+	// the sign-in button.
+	Forge Forge
 	// GiteaHost is Gitea's public host (--remote). It's the OIDC issuer,
 	// and the realm Gitea's registry sends clients to for a token.
 	GiteaHost string
@@ -50,8 +53,8 @@ type ArgoSettings struct {
 func (s ArgoSettings) Values() (map[string]interface{}, error) {
 	// #nosec G117 -- clientSecret is a $secret:key reference Argo CD resolves, not a value
 	oidc, err := goyaml.Marshal(oidcConfig{
-		Name: "Gitea",
-		// Gitea's issuer is its ROOT_URL, with a trailing slash, and Argo
+		Name: s.Forge.Title(),
+		// The forge's issuer is its ROOT_URL, with a trailing slash, and Argo
 		// CD compares it exactly.
 		Issuer:          "https://" + s.GiteaHost + "/",
 		ClientID:        "$" + ArgoOAuthSecret + ":clientID",

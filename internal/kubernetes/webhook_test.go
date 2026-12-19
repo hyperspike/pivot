@@ -43,7 +43,7 @@ func TestArgoServerCertificate(t *testing.T) {
 
 func TestGiteaSendsWebhookToArgo(t *testing.T) {
 	k := dryK8s(t)
-	if err := k.CreateGitea("pivot", "p", "r", "git.local.net", false); err != nil {
+	if err := k.CreateGitea(Gitea, "pivot", "p", "r", "git.local.net", false); err != nil {
 		t.Fatal(err)
 	}
 	forge := k.list[GITEA][0]

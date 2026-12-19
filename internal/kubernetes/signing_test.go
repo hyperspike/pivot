@@ -92,7 +92,7 @@ func TestAppProjectSourceIntegrity(t *testing.T) {
 
 func TestForgeSignsMerges(t *testing.T) {
 	k := dryK8s(t)
-	if err := k.CreateGitea("pivot", "p", "r", "git.local.net", false); err != nil {
+	if err := k.CreateGitea(Gitea, "pivot", "p", "r", "git.local.net", false); err != nil {
 		t.Fatal(err)
 	}
 	forge := k.list[GITEA][0]
@@ -115,7 +115,7 @@ func TestForgeSignsMerges(t *testing.T) {
 
 func TestInfraRepoMergeStylesAndProtection(t *testing.T) {
 	k := dryK8s(t)
-	if err := k.CreateGitea("pivot", "p", "r", "git.local.net", false); err != nil {
+	if err := k.CreateGitea(Gitea, "pivot", "p", "r", "git.local.net", false); err != nil {
 		t.Fatal(err)
 	}
 	committed := k.list[GITEA][len(k.list[GITEA])-1]

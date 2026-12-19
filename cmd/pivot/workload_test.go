@@ -31,7 +31,7 @@ func hubRepo(t *testing.T, host string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := k8s.CreateGitea("dan", "p", "r", "git.example.com", false); err != nil {
+	if err := k8s.CreateGitea(kubernetes.Gitea, "dan", "p", "r", "git.example.com", false); err != nil {
 		t.Fatal(err)
 	}
 	if host != "" {

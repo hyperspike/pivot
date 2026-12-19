@@ -131,14 +131,14 @@ func TestDefaultsAwayFromDefaultNamespace(t *testing.T) {
 }
 
 func TestCreateGiteaRejectsReservedUser(t *testing.T) {
-	if err := dryK8s(t).CreateGitea(ArgoReader, "p", "r", "git.local.net", false); err == nil {
+	if err := dryK8s(t).CreateGitea(Gitea, ArgoReader, "p", "r", "git.local.net", false); err == nil {
 		t.Error("expected an error for the reserved ArgoCD user")
 	}
 }
 
 func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 	k := dryK8s(t)
-	if err := k.CreateGitea("pivot", "p", "r", "git.local.net", false); err != nil {
+	if err := k.CreateGitea(Gitea, "pivot", "p", "r", "git.local.net", false); err != nil {
 		t.Fatal(err)
 	}
 	for _, obj := range k.list[GITEA] {

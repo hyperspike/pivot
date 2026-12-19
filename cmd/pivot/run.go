@@ -32,9 +32,9 @@ import (
 var runCmd = &cobra.Command{
 	Use:   "run",
 	Short: "start pivoting",
-	Long: `run bootstraps the cluster once: it installs Gitea, Argo CD and the
-operators, commits the infra repo and pushes it to Gitea, and leaves the
-cluster to Argo CD.
+	Long: `run bootstraps the cluster once: it installs a forge (Forgejo, or Gitea
+with --forge gitea), Argo CD and the operators, commits the infra repo and
+pushes it to the forge, and leaves the cluster to Argo CD.
 
 --dry-run still makes infra/, pulls and renders the charts, and commits;
 it skips only the cluster and the pushes. Delete infra/ before a real run.`,
@@ -50,6 +50,10 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		// Checked before the repo is made and the charts are pulled, so a
 		// mistake the user can fix right away is reported right away.
 		dryRun := viper.GetBool("PIVOT_DRY_RUN")
+		forge, err := kubernetes.ParseForge(viper.GetString("PIVOT_FORGE"))
+		if err != nil {
+			log.Fatalw("check --forge", "error", err)
+		}
 		k8s, err := kubernetes.NewK8s(ctx, log,
 			viper.GetString("PIVOT_CONTEXT"), viper.GetString("PIVOT_NAMESPACE"), dryRun)
 		if err != nil {
@@ -147,6 +151,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		// only has its local admin account, which stays as a break-glass.
 		argo := kubernetes.ArgoSettings{
 			ArgoHost:      argoHost,
+			Forge:         forge,
 			GiteaHost:     remote,
 			InClusterHost: k8s.GiteaHost(),
 			CA:            ca,
@@ -186,7 +191,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			log.Fatalw("failed to generate the webhook secret", "error", err)
 		}
 		if err := k8s.CreateArgoWebhook(webhookSecret); err != nil {
-			log.Fatalw("failed to set up the webhook from Gitea to Argo CD", "error", err)
+			log.Fatalw("failed to set up the webhook from "+forge.Title()+" to Argo CD", "error", err)
 		}
 		cert, err := k8s.ArgoWebhookYAML()
 		if err != nil {
@@ -197,8 +202,8 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		}
 		user := viper.GetString("PIVOT_USER")
 		valkey := viper.GetBool("PIVOT_VALKEY")
-		if err := k8s.CreateGitea(user, pass, readerPass, remote, valkey); err != nil {
-			log.Fatalw("failed to create gitea", "error", err)
+		if err := k8s.CreateGitea(forge, user, pass, readerPass, remote, valkey); err != nil {
+			log.Fatalw("failed to create "+forge.Title(), "error", err)
 		}
 		if r.Versions.Crucible != "" {
 			if err := k8s.CreateWorkloadGit(hubGit, user, readerPass, ca); err != nil {
@@ -257,12 +262,12 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to load pivot CA", "error", err)
 			}
 			if err := waitHealthy(client, "https://localhost:3000/api/healthz"); err != nil {
-				log.Fatalw("Gitea never became healthy; check the Forge in namespace "+k8s.Namespace(),
+				log.Fatalw(forge.Title()+" never became healthy; check the Forge in namespace "+k8s.Namespace(),
 					"error", err)
 			}
 			forgeKey, err := fetchSigningKey(client, "https://localhost:3000/api/v1/signing-key.gpg")
 			if err != nil {
-				log.Fatalw("failed to fetch Gitea's commit signing key; check the Forge's SigningReady "+
+				log.Fatalw("failed to fetch "+forge.Title()+"'s commit signing key; check the Forge's SigningReady "+
 					"condition in namespace "+k8s.Namespace(), "error", err)
 			}
 			log.Infow("trusting commit signing keys", "pivot", pivotKey.ID, "forge", forgeKey.ID)
@@ -273,7 +278,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to build Argo CD's values", "error", err)
 			}
 			if err := r.WriteValues(chart.Releases[chart.ArgoCD].Name, values); err != nil {
-				log.Fatalw("failed to add Gitea's signing key to Argo CD's values", "error", err)
+				log.Fatalw("failed to add "+forge.Title()+"'s signing key to Argo CD's values", "error", err)
 			}
 			// repo-server sees the patch only once the kubelet refreshes
 			// its mounted ConfigMap, a minute or so later. That needn't
@@ -286,11 +291,11 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to add the commit signing keys to Argo CD", "error", err)
 			}
 			if err := pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) }); err != nil {
-				log.Fatalw("failed to push the infra repo to Gitea", "error", err)
+				log.Fatalw("failed to push the infra repo to "+forge.Title(), "error", err)
 			}
 			// After the infra push, which waits for forge-operator to
 			// create the user and the org the charts belong to.
-			forge := chart.Forge{
+			registry := chart.Forge{
 				Host:     "localhost:3000",
 				Owner:    kubernetes.ChartsOwner,
 				Client:   client,
@@ -302,18 +307,18 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			// is pushed by now, and pivot run can't resume, so this
 			// means starting over.
 			pushCtx, cancelPush := context.WithTimeout(ctx, chartPushTimeout)
-			err = pushCharts(pushCtx, log, forge, sortedCharts(charts))
+			err = pushCharts(pushCtx, log, registry, sortedCharts(charts))
 			cancelPush()
 			if err != nil {
-				log.Fatalw("failed to push the components' charts to Gitea's package registry, so Argo CD "+
+				log.Fatalw("failed to push the components' charts to "+forge.Title()+"'s package registry, so Argo CD "+
 					"can't take over; see \"Re-running pivot\" in TUTORIAL.md to start over", "error", err)
 			}
 		} else {
-			log.Infow("dry run: no Gitea to push the components' charts to", "charts", len(charts))
+			log.Infow("dry run: no forge to push the components' charts to", "charts", len(charts))
 		}
 
 		if dryRun {
-			log.Infow("dry run: no Gitea to fetch its signing key from, so the pivot AppProject "+
+			log.Infow("dry run: no forge to fetch its signing key from, so the pivot AppProject "+
 				"only trusts pivot's bootstrap key", "pivot", pivotKey.ID)
 		}
 		var signingKeyIDs []string
@@ -344,7 +349,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				if uerr != nil {
 					log.Errorw("failed to list unpushed commits", "error", uerr)
 				}
-				log.Fatalw("failed to push the Argo CD handoff to Gitea, so Argo CD can't sync init/. "+
+				log.Fatalw("failed to push the Argo CD handoff to "+forge.Title()+", so Argo CD can't sync init/. "+
 					"Run `pivot proxy`, then `git -C "+repoDir+" push local main`",
 					"error", err, "unpushed", unpushed)
 			}
@@ -628,13 +633,13 @@ func init() {
 	rootCmd.AddCommand(runCmd)
 	viper.AutomaticEnv()
 	runCmd.Flags().String("password-file", "",
-		"file holding the Gitea admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]")
+		"file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]")
 	runCmd.Flags().StringP("remote", "r", "git.local.net", "remote repository [env PIVOT_REMOTE]")
 	if err := viper.BindPFlag("PIVOT_REMOTE", runCmd.Flags().Lookup("remote")); err != nil {
 		panic(err)
 	}
 	runCmd.Flags().String("argocd-host", "argocd.local.net",
-		"host Argo CD is served at, for SSO through Gitea [env PIVOT_ARGOCD_HOST]")
+		"host Argo CD is served at, for SSO through the forge [env PIVOT_ARGOCD_HOST]")
 	if err := viper.BindPFlag("PIVOT_ARGOCD_HOST", runCmd.Flags().Lookup("argocd-host")); err != nil {
 		panic(err)
 	}
@@ -649,8 +654,13 @@ func init() {
 		panic(err)
 	}
 	runCmd.Flags().StringP("namespace", "n", kubernetes.DefaultNamespace,
-		"namespace for Gitea and pivot's secrets [env PIVOT_NAMESPACE]")
+		"namespace for the forge and pivot's secrets [env PIVOT_NAMESPACE]")
 	if err := viper.BindPFlag("PIVOT_NAMESPACE", runCmd.Flags().Lookup("namespace")); err != nil {
+		panic(err)
+	}
+	runCmd.Flags().String("forge", string(kubernetes.Forgejo),
+		"forge to run: forgejo, or gitea [env PIVOT_FORGE]")
+	if err := viper.BindPFlag("PIVOT_FORGE", runCmd.Flags().Lookup("forge")); err != nil {
 		panic(err)
 	}
 	runCmd.Flags().BoolP("valkey", "k", false, "enable valkey support")

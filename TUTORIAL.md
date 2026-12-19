@@ -1,6 +1,6 @@
 # Pivot Tutorial
 
-Pivot is a tool designed to take a Kubernetes cluster from a bare state to a fully GitOps-managed environment in a single command. It bootstraps **Gitea** (for git hosting) and **ArgoCD** (for continuous deployment), creating a self-hosted, self-managed infrastructure.
+Pivot is a tool designed to take a Kubernetes cluster from a bare state to a fully GitOps-managed environment in a single command. It bootstraps **Forgejo** (for git hosting; or Gitea, with `--forge gitea`) and **ArgoCD** (for continuous deployment), creating a self-hosted, self-managed infrastructure.
 
 This tutorial will guide you through installing Pivot, bootstrapping your cluster, and making changes using a GitOps workflow.
 
@@ -85,6 +85,7 @@ Once installed, you can start the bootstrapping process.
     *   **ArgoCD Sync**: It wires up ArgoCD to watch this repository.
 
     **Useful Flags:**
+    *   `--forge string`: The forge to run, `forgejo` (default) or `gitea`. See [Forgejo or Gitea](README.md#forgejo-or-gitea); this tutorial says Gitea for either.
     *   `-n, --namespace string`: Namespace for Gitea and pivot's secrets (default "pivot").
     *   `--password-file string`: Read the Gitea `pivot` user's password from a file, or `-` for stdin (or set `PIVOT_PASSWD`). If not set, one is generated.
     *   `-u, --user string`: Remote user the `infra` repository is pushed as (default "pivot"). `pivot password` takes the same flag.

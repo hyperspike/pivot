@@ -1,6 +1,6 @@
 # Pivot
 
-pivot from cluster-bootstraping to GitOps, Self-hosted, and self-managed, with a single command. Using [Gitea](https://github.com/hyperspike/forge-operator) and [ArgoCD](https://argo-cd.readthedocs.io/en/stable/).
+pivot from cluster-bootstraping to GitOps, Self-hosted, and self-managed, with a single command. Using [Forgejo](https://forgejo.org) (or [Gitea](https://about.gitea.com)), run by [forge-operator](https://github.com/hyperspike/forge-operator), and [ArgoCD](https://argo-cd.readthedocs.io/en/stable/).
 
 Read the documentation at [docs.hyperspike.io/pivot](https://docs.hyperspike.io/pivot/), or skip to the tutorial: [here](./TUTORIAL.md)
 
@@ -33,9 +33,9 @@ Use "pivot [command] --help" for more information about a command.
 
 ```bash
 $ pivot run --help
-run bootstraps the cluster once: it installs Gitea, Argo CD and the
-operators, commits the infra repo and pushes it to Gitea, and leaves the
-cluster to Argo CD.
+run bootstraps the cluster once: it installs a forge (Forgejo, or Gitea
+with --forge gitea), Argo CD and the operators, commits the infra repo and
+pushes it to the forge, and leaves the cluster to Argo CD.
 
 --dry-run still makes infra/, pulls and renders the charts, and commits;
 it skips only the cluster and the pushes. Delete infra/ before a real run.
@@ -45,23 +45,24 @@ Usage:
 
 Flags:
       --agent-host string                with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at [env PIVOT_AGENT_HOST] (default "argocd-agent.local.net")
-      --workload-git-host string         with --crucible, the DNS name workload clusters pull their git repos from; it can't be --remote [env PIVOT_WORKLOAD_GIT_HOST] (default "workloads.local.net")
-      --workload-allow-from string       with --crucible, the IPs or CIDRs, separated by commas, that may connect to --workload-git-host; any if not set [env PIVOT_WORKLOAD_ALLOW_FROM]
-      --argocd-host string               host Argo CD is served at, for SSO through Gitea [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
+      --argocd-host string               host Argo CD is served at, for SSO through the forge [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
       --argocd-version string            release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
       --cert-manager-version string      release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
       --cnpg-version string              release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.31.0")
       --crucible[=true|false]            make this cluster a crucible hub: install crucible-operator and argocd-agent's principal [env PIVOT_CRUCIBLE]
       --crucible-version string          release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.1.0")
   -d, --dry-run[=true|false]             generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]
+      --forge string                     forge to run: forgejo, or gitea [env PIVOT_FORGE] (default "forgejo")
       --forge-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.9.1")
   -h, --help[=true|false]                help for run
-  -n, --namespace string                 namespace for Gitea and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
-      --password-file string             file holding the Gitea admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
+  -n, --namespace string                 namespace for the forge and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
+      --password-file string             file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
   -r, --remote string                    remote repository [env PIVOT_REMOTE] (default "git.local.net")
   -u, --user string                      remote user [env PIVOT_USER] (default "pivot")
   -k, --valkey[=true|false]              enable valkey support
       --valkey-operator-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.5.1")
+      --workload-allow-from string       with --crucible, the IPs or CIDRs, separated by commas, that may connect to --workload-git-host; any if not set [env PIVOT_WORKLOAD_ALLOW_FROM]
+      --workload-git-host string         with --crucible, the DNS name workload clusters pull their git repos from; it can't be --remote [env PIVOT_WORKLOAD_GIT_HOST] (default "workloads.local.net")
 
 Global Flags:
   -c, --context string   use an explicit Kubernetes context [env PIVOT_CONTEXT]
@@ -70,7 +71,19 @@ Global Flags:
 
 Gitea's database runs on [CloudNativePG](https://cloudnative-pg.io/): pivot sets `spec.postgres.provider: cnpg` on the `Forge`. Before [#249](https://github.com/hyperspike/pivot/issues/249) it used Zalando's postgres-operator, and `--postgres-operator-version` is now `--cnpg-version`. Existing installs keep working as they are; see [docs/upgrading.md](docs/upgrading.md#from-zalando-postgres-operator-to-cloudnativepg).
 
+### Forgejo or Gitea
+
+pivot runs [Forgejo](https://forgejo.org) by default, pinned to `codeberg.org/forgejo/forgejo:17.0.3`, the release the pinned forge-operator is tested with. `--forge gitea` runs Gitea instead, as pivot did before: the `Forge` has no `spec.image`, so it runs the Gitea release forge-operator ships with (1.27.3 for v0.9.1), and upgrading forge-operator upgrades Gitea.
+
+The choice is made once, by `pivot run`. forge-operator can't switch a running forge from one to the other, since their databases have diverged, and `pivot upgrade` never changes it, so a cluster bootstrapped with Gitea stays on Gitea. To upgrade Forgejo, change `spec.image` on the `Forge` in `gitea/gitea.yaml` through a pull request; forge-operator refuses a downgrade or an upgrade path Forgejo doesn't support.
+
+Either way, the `Forge` is named `gitea`, its files are in `gitea/`, its pod is `gitea-0` and Argo CD reaches it at `gitea.<namespace>.svc`, so `pivot check`, `proxy`, `upgrade`, `uninstall` and `workload` find it on any cluster. These docs say Gitea for whichever forge you run. With Forgejo, Argo CD's sign-in button says Forgejo, and the first time each person signs in, Forgejo asks them to authorize Argo CD: Forgejo has no setting to skip that, which forge-operator's `skipSecondaryAuthorization` sets on Gitea.
+
+### Valkey
+
 `-k`/`--valkey` sets `spec.valkey` on the `Forge` pivot creates, so forge-operator gives this Gitea instance a [Valkey](https://github.com/hyperspike/valkey-operator) cache. It is off by default, which leaves Gitea with its built-in in-memory cache; turn it on when you want the cache in a dedicated Valkey instance rather than inside the Gitea pod. The valkey-operator itself is installed either way, so the flag only switches the cache on.
+
+### Crucible hubs
 
 `--crucible` makes the cluster a [crucible](https://github.com/hyperspike/crucible) hub, which bootstraps workload clusters on AWS, GCP, Azure and DigitalOcean. pivot then also installs crucible-operator, and issues `argocd/argocd-agent-ca`, an intermediate of the pivot CA that crucible-operator gives each workload cluster's argocd-agent a certificate from. It's off by default. Run it on a hub `crucible bootstrap` provisioned, which already runs crucible-operator; pivot takes it over and from then on Argo CD delivers it.
 
@@ -80,7 +93,7 @@ Each workload cluster pulls from a git repo of its own in the hub's Gitea, at `-
 
 ## How it works
 
-Pivot builds a local `infra' repository with all the necessary files to bootstrap a Gitea Instance, and ArgoCD.
+Pivot builds a local `infra' repository with all the necessary files to bootstrap a forge (Forgejo or Gitea) and ArgoCD.
 
 It then applies the manifests to the cluster, and pushes the `infra` repository to the remote repository.
 
