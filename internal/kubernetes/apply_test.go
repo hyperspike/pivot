@@ -28,6 +28,7 @@ type apiServer struct {
 	t            *testing.T
 	mu           sync.Mutex
 	applies      []string // request paths, in order
+	events       []string // "apply <path>" and "get <path>", in order
 	objs         map[string]map[string]interface{}
 	gets         map[string]int
 	notReadyGets int
@@ -40,6 +41,7 @@ var discoveryDocs = map[string]string{
 		{"name":"apps","versions":[{"groupVersion":"apps/v1","version":"v1"}]},
 		{"name":"networking.k8s.io","versions":[{"groupVersion":"networking.k8s.io/v1","version":"v1"}]},
 		{"name":"apiextensions.k8s.io","versions":[{"groupVersion":"apiextensions.k8s.io/v1","version":"v1"}]},
+		{"name":"admissionregistration.k8s.io","versions":[{"groupVersion":"admissionregistration.k8s.io/v1","version":"v1"}]},
 		{"name":"example.com","versions":[{"groupVersion":"example.com/v1","version":"v1"}]}]}`,
 	"/api/v1": `{"kind":"APIResourceList","groupVersion":"v1","resources":[
 		{"name":"namespaces","namespaced":false,"kind":"Namespace"},
@@ -51,6 +53,8 @@ var discoveryDocs = map[string]string{
 		{"name":"ingresses","namespaced":true,"kind":"Ingress"}]}`,
 	"/apis/apiextensions.k8s.io/v1": `{"kind":"APIResourceList","groupVersion":"apiextensions.k8s.io/v1","resources":[
 		{"name":"customresourcedefinitions","namespaced":false,"kind":"CustomResourceDefinition"}]}`,
+	"/apis/admissionregistration.k8s.io/v1": `{"kind":"APIResourceList","groupVersion":"admissionregistration.k8s.io/v1","resources":[
+		{"name":"mutatingwebhookconfigurations","namespaced":false,"kind":"MutatingWebhookConfiguration"}]}`,
 }
 
 // widgets is served only once the Widget CRD has been applied.
@@ -87,6 +91,7 @@ func (s *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.crdApplied = true
 		}
 		s.applies = append(s.applies, r.URL.Path)
+		s.events = append(s.events, "apply "+r.URL.Path)
 		s.objs[r.URL.Path] = obj
 		_ = json.NewEncoder(w).Encode(obj)
 	case http.MethodGet:
@@ -99,6 +104,7 @@ func (s *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.gets[r.URL.Path]++
+		s.events = append(s.events, "get "+r.URL.Path)
 		if s.gets[r.URL.Path] > s.notReadyGets {
 			markReady(obj)
 		}
@@ -227,6 +233,38 @@ func TestApplyRelease(t *testing.T) {
 		if s.gets[p] != 3 {
 			t.Errorf("%s read %d times, want 3", p, s.gets[p])
 		}
+	}
+}
+
+// Webhook configurations are applied after the rest of their stage, but
+// before it's waited on: CloudNativePG's operator patches its own as it
+// starts, and isn't ready until they exist.
+func TestApplyReleaseWebhooksBeforeWaiting(t *testing.T) {
+	k, s := applyK8s(t, 2)
+	mwc := "apiVersion: admissionregistration.k8s.io/v1\nkind: MutatingWebhookConfiguration\nmetadata: {name: hook}\n"
+	if err := k.ApplyRelease("demo", objs(t, mwc, deploymentYAML)); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		deploy = "/apis/apps/v1/namespaces/demo/deployments/web"
+		hook   = "/apis/admissionregistration.k8s.io/v1/mutatingwebhookconfigurations/hook"
+	)
+	pos := map[string]int{}
+	for i, e := range s.events {
+		if _, seen := pos[e]; !seen {
+			pos[e] = i
+		}
+	}
+	for _, e := range []string{"apply " + deploy, "apply " + hook, "get " + deploy} {
+		if _, ok := pos[e]; !ok {
+			t.Fatalf("no %q in %v", e, s.events)
+		}
+	}
+	if pos["apply "+hook] < pos["apply "+deploy] {
+		t.Errorf("the webhook configuration should be applied after the Deployment: %v", s.events)
+	}
+	if pos["apply "+hook] > pos["get "+deploy] {
+		t.Errorf("the webhook configuration should be applied before the Deployment is waited on: %v", s.events)
 	}
 }
 
