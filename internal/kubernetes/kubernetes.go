@@ -751,10 +751,13 @@ func (k *K8s) giteaUser(name, email string) *unstructured.Unstructured {
 	}
 }
 
-// CreateGitea creates Gitea with a certificate from the pivot CA, the admin
-// user, the read-only ArgoCD reader user, and the infra org and repo. Their
-// password Secrets are created directly and are not written to the repo.
-func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey bool) error {
+// CreateGitea creates the forge, Forgejo or Gitea, with a certificate from
+// the pivot CA, the admin user, the read-only ArgoCD reader user, and the
+// infra org and repo. Their password Secrets are created directly and are
+// not written to the repo. The Forge is named gitea whichever forge it runs,
+// since that's the name pivot's other commands find it by on clusters
+// bootstrapped before Forgejo was the default.
+func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain string, valkey bool) error {
 	if user == ArgoReader {
 		return fmt.Errorf("user %q is reserved for ArgoCD", ArgoReader)
 	}
@@ -799,6 +802,9 @@ func (k *K8s) CreateGitea(user, password, readerPassword, domain string, valkey 
 				},
 			},
 		},
+	}
+	if img := forge.image(); img != "" {
+		gitea.Object[SPEC].(map[string]interface{})["image"] = img
 	}
 	k.list[GITEA] = []*unstructured.Unstructured{gitea}
 	if err := k.createNewForge("forges", gitea); err != nil {

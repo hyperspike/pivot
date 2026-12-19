@@ -7,6 +7,7 @@
 - [Adding ArgoCD SSO through Gitea](#adding-argocd-sso-through-gitea) ([#213](https://github.com/hyperspike/pivot/issues/213))
 - [From Zalando postgres-operator to CloudNativePG](#from-zalando-postgres-operator-to-cloudnativepg) ([#249](https://github.com/hyperspike/pivot/issues/249))
 - [Syncing with server-side apply](#syncing-with-server-side-apply), needed before upgrading Argo CD or CloudNativePG through git
+- [Fixing the SSO issuer](#fixing-the-sso-issuer), for repos whose `oidc.config` issuer ends in a slash
 
 `pivot upgrade` ([#235](https://github.com/hyperspike/pivot/issues/235)) moves the components to the releases a newer pivot pins. It doesn't do the migrations below. Renovate pull requests are another option discussed in [#229](https://github.com/hyperspike/pivot/issues/229).
 
@@ -263,3 +264,18 @@ kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,OPTIONS
 
 Argo CD applies server-side with `--force-conflicts`, so it takes over the fields that `pivot run` set, under its own field manager. Objects keep any `last-applied-configuration` annotation from earlier client-side syncs. It's harmless and is left in place.
 
+## Fixing the SSO issuer
+
+pivot used to write the issuer in Argo CD's `oidc.config` as `https://<--remote>/`, with a trailing slash. Gitea 1.27 and Forgejo 17 name their issuer without it, and Argo CD refuses a provider whose discovery document names a different issuer than it was given, so nobody could sign in to Argo CD through the forge. argocd-server's log shows `issuer did not match the issuer returned by provider`. The local `admin` account still works.
+
+`pivot upgrade` doesn't change it. In `argocd/values.yaml`, under `configs.cm`, remove the trailing slash from `issuer:` in `oidc.config`:
+
+```yaml
+configs:
+  cm:
+    oidc.config: |
+      name: Gitea
+      issuer: https://git.example.com
+```
+
+Merge it through a pull request.
