@@ -209,10 +209,13 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 // template, syncs server-side with self-heal and without prune.
 func checkSyncPolicy(t *testing.T, obj *unstructured.Unstructured) {
 	t.Helper()
-	policy, _, _ := unstructured.NestedMap(obj.Object, SPEC, "syncPolicy")
-	if policy == nil {
-		policy, _, _ = unstructured.NestedMap(obj.Object, SPEC, "template", SPEC, "syncPolicy")
+	// An ApplicationSet's own syncPolicy is about the Applications it
+	// makes, not how they sync: that's in its template.
+	path := []string{SPEC, "syncPolicy"}
+	if obj.GetKind() == "ApplicationSet" {
+		path = []string{SPEC, "template", SPEC, "syncPolicy"}
 	}
+	policy, _, _ := unstructured.NestedMap(obj.Object, path...)
 	opts, _, _ := unstructured.NestedStringSlice(policy, "syncOptions")
 	if len(opts) != 1 || opts[0] != "ServerSideApply=true" {
 		t.Errorf("%s/%s syncOptions = %v, want [ServerSideApply=true]", obj.GetKind(), obj.GetName(), opts)
@@ -307,5 +310,19 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 	}
 	if values["ref"] != "values" || values["repoURL"] != k.RepoURL() || values[PATH] != pathTemplate {
 		t.Errorf("values source = %v", values)
+	}
+}
+
+// Removing an element of pivot's ApplicationSets deletes its Application,
+// but not what it synced: the ApplicationSet controller only leaves off
+// resources-finalizer with preserveResourcesOnDeletion.
+func TestApplicationSetsPreserveResources(t *testing.T) {
+	for _, appset := range []*unstructured.Unstructured{
+		applicationSet(INIT, nil, map[string]interface{}{}),
+	} {
+		v, found, err := unstructured.NestedBool(appset.Object, SPEC, "syncPolicy", "preserveResourcesOnDeletion")
+		if err != nil || !found || !v {
+			t.Errorf("ApplicationSet %s: preserveResourcesOnDeletion = %v (found %v, %v)", appset.GetName(), v, found, err)
+		}
 	}
 }

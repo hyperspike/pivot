@@ -602,6 +602,11 @@ func applicationSet(name string, elements []interface{}, spec map[string]interfa
 			SPEC: map[string]interface{}{
 				"goTemplate":        true,
 				"goTemplateOptions": []interface{}{"missingkey=error"},
+				// Without it, the ApplicationSet controller gives every
+				// Application it makes resources-finalizer, and removing an
+				// element would delete what its Application synced. pivot
+				// never prunes; see docs/day-2.md.
+				"syncPolicy": map[string]interface{}{"preserveResourcesOnDeletion": true},
 				"generators": []interface{}{
 					map[string]interface{}{"list": map[string]interface{}{"elements": elements}},
 				},
