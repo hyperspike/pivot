@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
-    <img src="docs/img/logo.svg" alt="pivot logo: a reconcile loop around a lightning bolt in a purple heptagon" width="160">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hyperspike/pivot/main/docs/img/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/hyperspike/pivot/main/docs/img/logo.svg" alt="pivot logo: a reconcile loop around a lightning bolt in a purple heptagon" width="160">
   </picture>
 </p>
 
