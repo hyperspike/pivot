@@ -122,7 +122,7 @@ If only the final push fails, the cluster is fine but Argo CD can't sync `init/`
 git -C infra push local main
 ```
 
-This works even though `main` is protected: pivot's user may push to it until Argo CD first syncs `gitea/`, and pivot signed those commits when it made them.
+This works even though `main` is protected: pivot's user may push to it until Argo CD first syncs `forgejo/`, and pivot signed those commits when it made them.
 
 ## 3. Post-Installation: Making Changes
 
@@ -134,7 +134,7 @@ Navigate to the generated `infra` directory and make your changes.
 ```bash
 cd infra
 # Example: Edit the forge's configuration
-vim gitea/gitea.yaml
+vim forgejo/forgejo.yaml
 ```
 
 ### Step 2: Commit Changes
@@ -198,7 +198,7 @@ To have ArgoCD sync commits you sign yourself, for example to push to `main` in 
             ...
     ```
 3.  Add the ID to the `keys` of the `pivot` AppProject's `sourceIntegrity` policy in `init/init.yaml`. If your key has a signing subkey (`gpg --list-keys --keyid-format long` shows a `sub` line marked `[S]`), git signs with that subkey, so add its ID too.
-4.  To push to `main` directly, edit the `infra` `Repo` in `gitea/gitea.yaml`: under `branchProtections`, set `enablePush: true` and list your forge user in `pushAllowlistUsers`.
+4.  To push to `main` directly, edit the `infra` `Repo` in `forgejo/forgejo.yaml`: under `branchProtections`, set `enablePush: true` and list your forge user in `pushAllowlistUsers`.
 
 Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits pushed to `main` unsigned, or signed with a key ArgoCD doesn't trust, aren't synced.
 
@@ -224,7 +224,7 @@ Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits
     If you merged within a minute or two of `pivot run` finishing, ArgoCD may not have loaded the forge's key yet; the error clears on the next refresh (at most 3 minutes, or **Refresh** in the UI).
 *   **`pivot run` can't fetch the forge's signing key**: check the Forge's `SigningReady` condition. pivot gives up at once if the forge refuses the request or serves a key it can't read, and otherwise keeps trying for about 3 minutes.
     ```bash
-    kubectl -n pivot get forge gitea -o jsonpath='{.status.conditions[?(@.type=="SigningReady")]}'
+    kubectl -n pivot get forge forgejo -o jsonpath='{.status.conditions[?(@.type=="SigningReady")]}'
     ```
 *   **Every merge shows a signature `ComparisonError` after the forge's signing key changed**: see [If the forge's signing key changes](#if-the-forges-signing-key-changes).
 *   **Logs**: View logs of specific pods for debugging.

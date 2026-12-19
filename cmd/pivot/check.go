@@ -58,8 +58,13 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 			for _, f := range []string{"remote", "argocd-host"} {
 				checks = append(checks, checkResolves("--"+f, flagOrEnv(cmd, f, envOf[f])))
 			}
+			forge, err := kubernetes.ParseForge(flagOrEnv(cmd, "forge", envOf["forge"]))
+			if err != nil {
+				checks = append(checks, kubernetes.Check{Name: "--forge", Outcome: kubernetes.Fail, Detail: err.Error()})
+				forge = kubernetes.Forgejo
+			}
 			argo := previewArgoSettings(flagOrEnv(cmd, "argocd-host", envOf["argocd-host"]),
-				flagOrEnv(cmd, "remote", envOf["remote"]), namespace)
+				flagOrEnv(cmd, "remote", envOf["remote"]), namespace, forge)
 			versions := versionsFromFlags()
 			// PIVOT_CRUCIBLE is read like pivot run's other settings;
 			// --crucible is pivot check's own.
@@ -91,6 +96,7 @@ var envOf = map[string]string{
 	"remote":      "PIVOT_REMOTE",
 	"argocd-host": "PIVOT_ARGOCD_HOST",
 	"namespace":   "PIVOT_NAMESPACE",
+	"forge":       "PIVOT_FORGE",
 }
 
 // flagOrEnv returns the flag's value if it was given, then env's, and then
@@ -157,11 +163,12 @@ const preChartTimeout = 2 * time.Minute
 // previewArgoSettings stands in for the settings pivot run generates for
 // Argo CD, with a placeholder CA and signing key, so the preflight renders
 // Argo CD's chart with values of the same shape as pivot run's.
-func previewArgoSettings(argoHost, remote, namespace string) kubernetes.ArgoSettings {
+func previewArgoSettings(argoHost, remote, namespace string, forge kubernetes.Forge) kubernetes.ArgoSettings {
 	return kubernetes.ArgoSettings{
 		ArgoHost:      argoHost,
+		Forge:         forge,
 		GiteaHost:     remote,
-		InClusterHost: kubernetes.GITEA + "." + namespace + ".svc",
+		InClusterHost: forge.Name() + "." + namespace + ".svc",
 		CA:            []byte("-----BEGIN CERTIFICATE-----\npreflight\n-----END CERTIFICATE-----\n"),
 		Keys: []kubernetes.GPGKey{{ID: "0000000000000000",
 			Public: []byte("-----BEGIN PGP PUBLIC KEY BLOCK-----\npreflight\n-----END PGP PUBLIC KEY BLOCK-----\n")}},
@@ -391,6 +398,8 @@ func init() {
 	checkCmd.Flags().StringP("remote", "r", "git.local.net", "--remote passed to pivot run [env PIVOT_REMOTE]")
 	checkCmd.Flags().String("argocd-host", "argocd.local.net",
 		"--argocd-host passed to pivot run [env PIVOT_ARGOCD_HOST]")
+	checkCmd.Flags().String("forge", string(kubernetes.Forgejo),
+		"--forge passed to pivot run [env PIVOT_FORGE]")
 	checkCmd.Flags().Bool("crucible", false,
 		"--crucible passed to pivot run: check crucible's and argocd-agent's charts too [env PIVOT_CRUCIBLE]")
 }

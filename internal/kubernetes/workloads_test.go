@@ -136,7 +136,7 @@ func TestWorkloadYAML(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	y, err := w.YAML(DefaultNamespace, "workloads.example.com")
+	y, err := w.YAML(Forgejo.Name(), DefaultNamespace, "workloads.example.com")
 	if err != nil {
 		t.Fatal(err)
 	}

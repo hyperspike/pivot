@@ -35,7 +35,7 @@ func (k *K8s) oauthApp(name, secretName string, redirectURIs []string, confident
 		KIND:       "OAuthApp",
 		METADATA:   map[string]interface{}{NAME: name, NAMESPACE: ARGOCD},
 		SPEC: map[string]interface{}{
-			"instance":                   map[string]interface{}{NAME: GITEA, NAMESPACE: k.namespace},
+			"instance":                   map[string]interface{}{NAME: k.forge, NAMESPACE: k.namespace},
 			"redirectURIs":               uris,
 			"confidential":               confidential,
 			"skipSecondaryAuthorization": true,

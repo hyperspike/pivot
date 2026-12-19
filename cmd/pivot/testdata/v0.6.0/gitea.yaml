@@ -1,0 +1,180 @@
+---
+apiVersion: hyperspike.io/v1
+kind: Forge
+metadata:
+  name: gitea
+  namespace: pivot
+spec:
+  certIssuer: pivot-ca
+  certIssuerType: ClusterIssuer
+  config:
+  - section: repository.signing
+    settings:
+      CRUD_ACTIONS: always
+      MERGES: always
+  - section: webhook
+    settings:
+      ALLOWED_HOST_LIST: external,argocd-server.argocd.svc
+  image: codeberg.org/forgejo/forgejo:17.0.3
+  ingress:
+    host: git.local.net
+  postgres:
+    provider: cnpg
+  signing:
+    format: openpgp
+  tls: true
+  trustCertIssuer: true
+  valkey: false
+---
+apiVersion: hyperspike.io/v1
+kind: User
+metadata:
+  name: pivot
+  namespace: pivot
+spec:
+  email: pivot@git.local.net
+  instance:
+    name: gitea
+  password:
+    key: password
+    name: pivot-password
+---
+apiVersion: hyperspike.io/v1
+kind: User
+metadata:
+  name: argocd
+  namespace: pivot
+spec:
+  email: argocd@git.local.net
+  instance:
+    name: gitea
+  password:
+    key: password
+    name: argocd-password
+---
+apiVersion: hyperspike.io/v1
+kind: Org
+metadata:
+  name: infra
+  namespace: pivot
+spec:
+  description: Infrastructure team
+  instance:
+    name: gitea
+  teams:
+  - createOrgRepo: true
+    includeAllRepos: true
+    members:
+    - pivot
+    name: admin
+    permission: admin
+  - description: Read-only access for ArgoCD
+    includeAllRepos: true
+    members:
+    - argocd
+    name: readers
+    permission: read
+    unitsMap:
+      repo.code: read
+      repo.packages: read
+  visibility: private
+---
+apiVersion: hyperspike.io/v1
+kind: Repo
+metadata:
+  name: infra
+  namespace: pivot
+spec:
+  branchProtections:
+  - blockOnRejectedReviews: true
+    enablePush: false
+    rule: main
+  org:
+    name: infra
+  private: true
+  settings:
+    allowFastForwardOnlyMerge: false
+    allowMergeCommits: true
+    allowRebase: false
+    allowRebaseExplicit: false
+    allowSquashMerge: true
+    defaultMergeStyle: merge
+    hasPullRequests: true
+  webhooks:
+  - contentType: json
+    events:
+    - push
+    secretRef:
+      key: secret
+      name: argocd-webhook
+    type: gogs
+    url: https://argocd-server.argocd.svc/api/webhook
+---
+apiVersion: hyperspike.io/v1
+kind: Org
+metadata:
+  name: workloads
+  namespace: pivot
+spec:
+  description: Workload clusters, a repo each
+  instance:
+    name: gitea
+  teams:
+  - createOrgRepo: true
+    includeAllRepos: true
+    members:
+    - pivot
+    name: admin
+    permission: admin
+  - description: Read-only access for the hub's ArgoCD
+    includeAllRepos: true
+    members:
+    - argocd
+    name: readers
+    permission: read
+    unitsMap:
+      repo.code: read
+  visibility: private
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gitea-workloads
+  namespace: pivot
+spec:
+  dnsNames:
+  - workloads.local.net
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: pivot-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 256
+  secretName: gitea-workloads-tls
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+  name: gitea-workloads
+  namespace: pivot
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: workloads.local.net
+    http:
+      paths:
+      - backend:
+          service:
+            name: gitea
+            port:
+              name: http
+        path: /workloads
+        pathType: Prefix
+  tls:
+  - hosts:
+    - workloads.local.net
+    secretName: gitea-workloads-tls

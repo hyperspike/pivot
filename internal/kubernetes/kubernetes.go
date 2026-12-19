@@ -38,9 +38,11 @@ const (
 	DEFAULT    = "default"
 	PATH       = "path"
 	SPEC       = "spec"
-	GITEA      = "gitea"
-	DATA       = "data"
-	TYPE       = "type"
+	// GITEA is the name pivot v0.6.0 and earlier gave the Forge, whichever
+	// forge it ran, and the name pivot run gives it with --forge gitea.
+	GITEA = "gitea"
+	DATA  = "data"
+	TYPE  = "type"
 
 	kindCRD           = "CustomResourceDefinition"
 	kindClusterIssuer = "ClusterIssuer"
@@ -94,6 +96,8 @@ type K8s struct {
 	log    *zap.SugaredLogger
 	// namespace holds Gitea, its users' secrets and its custom resources.
 	namespace string
+	// forge is the name of the Forge; see ForgeName.
+	forge string
 	// clusterKinds and namespaces record what pivot applies, so the
 	// AppProject only allows those.
 	clusterKinds map[schema.GroupKind]struct{}
@@ -125,6 +129,7 @@ func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace 
 		ctx:          ctx,
 		log:          log,
 		namespace:    namespace,
+		forge:        GITEA,
 		clusterKinds: map[schema.GroupKind]struct{}{},
 		namespaces:   map[string]struct{}{namespace: {}, ARGOCD: {}},
 	}
@@ -316,12 +321,13 @@ func (k *K8s) Namespace() string {
 
 // RepoURL is the in-cluster URL ArgoCD pulls the infra repo from.
 func (k *K8s) RepoURL() string {
-	return "https://" + k.GiteaHost() + "/infra/infra"
+	return "https://" + k.ForgeHost() + "/infra/infra"
 }
 
-// GiteaHost is Gitea's in-cluster service hostname.
-func (k *K8s) GiteaHost() string {
-	return GITEA + "." + k.namespace + ".svc"
+// ForgeHost is the forge's in-cluster service hostname: forge-operator
+// names the Service after the Forge.
+func (k *K8s) ForgeHost() string {
+	return k.forge + "." + k.namespace + ".svc"
 }
 
 // CAObjects returns the cert-manager objects for the pivot CA: a self-signed
@@ -425,7 +431,7 @@ type ChartApp struct {
 
 // ChartURL is the in-cluster URL Argo CD pulls chart from.
 func (k *K8s) ChartURL(chart string) string {
-	return "oci://" + k.GiteaHost() + "/" + ChartsOwner + "/" + chart
+	return "oci://" + k.ForgeHost() + "/" + ChartsOwner + "/" + chart
 }
 
 // appProject returns the pivot AppProject. It allows only what pivot
@@ -605,11 +611,12 @@ func applicationSet(name string, elements []interface{}, spec map[string]interfa
 
 // dirApps is the init ApplicationSet: an Application for each of the
 // infra directories that hold plain manifests, init/ (the AppProject and
-// these ApplicationSets), gitea/ and, on a hub, workloads/.
+// these ApplicationSets), the Forge's (forgejo/ or gitea/) and, on a hub,
+// workloads/.
 func (k *K8s) dirApps() *unstructured.Unstructured {
 	elements := []interface{}{
 		map[string]interface{}{PATH: INIT},
-		map[string]interface{}{PATH: GITEA},
+		map[string]interface{}{PATH: k.forge},
 	}
 	if len(k.list[Workloads]) > 0 {
 		elements = append(elements, map[string]interface{}{PATH: Workloads})
@@ -735,7 +742,7 @@ func (k *K8s) giteaUser(name, email string) *unstructured.Unstructured {
 			"key": "password",
 		},
 		"instance": map[string]interface{}{
-			NAME: GITEA,
+			NAME: k.forge,
 		},
 	}
 	return &unstructured.Unstructured{
@@ -754,9 +761,9 @@ func (k *K8s) giteaUser(name, email string) *unstructured.Unstructured {
 // CreateGitea creates the forge, Forgejo or Gitea, with a certificate from
 // the pivot CA, the admin user, the read-only ArgoCD reader user, and the
 // infra org and repo. Their password Secrets are created directly and are
-// not written to the repo. The Forge is named gitea whichever forge it runs,
-// since that's the name pivot's other commands find it by on clusters
-// bootstrapped before Forgejo was the default.
+// not written to the repo. The Forge is named ForgeName(), which pivot run
+// sets to forge.Name() with UseForge, and has ForgeLabel, which pivot's other
+// commands find it by.
 func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain string, valkey bool) error {
 	if user == ArgoReader {
 		return fmt.Errorf("user %q is reserved for ArgoCD", ArgoReader)
@@ -766,8 +773,9 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 			APIVERSION: forgeAPIVersion,
 			KIND:       "Forge",
 			METADATA: map[string]interface{}{
-				NAME:      GITEA,
+				NAME:      k.forge,
 				NAMESPACE: k.namespace,
+				"labels":  map[string]interface{}{ForgeLabel: forgeLabelValue},
 			},
 			SPEC: map[string]interface{}{
 				"tls":    true,
@@ -845,7 +853,7 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 				// teams.
 				"visibility": "private",
 				"instance": map[string]interface{}{
-					NAME: GITEA,
+					NAME: k.forge,
 				},
 				"teams": []map[string]interface{}{
 					{
@@ -879,7 +887,7 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 	}
 
 	// pivot pushes to main while it bootstraps, so the live Repo lets
-	// user push. The committed one doesn't: once Argo CD syncs gitea/,
+	// user push. The committed one doesn't: once Argo CD syncs its directory,
 	// which it does only after pivot's last push, main changes only
 	// through pull requests.
 	k.list[GITEA] = append(k.list[GITEA], k.infraRepo(nil))

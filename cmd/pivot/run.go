@@ -59,6 +59,12 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err != nil {
 			log.Fatalw("failed to create k8s", "error", err)
 		}
+		// The Forge, its directory in infra/, its Application and its
+		// in-cluster host are all named after the forge: forgejo, or
+		// gitea as before.
+		if err := k8s.UseForge(forge.Name()); err != nil {
+			log.Fatalw("check --forge", "error", err)
+		}
 		hubGit := workloadGit()
 		if viper.GetBool("PIVOT_CRUCIBLE") {
 			if err := hubGit.Validate(viper.GetString("PIVOT_REMOTE"), k8s.Namespace()); err != nil {
@@ -153,7 +159,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			ArgoHost:      argoHost,
 			Forge:         forge,
 			GiteaHost:     remote,
-			InClusterHost: k8s.GiteaHost(),
+			InClusterHost: k8s.ForgeHost(),
 			CA:            ca,
 			Keys:          signingKeys,
 			Agents:        r.Versions.ArgoCDAgent != "",
@@ -217,13 +223,14 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to add the workloads directory to the repo", "error", err)
 			}
 		}
-		if err := k8s.WriteGiteaToFile("infra/gitea/gitea.yaml"); err != nil {
-			log.Fatalw("failed to write gitea to file", "error", err)
+		forgeFile := kubernetes.ForgeFile(k8s.ForgeName())
+		if err := k8s.WriteGiteaToFile(filepath.Join(repoDir, forgeFile)); err != nil {
+			log.Fatalw("failed to write the Forge to "+forgeFile, "error", err)
 		}
-		if err := r.AddExisting("gitea/gitea.yaml"); err != nil {
-			log.Fatalw("failed to add existing gitea", "error", err)
+		if err := r.AddExisting(forgeFile); err != nil {
+			log.Fatalw("failed to add "+forgeFile+" to the repo", "error", err)
 		}
-		if err := r.GenerateKustomize(k8s.Namespace(), "gitea"); err != nil {
+		if err := r.GenerateKustomize(k8s.Namespace(), k8s.ForgeName()); err != nil {
 			log.Fatalw("failed to generate kustomize", "error", err)
 		}
 		if err := k8s.CreateArgoSSO(argoHost); err != nil {
@@ -233,7 +240,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err != nil {
 			log.Fatalw("failed to marshal argocd oauth apps", "error", err)
 		}
-		// In argocd/, not gitea/: the kustomization's namespace would
+		// In argocd/, not the forge's directory: the kustomization's namespace would
 		// move them out of argocd, where Argo CD reads their Secrets.
 		if err := r.AddToKustomization("argocd", "oauthapps.yaml", "resources", apps); err != nil {
 			log.Fatalw("failed to add argocd oauth apps", "error", err)
@@ -253,7 +260,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				if err != nil {
 					log.Fatalw("failed to create forwarder", "error", err)
 				}
-				if err := forwarder.ForwardPorts("", k8s.Namespace(), ""); err != nil {
+				if err := forwarder.ForwardPorts(k8s.ForgePod(), k8s.Namespace(), ""); err != nil {
 					log.Fatalw("failed to forward ports", "error", err)
 				}
 			}()
