@@ -80,6 +80,9 @@ func dryK8s(t *testing.T) *K8s {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := k.UseRemote("git.local.net"); err != nil {
+		t.Fatal(err)
+	}
 	return k
 }
 
@@ -125,7 +128,7 @@ func TestDefaultsAwayFromDefaultNamespace(t *testing.T) {
 	if k.Namespace() != DefaultNamespace || DefaultNamespace == DEFAULT {
 		t.Fatalf("namespace = %q", k.Namespace())
 	}
-	if k.RepoURL() != "https://gitea.pivot.svc/infra/infra" {
+	if k.RepoURL() != "https://git.local.net/infra/infra" {
 		t.Errorf("RepoURL = %q", k.RepoURL())
 	}
 }
@@ -152,6 +155,14 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 	gitea := k.list[GITEA][0]
 	if issuer, _, _ := unstructured.NestedString(gitea.Object, SPEC, "certIssuer"); issuer != CAName {
 		t.Errorf("certIssuer = %q", issuer)
+	}
+	// The Ingress serves domain with a pivot CA certificate, which Argo CD
+	// trusts for SSO and the registry's token endpoint.
+	if issuer, _, _ := unstructured.NestedString(gitea.Object, SPEC, "ingress", "certificate", "issuer"); issuer != CAName {
+		t.Errorf("ingress.certificate.issuer = %q, want %q", issuer, CAName)
+	}
+	if kind, _, _ := unstructured.NestedString(gitea.Object, SPEC, "ingress", "certificate", "issuerKind"); kind != kindClusterIssuer {
+		t.Errorf("ingress.certificate.issuerKind = %q, want %q", kind, kindClusterIssuer)
 	}
 	if provider, _, _ := unstructured.NestedString(gitea.Object, SPEC, "postgres", "provider"); provider != PostgresProvider {
 		t.Errorf("postgres.provider = %q, want %q", provider, PostgresProvider)
@@ -201,10 +212,13 @@ func TestCreateGiteaUsesCAAndReadOnlyReader(t *testing.T) {
 // template, syncs server-side with self-heal and without prune.
 func checkSyncPolicy(t *testing.T, obj *unstructured.Unstructured) {
 	t.Helper()
-	policy, _, _ := unstructured.NestedMap(obj.Object, SPEC, "syncPolicy")
-	if policy == nil {
-		policy, _, _ = unstructured.NestedMap(obj.Object, SPEC, "template", SPEC, "syncPolicy")
+	// An ApplicationSet's own syncPolicy is about the Applications it
+	// makes, not how they sync: that's in its template.
+	path := []string{SPEC, "syncPolicy"}
+	if obj.GetKind() == "ApplicationSet" {
+		path = []string{SPEC, "template", SPEC, "syncPolicy"}
 	}
+	policy, _, _ := unstructured.NestedMap(obj.Object, path...)
 	opts, _, _ := unstructured.NestedStringSlice(policy, "syncOptions")
 	if len(opts) != 1 || opts[0] != "ServerSideApply=true" {
 		t.Errorf("%s/%s syncOptions = %v, want [ServerSideApply=true]", obj.GetKind(), obj.GetName(), opts)
@@ -261,15 +275,20 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 	}
 	for _, obj := range k.list[ARGOCD][1:] {
 		checkSyncPolicy(t, obj)
+		// The init ApplicationSet generates the init Application: committed
+		// too, the two fight over its annotations and it's never Synced.
+		if obj.GetKind() == "Application" {
+			t.Errorf("init/init.yaml has the Application %s; the init ApplicationSet makes it", obj.GetName())
+		}
 	}
-	dirs, _ := goyaml.Marshal(k.list[ARGOCD][2].Object)
+	dirs, _ := goyaml.Marshal(k.list[ARGOCD][1].Object)
 	if !strings.Contains(string(dirs), "path: gitea") || strings.Contains(string(dirs), "path: cloudnative-pg") {
 		t.Errorf("the init ApplicationSet should sync only the plain directories:\n%s", dirs)
 	}
 
 	// The charts ApplicationSet: the chart by digest from the Forge, its
 	// values from the infra repo.
-	appset := k.list[ARGOCD][3]
+	appset := k.list[ARGOCD][2]
 	if appset.GetName() != ChartsAppSet {
 		t.Fatalf("fourth object is %s", appset.GetName())
 	}
@@ -294,5 +313,49 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 	}
 	if values["ref"] != "values" || values["repoURL"] != k.RepoURL() || values[PATH] != pathTemplate {
 		t.Errorf("values source = %v", values)
+	}
+}
+
+// Removing an element of pivot's ApplicationSets deletes its Application,
+// but not what it synced: the ApplicationSet controller only leaves off
+// resources-finalizer with preserveResourcesOnDeletion.
+func TestApplicationSetsPreserveResources(t *testing.T) {
+	for _, appset := range []*unstructured.Unstructured{
+		applicationSet(INIT, nil, map[string]interface{}{}),
+	} {
+		v, found, err := unstructured.NestedBool(appset.Object, SPEC, "syncPolicy", "preserveResourcesOnDeletion")
+		if err != nil || !found || !v {
+			t.Errorf("ApplicationSet %s: preserveResourcesOnDeletion = %v (found %v, %v)", appset.GetName(), v, found, err)
+		}
+	}
+}
+
+// Argo CD pulls the infra repo from the forge's public host, the one its
+// webhook reports, so a push refreshes the Applications (#230); charts stay
+// in-cluster.
+func TestRepoURLIsPublic(t *testing.T) {
+	k := dryK8s(t)
+	if got, want := k.RepoURL(), "https://git.local.net/infra/infra"; got != want {
+		t.Errorf("RepoURL = %q, want %q", got, want)
+	}
+	if got, want := k.ChartURL("argo-cd"), "oci://gitea.pivot.svc/infra/argo-cd"; got != want {
+		t.Errorf("ChartURL = %q, want %q", got, want)
+	}
+	for _, ok := range []string{"git.example.com", "git.example.com:8443"} {
+		if err := k.UseRemote(ok); err != nil {
+			t.Errorf("UseRemote(%q): %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "https://git.example.com", "git.example.com/x", "Git.Example.com"} {
+		if err := k.UseRemote(bad); err == nil {
+			t.Errorf("UseRemote(%q): want an error", bad)
+		}
+	}
+	k, err := NewK8s(context.Background(), zap.NewNop().Sugar(), "", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k.CreateArgoInit("r", []string{"AAAABBBBCCCCDDDD"}, nil); err == nil {
+		t.Error("CreateArgoInit with no --remote: want an error")
 	}
 }

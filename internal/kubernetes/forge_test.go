@@ -84,7 +84,7 @@ func TestForgeNameReferences(t *testing.T) {
 			}
 		}
 		host := name + ".pivot.svc"
-		if k.ForgeHost() != host || k.RepoURL() != "https://"+host+"/infra/infra" ||
+		if k.ForgeHost() != host || k.RepoURL() != "https://git.local.net/infra/infra" ||
 			k.ChartURL("argo-cd") != "oci://"+host+"/infra/argo-cd" || k.ForgePod() != name+"-0" {
 			t.Errorf("%s: host %s, repo %s, chart %s, pod %s", name, k.ForgeHost(), k.RepoURL(),
 				k.ChartURL("argo-cd"), k.ForgePod())

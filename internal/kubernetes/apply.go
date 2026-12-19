@@ -23,10 +23,13 @@ const fieldManager = "pivot"
 // applied, and the next step starts against a running component. Within a
 // stage, namespaces and CRDs go first and are waited on, so custom
 // resources in the same stage can be mapped. Admission webhook
-// configurations go last, once the rest of the stage, their backend among
-// it, is ready, so they can't reject the stage's own objects while it
-// starts. A namespaced object without a namespace is put in namespace, the
-// release's, as Helm and Argo CD do.
+// configurations are applied last, after the rest of the stage, so they
+// can't reject the stage's own objects, as kustomize orders them. They're
+// applied before the stage is waited on, though, as Helm and Argo CD do:
+// some operators, CloudNativePG's among them, patch their own webhook
+// configurations as they start, and don't become ready until they exist. A
+// namespaced object without a namespace is put in namespace, the release's,
+// as Helm and Argo CD do.
 func (k *K8s) ApplyRelease(namespace string, stages ...[]*unstructured.Unstructured) error {
 	for _, objs := range stages {
 		first, rest, last := partition(objs)
@@ -38,10 +41,7 @@ func (k *K8s) ApplyRelease(namespace string, stages ...[]*unstructured.Unstructu
 			// kinds map.
 			k.mapper.Reset()
 		}
-		if err := k.applyAndWait(namespace, rest); err != nil {
-			return err
-		}
-		if err := k.applyAndWait(namespace, last); err != nil {
+		if err := k.applyAndWait(namespace, append(rest, last...)); err != nil {
 			return err
 		}
 	}

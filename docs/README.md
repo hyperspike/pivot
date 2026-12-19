@@ -30,3 +30,28 @@ On macOS the CLI is `/Applications/draw.io.app/Contents/MacOS/draw.io`.
 | [`roadmap.drawio`](roadmap.drawio) | [Roadmap](roadmap.md) |
 
 The logos in the diagrams are credited in [Logo credits](workflow.md#logo-credits).
+
+## End-to-end test
+
+`make e2e` builds pivot and runs [`hack/e2e/e2e.sh`](../hack/e2e/e2e.sh) against a new kind cluster. It needs Docker, [kind](https://kind.sigs.k8s.io/), `kubectl`, `curl` and `jq`, and internet access. A run takes about 15 minutes. It:
+
+1. creates the kind cluster `pivot-e2e`, installs ingress-nginx, and rewrites `git.pivot.test` and `argocd.pivot.test` to the ingress controller in CoreDNS, so they resolve from inside the cluster;
+2. runs `pivot check --pre`, then `pivot run`;
+3. adds an Ingress for argocd-server at `argocd.pivot.test`, which pivot doesn't create;
+4. waits for every `pivot check` check to pass;
+5. checks SSO: `https://argocd.pivot.test/auth/login` must redirect to the forge's `/login/oauth/authorize`. argocd-server only gets there if it can discover the forge's OIDC provider;
+6. checks the GitOps loop: through the forge's API, it adds a ConfigMap to `gitea/gitea.yaml` on a branch, opens a pull request and merges it. Argo CD must sync the merge commit, and create the ConfigMap, within 90 seconds, and argocd-server must log that the forge's webhook asked it to refresh the `gitea` Application. Argo CD only syncs a merge the forge signed, so this also shows the forge's signing key works.
+
+If anything fails, it prints pods, events, logs and the Applications' conditions, and saves more in `$ARTIFACTS`. Then it deletes the cluster.
+
+| Variable | Default | |
+|---|---|---|
+| `FORGE` | `forgejo` | `gitea` tests `--forge gitea` |
+| `KEEP` | `0` | `1` keeps the cluster; the script prints its `KUBECONFIG` |
+| `CLUSTER` | `pivot-e2e` | the kind cluster's name |
+| `KIND_IMAGE` | kind's default | the node image, for another Kubernetes version |
+| `HEALTH_TIMEOUT` | `1500` | seconds to wait for `pivot check` to pass |
+| `SYNC_TIMEOUT` | `90` | seconds to wait for Argo CD to sync the merge |
+| `ARTIFACTS` | a temporary directory | where diagnostics go |
+
+CI runs it on every pull request that changes code, once for each forge (`.github/workflows/e2e.yaml`). A failed job uploads the diagnostics as an artifact.

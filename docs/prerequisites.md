@@ -6,8 +6,8 @@
 
 - **cluster-admin rights** for the context pivot uses (`--context`, or the current one). pivot installs CRDs, ClusterIssuers, ClusterRoles and webhook configurations, and creates namespaces.
 - **A default StorageClass.** The forge and its Postgres database use PersistentVolumeClaims and don't name a class.
-- **An ingress controller.** pivot doesn't install one. The `Forge` gets an Ingress for `--remote` (default `git.local.net`). For SSO, Argo CD must also be reachable at `https://<--argocd-host>` (default `argocd.local.net`). pivot doesn't create an Ingress for Argo CD, so you expose `argocd-server` yourself.
-- **DNS that resolves from inside the cluster.** argocd-server checks SSO tokens against the forge's public address, `https://<--remote>/`, so that name must resolve and be reachable from pods. An `/etc/hosts` entry on your workstation isn't enough. Public certificates and external-dns are proposed in [#236](https://github.com/hyperspike/pivot/issues/236).
+- **An ingress controller.** pivot doesn't install one. The `Forge` gets an Ingress for `--remote` (default `git.local.net`), with a certificate from the pivot CA. For SSO, Argo CD must also be reachable at `https://<--argocd-host>` (default `argocd.local.net`). pivot doesn't create an Ingress for Argo CD, so you expose `argocd-server` yourself.
+- **DNS that resolves from inside the cluster.** argocd-server checks SSO tokens against the forge's public address, `https://<--remote>/`, and argocd-repo-server pulls the infra repo from `https://<--remote>/infra/infra`, so that name must resolve and be reachable from pods. An `/etc/hosts` entry on your workstation isn't enough. Public certificates and external-dns are proposed in [#236](https://github.com/hyperspike/pivot/issues/236).
 - **Outbound internet access** while `pivot run` runs and while the components start:
   - the registries the components' Helm charts come from: `ghcr.io` (Argo CD, CloudNativePG, valkey-operator, forge-operator) and `quay.io` (cert-manager)
   - the container registries the component images come from

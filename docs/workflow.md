@@ -25,7 +25,7 @@ The numbers match the diagram.
    Then [CloudNativePG](https://cloudnative-pg.io/) (in `cnpg-system`, [#249](https://github.com/hyperspike/pivot/issues/249)), valkey-operator and forge-operator, each with pivot's values for its chart.
 5. **Create the forge and its users** in the pivot namespace (`--namespace`, default `pivot`, from [#210](https://github.com/hyperspike/pivot/issues/210)):
    - Password Secrets for the admin user and the `argocd` reader. These are created through the API and never committed.
-   - A `Forge` (forge-operator's forge: Forgejo, with `spec.image` set to the Forgejo release pivot pins, or with `--forge gitea` Gitea, with no `spec.image`; see [Forgejo or Gitea](../README.md#forgejo-or-gitea). It's named after the forge, `forgejo` or `gitea`, and has the label `pivot.hyperspike.io/forge`, with its database on CloudNativePG (`spec.postgres.provider: cnpg`), [#214](https://github.com/hyperspike/pivot/issues/214)) with a certificate from `pivot-ca`. It signs the merges and web edits it makes (`spec.signing`, and `MERGES` and `CRUD_ACTIONS` set to `always` in `[repository.signing]`) with an OpenPGP key forge-operator generates.
+   - A `Forge` (forge-operator's forge: Forgejo, with `spec.image` set to the Forgejo release pivot pins, or with `--forge gitea` Gitea, with no `spec.image`; see [Forgejo or Gitea](../README.md#forgejo-or-gitea). It's named after the forge, `forgejo` or `gitea`, and has the label `pivot.hyperspike.io/forge`, with its database on CloudNativePG (`spec.postgres.provider: cnpg`), [#214](https://github.com/hyperspike/pivot/issues/214)) with a certificate from `pivot-ca`, and another from `pivot-ca` for its Ingress at `--remote` (`spec.ingress.certificate`). It signs the merges and web edits it makes (`spec.signing`, and `MERGES` and `CRUD_ACTIONS` set to `always` in `[repository.signing]`) with an OpenPGP key forge-operator generates.
    - `User`s, the `infra` `Org` (an `admin` team, and a read-only `readers` team that holds `argocd`), and the `infra` `Repo`. Pull requests to it merge only with a merge commit or a squash, and branch protection refuses pushes to `main`.
 
    The custom resources are committed to the Forge's directory, `forgejo/` or `gitea/`. The `Repo` pivot creates lets its own user push to `main`, which it needs for steps 6 and 7. The committed one doesn't, so pushing to `main` stops once ArgoCD syncs that directory.
@@ -37,9 +37,9 @@ The numbers match the diagram.
 7. **Register the repo and the charts with ArgoCD.** pivot creates these directly:
    - The `infra-repo` repository Secret, and a `chart-<chart>` Secret for each chart's repository (`type: oci`), all with the read-only `argocd` user's credentials.
    - The `pivot` AppProject, whose sources are the `infra` repo and the charts' repositories, and whose `sourceIntegrity` policy has ArgoCD sync only commits at the head of `main` signed by pivot's key or the forge's (`mode: head`: a pull request's own commits are unsigned ancestors of the signed merge). In a dry run there's no forge, so the policy lists only pivot's key.
-   - The `init` Application.
+   - The `init` Application, which syncs `init/`. It isn't committed: the `init` ApplicationSet generates an Application of the same name and takes this one over.
 
-   It commits `init/init.yaml` (the AppProject, the `init` Application, and the `init` and `charts` ApplicationSets) and pushes again.
+   It commits `init/init.yaml` (the AppProject, and the `init` and `charts` ApplicationSets) and pushes again.
 8. **pivot exits.** ArgoCD syncs `init/`, which creates the two ApplicationSets:
    - `init` makes an Application for each directory of plain manifests: `init` and the Forge's, `forgejo` or `gitea`.
    - `charts` makes an Application for each component: `argocd`, `cert-manager`, `cloudnative-pg`, `valkey-operator` and `forge-operator`. Each has two sources. One is the component's chart, from `oci://forgejo.<namespace>.svc/infra/<chart>`, pinned by the digest of the manifest pivot pushed and installed as a release named after the directory, with the directory's `values.yaml` as its values. The other is the directory itself, as the `$values` ref and for its kustomization. The digests are in signed commits, so pushing to the registry can't change what ArgoCD installs.
@@ -52,7 +52,7 @@ The numbers match the diagram.
 
 See [Security model](security-model.md) for the full picture, with a diagram.
 
-- ArgoCD pulls `https://forgejo.<namespace>.svc/infra/infra` and the charts in the `infra` org's registry as `argocd`, which can only read code and packages.
+- ArgoCD pulls `https://<--remote>/infra/infra`, the URL the forge's webhook reports, so a push refreshes the Applications that use it ([#230](https://github.com/hyperspike/pivot/issues/230)), and the charts in the `infra` org's registry in-cluster. It does both as `argocd`, which can only read code and packages.
 - Every pivot Application is in the `pivot` AppProject. Its only sources are `infra` and the charts' repositories, and it allows only the namespaces and cluster-scoped kinds that pivot applied in steps 2–5.
 - ArgoCD pulls each chart by the digest committed in `init/init.yaml`, so what it installs is the chart pivot checked, whoever can push to the registry.
 - ArgoCD syncs only commits signed by pivot's bootstrap key, whose private half is gone once pivot exits, or by the forge's key, which never leaves the cluster. `main` changes only through pull requests that the forge merges and signs.
