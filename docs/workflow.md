@@ -142,6 +142,7 @@ The diagrams embed each project's or vendor's own logo to identify it. The logos
 
 - Kubernetes, Argo, cert-manager: [cncf/artwork](https://github.com/cncf/artwork)
 - Forgejo: [forgejo/forgejo](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/assets/logo.svg)
+- forge-operator: [hyperspike/forge-operator](https://github.com/hyperspike/forge-operator/blob/main/docs/img/logo.svg)
 - Valkey: [valkey-io/valkey-io.github.io](https://github.com/valkey-io/valkey-io.github.io/blob/main/static/img/Valkey-logo.svg)
 - PostgreSQL: [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Postgresql_elephant.svg)
 - Git: [git-scm.com](https://git-scm.com/downloads/logos)
