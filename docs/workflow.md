@@ -37,9 +37,9 @@ The numbers match the diagram.
 7. **Register the repo and the charts with ArgoCD.** pivot creates these directly:
    - The `infra-repo` repository Secret, and a `chart-<chart>` Secret for each chart's repository (`type: oci`), all with the read-only `argocd` user's credentials.
    - The `pivot` AppProject, whose sources are the `infra` repo and the charts' repositories, and whose `sourceIntegrity` policy has ArgoCD sync only commits at the head of `main` signed by pivot's key or the forge's (`mode: head`: a pull request's own commits are unsigned ancestors of the signed merge). In a dry run there's no forge, so the policy lists only pivot's key.
-   - The `init` Application.
+   - The `init` Application, which syncs `init/`. It isn't committed: the `init` ApplicationSet generates an Application of the same name and takes this one over.
 
-   It commits `init/init.yaml` (the AppProject, the `init` Application, and the `init` and `charts` ApplicationSets) and pushes again.
+   It commits `init/init.yaml` (the AppProject, and the `init` and `charts` ApplicationSets) and pushes again.
 8. **pivot exits.** ArgoCD syncs `init/`, which creates the two ApplicationSets:
    - `init` makes an Application for each directory of plain manifests: `init` and the Forge's, `forgejo` or `gitea`.
    - `charts` makes an Application for each component: `argocd`, `cert-manager`, `cloudnative-pg`, `valkey-operator` and `forge-operator`. Each has two sources. One is the component's chart, from `oci://forgejo.<namespace>.svc/infra/<chart>`, pinned by the digest of the manifest pivot pushed and installed as a release named after the directory, with the directory's `values.yaml` as its values. The other is the directory itself, as the `$values` ref and for its kustomization. The digests are in signed commits, so pushing to the registry can't change what ArgoCD installs.

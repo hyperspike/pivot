@@ -269,15 +269,20 @@ func TestCreateArgoInitScopesProject(t *testing.T) {
 	}
 	for _, obj := range k.list[ARGOCD][1:] {
 		checkSyncPolicy(t, obj)
+		// The init ApplicationSet generates the init Application: committed
+		// too, the two fight over its annotations and it's never Synced.
+		if obj.GetKind() == "Application" {
+			t.Errorf("init/init.yaml has the Application %s; the init ApplicationSet makes it", obj.GetName())
+		}
 	}
-	dirs, _ := goyaml.Marshal(k.list[ARGOCD][2].Object)
+	dirs, _ := goyaml.Marshal(k.list[ARGOCD][1].Object)
 	if !strings.Contains(string(dirs), "path: gitea") || strings.Contains(string(dirs), "path: cloudnative-pg") {
 		t.Errorf("the init ApplicationSet should sync only the plain directories:\n%s", dirs)
 	}
 
 	// The charts ApplicationSet: the chart by digest from the Forge, its
 	// values from the infra repo.
-	appset := k.list[ARGOCD][3]
+	appset := k.list[ARGOCD][2]
 	if appset.GetName() != ChartsAppSet {
 		t.Fatalf("fourth object is %s", appset.GetName())
 	}

@@ -323,3 +323,9 @@ spec:
 ```
 
 Merge it through a pull request. The `gitea` Application comes from git, not the registry, so Argo CD syncs it even while the charts fail.
+
+## Taking the `init` Application out of `init/init.yaml`
+
+pivot used to commit the `init` Application to `init/init.yaml`, next to the `init` ApplicationSet that also generates it. With two writers, the Application never stays Synced: `pivot check` warns `Application init: OutOfSync, Healthy` indefinitely, and Argo CD syncs it again every few seconds. Argo CD adds its tracking annotation when it applies the committed copy, and the ApplicationSet controller, which sets all the annotations of the Applications it generates, takes it off again.
+
+To fix it, delete the `kind: Application` document named `init` from `init/init.yaml`, including its `---` separator, and merge it through a pull request. Leave the `init` ApplicationSet's `path: init` element alone: it's what keeps the Application. Deleting the document deletes nothing in the cluster, since prune is off and the ApplicationSet owns the live `init` Application. After the sync, `init` is Synced. The settings that [Syncing with server-side apply](#syncing-with-server-side-apply) adds in both places then live only in the ApplicationSet's template.

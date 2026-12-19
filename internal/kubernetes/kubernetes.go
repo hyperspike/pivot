@@ -559,7 +559,12 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, char
 			},
 		},
 	}
-	k.list[ARGOCD] = append(k.list[ARGOCD], argo)
+	// The init Application is created here, to start Argo CD, and not
+	// committed: the init ApplicationSet generates it from then on, and
+	// adopts this one. Committed too, it had two writers: Argo CD applied
+	// it with its tracking annotation, and the ApplicationSet controller,
+	// which sets every annotation of the Applications it owns, took that
+	// off again, so init was never Synced.
 	if err := k.create(applicationsGVR, argo); err != nil {
 		return err
 	}
