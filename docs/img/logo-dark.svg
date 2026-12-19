@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-label="pivot">
+  <title>pivot</title>
+  <polygon points="50,6 85.96,23.32 94.85,62.24 69.96,93.44 30.04,93.44 5.15,62.24 14.04,23.32" fill="#432d57" stroke="#432d57" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M72.94 35.94 A28 28 0 1 1 33.94 29.06" fill="none" stroke="#ffffff" stroke-width="5"/>
+  <polygon points="40.90,24.19 29.92,23.33 37.95,34.80" fill="#ffffff"/>
+  <path d="M53 34 L41 54 L49 54 L44 70 L59 47 L51 47 L56 34 Z" fill="#c9b8d8"/>
+</svg>

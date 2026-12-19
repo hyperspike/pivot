@@ -79,18 +79,18 @@ Once installed, you can start the bootstrapping process.
     ```
 
     **What happens next?**
-    *   **Repo Generation**: Pivot creates a local directory named `infra`. This is a git repository containing Kubernetes manifests for Gitea, ArgoCD, Cert-Manager, and other components.
+    *   **Repo Generation**: Pivot creates a local directory named `infra`. This is a git repository containing Kubernetes manifests for the forge, ArgoCD, Cert-Manager, and other components.
     *   **Apply Manifests**: It applies these manifests to your cluster.
-    *   **Push to Gitea**: It pushes the `infra` repository to the newly created Gitea instance running inside your cluster.
+    *   **Push to the forge**: It pushes the `infra` repository to the newly created forge running inside your cluster.
     *   **ArgoCD Sync**: It wires up ArgoCD to watch this repository.
 
     **Useful Flags:**
-    *   `--forge string`: The forge to run, `forgejo` (default) or `gitea`. See [Forgejo or Gitea](README.md#forgejo-or-gitea); this tutorial says Gitea for either.
-    *   `-n, --namespace string`: Namespace for Gitea and pivot's secrets (default "pivot").
-    *   `--password-file string`: Read the Gitea `pivot` user's password from a file, or `-` for stdin (or set `PIVOT_PASSWD`). If not set, one is generated.
+    *   `--forge string`: The forge to run, `forgejo` (default) or `gitea`. See [Forgejo or Gitea](README.md#forgejo-or-gitea).
+    *   `-n, --namespace string`: Namespace for the forge and pivot's secrets (default "pivot").
+    *   `--password-file string`: Read the forge `pivot` user's password from a file, or `-` for stdin (or set `PIVOT_PASSWD`). If not set, one is generated.
     *   `-u, --user string`: Remote user the `infra` repository is pushed as (default "pivot"). `pivot password` takes the same flag.
     *   `-r, --remote string`: Set the remote repository domain (default "git.local.net").
-    *   `--argocd-host string`: Host Argo CD is served at, for SSO through Gitea (default "argocd.local.net").
+    *   `--argocd-host string`: Host Argo CD is served at, for SSO through the forge (default "argocd.local.net").
     *   `-c, --context string`: Use an explicit Kubernetes context (env `PIVOT_CONTEXT`) instead of the current one. A global flag: `pivot proxy` and `pivot password` honor it too.
     *   `-d, --dry-run`: Generate `infra/` locally without touching the cluster. It still pulls the charts and commits. Delete `infra/` before the real run. See [What `--dry-run` does](docs/prerequisites.md#what---dry-run-does).
     *   `--argocd-version`, `--cert-manager-version`, `--valkey-operator-version`, `--cnpg-version`, `--forge-operator-version`: The release of each component to install. pivot installs components from Helm charts it pins, so only the release this pivot pins is accepted; anything else stops the run. See [Component versions](README.md#component-versions).
@@ -106,7 +106,7 @@ rm -rf infra
 pivot run
 ```
 
-If a run fails after it has started applying manifests, start over on a fresh cluster. pivot creates objects and leaves alone most that already exist, so a second run against the same cluster would keep the first run's CA, Secrets and Gitea password while `infra/` holds new ones. The exceptions are the `Forge` and the `infra` `Repo`: an existing one may lack the commit signing or branch protection the run depends on, so pivot stops with an error that names it. For a local `kind` cluster:
+If a run fails after it has started applying manifests, start over on a fresh cluster. pivot creates objects and leaves alone most that already exist, so a second run against the same cluster would keep the first run's CA, Secrets and forge password while `infra/` holds new ones. The exceptions are the `Forge` and the `infra` `Repo`: an existing one may lack the commit signing or branch protection the run depends on, so pivot stops with an error that names it. For a local `kind` cluster:
 
 ```bash
 rm -rf infra
@@ -114,9 +114,9 @@ kind delete cluster && kind create cluster
 pivot run
 ```
 
-On a cluster you can't recreate, run `pivot uninstall`, which finds what `pivot run` applied even before Argo CD tracks it, then `rm -rf infra`; see [Teardown](docs/teardown.md). `--remove-repo` won't remove an `infra/` that never reached Gitea.
+On a cluster you can't recreate, run `pivot uninstall`, which finds what `pivot run` applied even before Argo CD tracks it, then `rm -rf infra`; see [Teardown](docs/teardown.md). `--remove-repo` won't remove an `infra/` that never reached the forge.
 
-If only the final push fails, the cluster is fine but Argo CD can't sync `init/` until it reaches Gitea. pivot exits non-zero and lists the commits Gitea doesn't have. Push them by hand, with `pivot proxy` running and the password from `pivot password` (see [Steps 3 to 5](#step-3-open-proxy) below):
+If only the final push fails, the cluster is fine but Argo CD can't sync `init/` until it reaches the forge. pivot exits non-zero and lists the commits the forge doesn't have. Push them by hand, with `pivot proxy` running and the password from `pivot password` (see [Steps 3 to 5](#step-3-open-proxy) below):
 
 ```bash
 git -C infra push local main
@@ -133,7 +133,7 @@ Navigate to the generated `infra` directory and make your changes.
 
 ```bash
 cd infra
-# Example: Edit the Gitea configuration
+# Example: Edit the forge's configuration
 vim gitea/gitea.yaml
 ```
 
@@ -141,13 +141,13 @@ vim gitea/gitea.yaml
 Commit your changes to a new branch of the local git repository.
 
 ```bash
-git switch -c update-gitea
+git switch -c update-forge
 git add .
-git commit -m "Update Gitea configuration"
+git commit -m "Update the forge configuration"
 ```
 
 ### Step 3: Open Proxy
-Since your Gitea instance is running inside the cluster and might not be exposed externally yet, you need to use `pivot` to open a tunnel.
+Since your forge is running inside the cluster and might not be exposed externally yet, you need to use `pivot` to open a tunnel.
 
 Open a **new terminal window** and run:
 ```bash
@@ -167,17 +167,17 @@ pivot password    # add -u <user> / -n <namespace> if you changed them
 Push your branch to the `local` remote (which is tunneled to your cluster via the proxy).
 
 ```bash
-git push local update-gitea
+git push local update-forge
 ```
 *   **Username**: `pivot` (or the user you specified with `-u`)
 *   **Password**: The password from Step 4.
 
 ### Step 6: Merge a Pull Request
-Open `https://localhost:3000/infra/infra` in a browser, sign in with the same user and password, and open a pull request from your branch into `main`. Merge it with **Create merge commit** or **Squash**; Gitea doesn't offer rebase or fast-forward merges for this repo.
+Open `https://localhost:3000/infra/infra` in a browser, sign in with the same user and password, and open a pull request from your branch into `main`. Merge it with **Create merge commit** or **Squash**; the forge doesn't offer rebase or fast-forward merges for this repo.
 
-Gitea signs the commit it makes when it merges, and ArgoCD syncs it to your cluster.
+The forge signs the commit it makes when it merges, and ArgoCD syncs it to your cluster.
 
-Why a pull request? `main` doesn't accept pushes, and ArgoCD only syncs a commit at the head of `main` if it's signed by a key it trusts: pivot's bootstrap key, which only signed the commits `pivot run` made, and Gitea's. Your own commits on the branch don't need to be signed, since ArgoCD only checks the merge commit. Edits made in Gitea's web editor are signed by Gitea too.
+Why a pull request? `main` doesn't accept pushes, and ArgoCD only syncs a commit at the head of `main` if it's signed by a key it trusts: pivot's bootstrap key, which only signed the commits `pivot run` made, and the forge's. Your own commits on the branch don't need to be signed, since ArgoCD only checks the merge commit. Edits made in the forge's web editor are signed by the forge too.
 
 ### Trusting your own signing key
 
@@ -198,7 +198,7 @@ To have ArgoCD sync commits you sign yourself, for example to push to `main` in 
             ...
     ```
 3.  Add the ID to the `keys` of the `pivot` AppProject's `sourceIntegrity` policy in `init/init.yaml`. If your key has a signing subkey (`gpg --list-keys --keyid-format long` shows a `sub` line marked `[S]`), git signs with that subkey, so add its ID too.
-4.  To push to `main` directly, edit the `infra` `Repo` in `gitea/gitea.yaml`: under `branchProtections`, set `enablePush: true` and list your Gitea user in `pushAllowlistUsers`.
+4.  To push to `main` directly, edit the `infra` `Repo` in `gitea/gitea.yaml`: under `branchProtections`, set `enablePush: true` and list your forge user in `pushAllowlistUsers`.
 
 Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits pushed to `main` unsigned, or signed with a key ArgoCD doesn't trust, aren't synced.
 
@@ -221,33 +221,35 @@ Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits
     ```bash
     git -C infra fetch local && git -C infra log --show-signature -1 local/main
     ```
-    If you merged within a minute or two of `pivot run` finishing, ArgoCD may not have loaded Gitea's key yet; the error clears on the next refresh (at most 3 minutes, or **Refresh** in the UI).
-*   **`pivot run` can't fetch Gitea's signing key**: check the Forge's `SigningReady` condition. pivot gives up at once if Gitea refuses the request or serves a key it can't read, and otherwise keeps trying for about 3 minutes.
+    If you merged within a minute or two of `pivot run` finishing, ArgoCD may not have loaded the forge's key yet; the error clears on the next refresh (at most 3 minutes, or **Refresh** in the UI).
+*   **`pivot run` can't fetch the forge's signing key**: check the Forge's `SigningReady` condition. pivot gives up at once if the forge refuses the request or serves a key it can't read, and otherwise keeps trying for about 3 minutes.
     ```bash
     kubectl -n pivot get forge gitea -o jsonpath='{.status.conditions[?(@.type=="SigningReady")]}'
     ```
-*   **Every merge shows a signature `ComparisonError` after Gitea's signing key changed**: see [If Gitea's signing key changes](#if-giteas-signing-key-changes).
+*   **Every merge shows a signature `ComparisonError` after the forge's signing key changed**: see [If the forge's signing key changes](#if-the-forges-signing-key-changes).
 *   **Logs**: View logs of specific pods for debugging.
     ```bash
     kubectl logs <pod-name> -n pivot
     ```
 
-### If Gitea's signing key changes
+<a id="if-giteas-signing-key-changes"></a>
 
-If forge-operator generates a new signing key, for example because the Forge was recreated or its signing Secret was deleted, ArgoCD won't trust anything Gitea signs from then on. A pull request can't fix that, because Gitea signs its merge with the new key, and pivot's bootstrap key can't sign anything once `pivot run` has exited. Trust the new key in the cluster by hand, then commit the same change so ArgoCD doesn't revert it:
+### If the forge's signing key changes
 
-1.  With `pivot proxy` running, fetch Gitea's public key and note its IDs:
+If forge-operator generates a new signing key, for example because the Forge was recreated or its signing Secret was deleted, ArgoCD won't trust anything the forge signs from then on. A pull request can't fix that, because the forge signs its merge with the new key, and pivot's bootstrap key can't sign anything once `pivot run` has exited. Trust the new key in the cluster by hand, then commit the same change so ArgoCD doesn't revert it:
+
+1.  With `pivot proxy` running, fetch the forge's public key and note its IDs:
     ```bash
     kubectl -n cert-manager get secret pivot-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > pivot-ca.crt
-    curl --cacert pivot-ca.crt -o gitea.asc https://localhost:3000/api/v1/signing-key.gpg
-    gpg --show-keys --keyid-format long gitea.asc
+    curl --cacert pivot-ca.crt -o forge.asc https://localhost:3000/api/v1/signing-key.gpg
+    gpg --show-keys --keyid-format long forge.asc
     ```
     The key's ID follows `ed25519/` (or `rsa4096/`) on the `pub` line; a signing subkey's follows it on a `sub` line marked `[S]`.
 2.  Add the key to ArgoCD's keyring, keyed by the `pub` ID, and add each ID (the `pub` one, and any `[S]` subkey's) to the `pivot` AppProject:
     ```bash
     kubectl -n argocd patch configmap argocd-gpg-keys-cm --type merge \
-      -p "$(jq -n --rawfile key gitea.asc '{data: {"<PUB_ID>": $key}}')"
+      -p "$(jq -n --rawfile key forge.asc '{data: {"<PUB_ID>": $key}}')"
     kubectl -n argocd patch appproject pivot --type json \
       -p '[{"op": "add", "path": "/spec/sourceIntegrity/git/policies/0/gpg/keys/-", "value": "<ID>"}]'
     ```
-3.  Make the same change in the repo through a pull request: the key under `configs.gpg.keys` in `argocd/values.yaml` and the IDs in `init/init.yaml`, as in [Trusting your own signing key](#trusting-your-own-signing-key). You can drop the old key's entries in the same pull request. Gitea signs the merge with the new key, which ArgoCD now trusts.
+3.  Make the same change in the repo through a pull request: the key under `configs.gpg.keys` in `argocd/values.yaml` and the IDs in `init/init.yaml`, as in [Trusting your own signing key](#trusting-your-own-signing-key). You can drop the old key's entries in the same pull request. The forge signs the merge with the new key, which ArgoCD now trusts.

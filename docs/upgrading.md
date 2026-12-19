@@ -13,7 +13,7 @@
 
 ## Upgrading a component
 
-Since [#164](https://github.com/hyperspike/pivot/issues/164), each component is installed from its Helm chart. The chart is in the `infra` org's package registry in Gitea, and the `charts` ApplicationSet in `init/init.yaml` pins it by the digest of its OCI manifest. The component's directory holds only `values.yaml` and a kustomization. To upgrade one, push the new chart to the registry, then change its digest, and its values if the new release needs that, in a pull request. Argo CD installs the new chart once the pull request is merged. Pushing a chart alone changes nothing, since Argo CD pulls by digest.
+Since [#164](https://github.com/hyperspike/pivot/issues/164), each component is installed from its Helm chart. The chart is in the `infra` org's package registry in the forge, and the `charts` ApplicationSet in `init/init.yaml` pins it by the digest of its OCI manifest. The component's directory holds only `values.yaml` and a kustomization. To upgrade one, push the new chart to the registry, then change its digest, and its values if the new release needs that, in a pull request. Argo CD installs the new chart once the pull request is merged. Pushing a chart alone changes nothing, since Argo CD pulls by digest.
 
 Repos bootstrapped before #164 vendor each release manifest instead; see [Repos with vendored manifests](#repos-with-vendored-manifests).
 
@@ -21,7 +21,7 @@ Read the component's release notes first, and upgrade one component per pull req
 
 ### With `pivot upgrade`
 
-Install the newer pivot. Check out `main` in `infra/` and pull what Gitea has merged (`pivot proxy &`, then `git -C infra pull local main`). Then run `pivot upgrade` from the directory that holds `infra/`, with the same `--context`, `-n` and `-u` you bootstrapped with:
+Install the newer pivot. Check out `main` in `infra/` and pull what the forge has merged (`pivot proxy &`, then `git -C infra pull local main`). Then run `pivot upgrade` from the directory that holds `infra/`, with the same `--context`, `-n` and `-u` you bootstrapped with:
 
 ```text
 $ pivot upgrade --dry-run
@@ -44,16 +44,16 @@ For each component named, or every component if none is, it:
 
 Nothing changes in the cluster until you merge, since Argo CD pulls each chart by the digest in git. Push the branch and merge it through a pull request as in step 4 of [By hand](#by-hand).
 
-It refuses to start unless `infra/` has nothing uncommitted and is on a `main` that has every commit `local/main` has, as of the last fetch, so the branch starts from what Gitea merged. When it's done, it checks `main` out again. If a commit fails, it checks `main` out and deletes the branch, so you can run it again once you've fixed the cause. It checks that it can edit each digest before it pushes anything.
+It refuses to start unless `infra/` has nothing uncommitted and is on a `main` that has every commit `local/main` has, as of the last fetch, so the branch starts from what the forge merged. When it's done, it checks `main` out again. If a commit fails, it checks `main` out and deletes the branch, so you can run it again once you've fixed the cause. It checks that it can edit each digest before it pushes anything.
 
 It skips components that are already up to date. It also skips a component when the repo's `README.md` lists a newer release than this pivot pins, so an older pivot doesn't downgrade it. When the README lists the same release but the repo pins another chart, such as one you pushed by hand, or lists no release for the component, it can't tell which chart is newer, so it only replaces it when you name the component. `--dry-run` reports what would change, and doesn't push or commit. It needs no cluster, and renders for the Kubernetes version a dry `pivot run` uses.
 
 What it leaves to you:
 
 - **`values.yaml`.** It never changes them. If a component's values differ from what this pivot would generate, because you edited them or pivot's defaults changed, it says so. Compare the file with `internal/chart/values/<component>.yaml` in the new pivot's source.
-- **The order.** Upgrade Argo CD and forge-operator one at a time (`pivot upgrade argo-cd`), and watch them sync before the next, since they manage themselves and Gitea. See the list below.
+- **The order.** Upgrade Argo CD and forge-operator one at a time (`pivot upgrade argo-cd`), and watch them sync before the next, since they manage themselves and the forge. See the list below.
 - **Migrations** like the ones further down this page, and repos with vendored manifests.
-- **A pull request.** It commits on a branch and doesn't push it. Its commits aren't signed. Argo CD checks only the commit at the head of `main`, so merge with a merge commit or a squash: Gitea signs the commit it makes. A fast-forward or rebase merge leaves one of pivot's unsigned commits at the head, and Argo CD won't sync anything until a signed commit lands.
+- **A pull request.** It commits on a branch and doesn't push it. Its commits aren't signed. Argo CD checks only the commit at the head of `main`, so merge with a merge commit or a squash: the forge signs the commit it makes. A fast-forward or rebase merge leaves one of pivot's unsigned commits at the head, and Argo CD won't sync anything until a signed commit lands.
 
 ### By hand
 
@@ -72,7 +72,7 @@ What it leaves to you:
    | forge-operator | `oci://ghcr.io/hyperspike/charts/forge-operator` |
 
    A chart's version isn't its component's: check the chart's `appVersion`.
-2. **Push it to the registry** as a member of the `infra` org's `admin` team. Gitea sends clients to its public address (`--remote`) for a token, so push there, trusting the pivot CA:
+2. **Push it to the registry** as a member of the `infra` org's `admin` team. The forge sends clients to its public address (`--remote`) for a token, so push there, trusting the pivot CA:
 
    ```bash
    kubectl -n cert-manager get secret pivot-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > pivot-ca.crt
@@ -91,11 +91,11 @@ What it leaves to you:
    # open a pull request at https://localhost:3000/infra/infra and merge it with a merge commit or a squash
    ```
 
-   Not a fast-forward or rebase, which would put your unsigned commit at the head of `main`: Argo CD only syncs a signed commit there, and Gitea signs the commit a merge or squash makes. Argo CD syncs `init` first, which updates the ApplicationSet, and then the component's Application.
+   Not a fast-forward or rebase, which would put your unsigned commit at the head of `main`: Argo CD only syncs a signed commit there, and the forge signs the commit a merge or squash makes. Argo CD syncs `init` first, which updates the ApplicationSet, and then the component's Application.
 
 Things to watch:
 
-- **Argo CD and forge-operator manage themselves and Gitea.** If an Argo CD upgrade breaks its sync, it can't fix itself through git. Render the chart from the merged `main` and apply it yourself:
+- **Argo CD and forge-operator manage themselves and the forge.** If an Argo CD upgrade breaks its sync, it can't fix itself through git. Render the chart from the merged `main` and apply it yourself:
 
   ```bash
   helm template argocd oci://git.local.net/infra/argo-cd@"$digest" --ca-file pivot-ca.crt \
@@ -104,7 +104,7 @@ Things to watch:
   ```
 
   Argo CD has to keep supporting the AppProject's `sourceIntegrity` policy, or it stops syncing anything.
-- **The registry lives in the cluster it serves.** If Gitea is down, Argo CD can't pull any chart, its own included. Pull them from upstream again, as above; see [Disaster recovery](disaster-recovery.md).
+- **The registry lives in the cluster it serves.** If the forge is down, Argo CD can't pull any chart, its own included. Pull them from upstream again, as above; see [Disaster recovery](disaster-recovery.md).
 - **forge-operator installs its CRDs when it starts**, not from its chart. After an upgrade, wait for the new operator to be running before you merge changes that use new fields of `Forge`, `Repo` and the others.
 - **New namespaces or cluster-scoped kinds.** If a release adds a cluster-scoped kind (a new CRD, or a new kind of webhook configuration) that the `pivot` AppProject doesn't allow, the sync fails with a permission error. Add the kind to `clusterResourceWhitelist` in `init/init.yaml` first. See [Adding an app](day-2.md#adding-an-app).
 - **No prune.** Objects that a new release no longer ships aren't deleted (see [Sync policy](day-2.md#sync-policy)). Find them in the Argo CD UI, where they're marked for pruning, and delete them if the release notes say to.
@@ -208,11 +208,11 @@ The two operators must not run at the same time: they take their leader-election
 
 ## Adding ArgoCD SSO through Gitea
 
-New bootstraps sign people in to ArgoCD through Gitea (see the [workflow](workflow.md)). It needs forge-operator with the `OAuthApp` resource, so finish the migration above first. To add it to an older repo, which still vendors Argo CD's manifest, generate the settings with a dry run in an empty directory, using the same `--namespace` and `--remote` as the original bootstrap:
+New bootstraps sign people in to ArgoCD through the forge (see the [workflow](workflow.md)). It needs forge-operator with the `OAuthApp` resource, so finish the migration above first. To add it to an older repo, which still vendors Argo CD's manifest, generate the settings with a dry run in an empty directory, using the same `--namespace` and `--remote` as the original bootstrap, and `--forge gitea`, since a repo this old runs Gitea:
 
 ```bash
 mkdir /tmp/pivot-sso && cd /tmp/pivot-sso
-pivot run --dry-run --namespace pivot --remote git.example.com --argocd-host argocd.example.com
+pivot run --dry-run --forge gitea --namespace pivot --remote git.example.com --argocd-host argocd.example.com
 cp infra/argocd/oauthapps.yaml <your infra>/argocd/
 ```
 
@@ -231,15 +231,15 @@ Then commit and push.
 
 ## From Zalando postgres-operator to CloudNativePG
 
-New bootstraps run Gitea's database on [CloudNativePG](https://cloudnative-pg.io/) ([#249](https://github.com/hyperspike/pivot/issues/249)). An `infra` repo bootstrapped before that keeps working unchanged: its `Forge` has no `spec.postgres.provider`, which forge-operator reads as `zalando`, and its `postgres-operator/` directory still installs Zalando's operator. Nothing has to move.
+New bootstraps run the forge's database on [CloudNativePG](https://cloudnative-pg.io/) ([#249](https://github.com/hyperspike/pivot/issues/249)). An `infra` repo bootstrapped before that keeps working unchanged: its `Forge` has no `spec.postgres.provider`, which forge-operator reads as `zalando`, and its `postgres-operator/` directory still installs Zalando's operator. Nothing has to move.
 
-Moving an existing Forge to CloudNativePG means moving its data, and forge-operator doesn't do that. Changing `provider` to `cnpg` on a live Forge would point Gitea at a new, empty database. A migration would have to:
+Moving an existing Forge to CloudNativePG means moving its data, and forge-operator doesn't do that. Changing `provider` to `cnpg` on a live Forge would point the forge at a new, empty database. A migration would have to:
 
 1. Install CloudNativePG alongside postgres-operator: add a `cloudnative-pg/` directory as a new bootstrap generates it, list it in the `init` ApplicationSet, and allow `cnpg-system` and its cluster-scoped kinds in the `pivot` AppProject (see [Adding an app](day-2.md#adding-an-app)).
-2. Stop Gitea, so nothing writes to the database.
-3. Create a CloudNativePG `Cluster` that imports the Gitea database from the Zalando one ([`bootstrap.initdb.import`](https://cloudnative-pg.io/documentation/current/database_import/)), named as forge-operator expects: `<forge>-db`, with database and owner `<forge>`.
-4. Set `spec.postgres.provider: cnpg` on the `Forge` in `gitea/gitea.yaml`, and start Gitea again.
-5. Once Gitea works, remove the Zalando `postgresql` and then postgres-operator (see [Teardown](teardown.md) for the order).
+2. Stop the forge, so nothing writes to the database.
+3. Create a CloudNativePG `Cluster` that imports the forge's database from the Zalando one ([`bootstrap.initdb.import`](https://cloudnative-pg.io/documentation/current/database_import/)), named as forge-operator expects: `<forge>-db`, with database and owner `<forge>`.
+4. Set `spec.postgres.provider: cnpg` on the `Forge` in `gitea/gitea.yaml`, and start the forge again.
+5. Once the forge works, remove the Zalando `postgresql` and then postgres-operator (see [Teardown](teardown.md) for the order).
 
 **This path hasn't been tried yet.** Back up first: `gitea dump`, or a `pg_dump` of the Zalando database. Until it's documented and tested, staying on Zalando is the safe choice for an existing install.
 
@@ -266,9 +266,15 @@ Argo CD applies server-side with `--force-conflicts`, so it takes over the field
 
 ## Fixing the SSO issuer
 
-pivot used to write the issuer in Argo CD's `oidc.config` as `https://<--remote>/`, with a trailing slash. Gitea 1.27 and Forgejo 17 name their issuer without it, and Argo CD refuses a provider whose discovery document names a different issuer than it was given, so nobody could sign in to Argo CD through the forge. argocd-server's log shows `issuer did not match the issuer returned by provider`. The local `admin` account still works.
+pivot used to write the issuer in Argo CD's `oidc.config` as `https://<--remote>/`, with a trailing slash. Gitea 1.27.3 and Forgejo 17.0.3 advertise their issuer without it. Argo CD refuses a provider whose discovery document names a different issuer than it was given, so nobody can sign in to Argo CD through the forge. argocd-server's log says `issuer did not match the issuer returned by provider`. The local `admin` account still works.
 
-`pivot upgrade` doesn't change it. In `argocd/values.yaml`, under `configs.cm`, remove the trailing slash from `issuer:` in `oidc.config`:
+`pivot upgrade` doesn't change it. Don't remove the slash without checking: an older Gitea may still advertise the issuer with it, and there removing it would break a working sign-in. First check what the forge advertises:
+
+```bash
+curl -s https://<--remote>/.well-known/openid-configuration | jq -r .issuer
+```
+
+If that differs from `issuer:` in `oidc.config`, under `configs.cm` in `argocd/values.yaml`, change `issuer:` to match it exactly. For a forge that advertises `https://git.example.com`:
 
 ```yaml
 configs:

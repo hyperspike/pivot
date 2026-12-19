@@ -14,16 +14,16 @@ Since signed commits ([#243](https://github.com/hyperspike/pivot/issues/243)), t
 
 | Who or what | How | Notes |
 |---|---|---|
-| The `infra` org's `admin` team | Merges a pull request, or edits in Gitea's web UI. Gitea signs the commit. | No approval is required by default. See [Requiring reviews](#requiring-reviews). |
+| The `infra` org's `admin` team | Merges a pull request, or edits in the forge's web UI. The forge signs the commit. | No approval is required by default. See [Requiring reviews](#requiring-reviews). |
 | Anyone whose key you trusted | Pushes a commit signed with that key, if branch protection lets them push to `main`. | See [Trusting your own signing key](../TUTORIAL.md#trusting-your-own-signing-key). |
 | pivot's bootstrap key | Nobody. Its private half is discarded when `pivot run` exits. | Its signatures keep verifying, so the bootstrap commits stay valid. |
-| Gitea's signing key | Gitea. forge-operator keeps the private key in a Secret for the Forge. | Anyone who can read that Secret can sign as Gitea. |
+| The forge's signing key | The forge. forge-operator keeps the private key in a Secret for the Forge. | Anyone who can read that Secret can sign as the forge. |
 
 The same applies to anything that can act as one of those:
 
-- **Gitea admin credentials.** The `pivot` user's password is in the `<user>-password` Secret in the pivot namespace. `pivot password` reads it.
-- **`pivot proxy`.** It port-forwards to `gitea-0`. Anyone who can port-forward in the pivot namespace can reach Gitea directly.
-- **Gitea itself, and its database.** Both run in the cluster they manage.
+- **The forge's admin credentials.** The `pivot` user's password is in the `<user>-password` Secret in the pivot namespace. `pivot password` reads it.
+- **`pivot proxy`.** It port-forwards to `gitea-0`. Anyone who can port-forward in the pivot namespace can reach the forge directly.
+- **The forge itself, and its database.** Both run in the cluster they manage.
 
 **kubectl with cluster-admin bypasses git entirely.** Self-heal reverts changes to objects Argo CD manages, but cluster-admin can still create objects outside git, read Secrets, or change the Applications and Argo CD itself. See [Sync policy](day-2.md#sync-policy).
 
@@ -36,23 +36,23 @@ The same applies to anything that can act as one of those:
 
 ### Charts
 
-Every component is installed from its Helm chart, which Argo CD pulls from the `infra` org's package registry in Gitea ([#164](https://github.com/hyperspike/pivot/issues/164)). Argo CD 3.6 checks signatures on git only, not on a chart, so the chart is covered another way:
+Every component is installed from its Helm chart, which Argo CD pulls from the `infra` org's package registry in the forge ([#164](https://github.com/hyperspike/pivot/issues/164)). Argo CD 3.6 checks signatures on git only, not on a chart, so the chart is covered another way:
 
 1. **Checked where it comes in.** `pivot run` pulls each chart from upstream and checks it against the digest this pivot release pins and its publisher's `.prov` signature, with the publisher's key that pivot carries ([`internal/chart/keys`](../internal/chart/keys/README.md)). A chart that fails either check stops the run before the cluster changes.
 2. **Pinned by digest in signed git.** The `charts` ApplicationSet in `init/init.yaml` pins each chart by the digest of the OCI manifest pivot pushed, and Argo CD pulls it by that digest. A digest always names the same content, so whoever can push to the registry, or overwrite a tag, still can't change what Argo CD installs. Changing a chart takes a commit that changes its digest, which has to reach `main` like any other change.
 3. **Read-only for Argo CD.** Argo CD pulls the charts as the `argocd` user, whose `readers` team can read packages and nothing more. Writing packages is the `admin` team's, the same people who may merge.
 
-So checking a new chart is part of reviewing the pull request that changes its digest; [Upgrading a component](upgrading.md#upgrading-a-component) shows how. Argo CD can check `.prov` signatures itself once [argoproj/argo-cd#30964](https://github.com/argoproj/argo-cd/pull/30964) and [#30965](https://github.com/argoproj/argo-cd/pull/30965) ship; pivot will then add `sourceIntegrity.helm` policies as a second check. Until then, a required check on pull requests that change a digest is planned with Gitea Actions ([#239](https://github.com/hyperspike/pivot/issues/239)).
+So checking a new chart is part of reviewing the pull request that changes its digest; [Upgrading a component](upgrading.md#upgrading-a-component) shows how. Argo CD can check `.prov` signatures itself once [argoproj/argo-cd#30964](https://github.com/argoproj/argo-cd/pull/30964) and [#30965](https://github.com/argoproj/argo-cd/pull/30965) ship; pivot will then add `sourceIntegrity.helm` policies as a second check. Until then, a required check on pull requests that change a digest is planned with the forge's Actions ([#239](https://github.com/hyperspike/pivot/issues/239)).
 
-The registry runs in Gitea, in the cluster it serves: if Gitea is lost, so are the charts. See [Disaster recovery](disaster-recovery.md).
+The registry runs in the forge, in the cluster it serves: if the forge is lost, so are the charts. See [Disaster recovery](disaster-recovery.md).
 
 ### Why only merge commits and squashes
 
-A rebase or fast-forward merge would leave a pull request's own commit, which is unsigned, at the head of `main`. The `infra` `Repo` allows only merge commits and squashes, because Gitea makes and signs both.
+A rebase or fast-forward merge would leave a pull request's own commit, which is unsigned, at the head of `main`. The `infra` `Repo` allows only merge commits and squashes, because the forge makes and signs both.
 
 ## Requiring reviews
 
-A signature shows that a change reached `main` through Gitea. It doesn't show that anyone reviewed it. pivot doesn't require approvals: Gitea doesn't count an author's approval of their own pull request, so on a forge with a single admin nothing could ever merge.
+A signature shows that a change reached `main` through the forge. It doesn't show that anyone reviewed it. pivot doesn't require approvals: the forge doesn't count an author's approval of their own pull request, so on a forge with a single admin nothing could ever merge.
 
 Once there's more than one admin, require reviews. Do it through a pull request, by setting these on the `main` rule under `branchProtections` of the `infra` `Repo` in `gitea/gitea.yaml`:
 
@@ -71,18 +71,18 @@ branchProtections:
 
 | Secret | Namespace | What it protects |
 |---|---|---|
-| `<user>-password`, `argocd-password` | pivot | Gitea logins: the admin user and Argo CD's reader |
-| Gitea's signing key (created by forge-operator for the Forge) | pivot | Signing as Gitea, which lets a commit sync |
-| `pivot-ca` | cert-manager | The CA private key. Anyone with it can impersonate Gitea to Argo CD. |
-| `argocd-agent-ca`, with `--crucible` | argocd | An intermediate of the pivot CA, read by crucible-operator. Anyone with it can pose as a workload cluster's argocd-agent or as the principal, but not as Gitea or argocd-server: those trust the pivot CA, and this is a different key. |
+| `<user>-password`, `argocd-password` | pivot | Forge logins: the admin user and Argo CD's reader |
+| The forge's signing key (created by forge-operator for the Forge) | pivot | Signing as the forge, which lets a commit sync |
+| `pivot-ca` | cert-manager | The CA private key. Anyone with it can impersonate the forge to Argo CD. |
+| `argocd-agent-ca`, with `--crucible` | argocd | An intermediate of the pivot CA, read by crucible-operator. Anyone with it can pose as a workload cluster's argocd-agent or as the principal, but not as the forge or argocd-server: those trust the pivot CA, and this is a different key. |
 | `argocd-agent-principal-tls`, on a hub | argocd | The principal's certificate from `argocd-agent-ca`. Anyone with its key can pose as the principal to workload clusters' agents. Its `ca.crt` is also what the principal checks agents with. |
-| `<cluster>-git`, on a hub | workloads | A workload cluster's Gitea token, which can read that cluster's repo |
+| `<cluster>-git`, on a hub | workloads | A workload cluster's forge token, which can read that cluster's repo |
 | `workload-repos`, on a hub | argocd | Argo CD's reader credentials, for the workloads' repos |
 | `argocd-agent-jwt`, on a hub | argocd | The key the principal signs agents' tokens with, the resource proxy's included. Anyone with it can forge one for any agent. |
 | `argocd-agent-proxy-ca`, `argocd-agent-proxy-client` and each `cluster-<name>`, on a hub | argocd | Access to the resource proxy, which passes argocd-server's requests on to a workload's agent. |
 | `infra-repo` | argocd | Argo CD's reader credentials |
 | `argocd-gitea-oauth`, `argocd-cli-gitea-oauth` | argocd | The OAuth clients for Argo CD SSO ([#213](https://github.com/hyperspike/pivot/issues/213)) |
-| `argocd-webhook`, and `webhook.gogs.secret` in `argocd-secret` | pivot, argocd | The webhook from Gitea. Anyone with it can make Argo CD refresh early. That's only a refresh: Argo CD still syncs only signed commits. |
+| `argocd-webhook`, and `webhook.gogs.secret` in `argocd-secret` | pivot, argocd | The webhook from the forge. Anyone with it can make Argo CD refresh early. That's only a refresh: Argo CD still syncs only signed commits. |
 
 None of them are committed to `infra`. For your own Secrets, see [Secrets](day-2.md#secrets).
 
@@ -98,14 +98,14 @@ None of them are committed to `infra`. For your own Secrets, see [Secrets](day-2
 
 ### Workload clusters' git
 
-Each workload cluster's Argo CD pulls from the hub's Gitea over HTTPS, so part of Gitea is reachable from outside the hub. pivot keeps that part small:
+Each workload cluster's Argo CD pulls from the hub's forge over HTTPS, so part of the forge is reachable from outside the hub. pivot keeps that part small:
 
-- **One path.** `--workload-git-host` has an Ingress of its own, `gitea-workloads`, that serves only `/workloads`, the org with the workloads' repos. Gitea's API, its sign-in page, its package registry and `infra` aren't served there. git itself takes a password, though, so someone who has an admin's could still use it there: `main` takes no pushes, but other branches do.
+- **One path.** `--workload-git-host` has an Ingress of its own, `gitea-workloads`, that serves only `/workloads`, the org with the workloads' repos. The forge's API, its sign-in page, its package registry and `infra` aren't served there. git itself takes a password, though, so someone who has an admin's could still use it there: `main` takes no pushes, but other branches do.
 - **Limited addresses.** `--workload-allow-from` sets which addresses may connect. Without it, any may. To change it later, edit the `nginx.ingress.kubernetes.io/whitelist-source-range` annotation in `infra/gitea/gitea.yaml`, and keep the hub's own outbound address in it, since argocd-server uses the same host to look up commits.
-- **A credential each.** `pivot workload add` gives a cluster a Gitea bot that can read its own repo and nothing else, so a stolen token exposes one cluster's repo. A token is valid from any allowed address until it's replaced: delete the Secret `workloads/<cluster>-git` and forge-operator revokes it and makes another.
-- **Apart from Gitea's own Secrets.** The tokens are in the namespace `workloads`, because a crucible Seed can hand a Secret in its namespace to a cloud account. Put Seeds there, not in `pivot`, which has the admin password.
+- **A credential each.** `pivot workload add` gives a cluster a forge bot that can read its own repo and nothing else, so a stolen token exposes one cluster's repo. A token is valid from any allowed address until it's replaced: delete the Secret `workloads/<cluster>-git` and forge-operator revokes it and makes another.
+- **Apart from the forge's own Secrets.** The tokens are in the namespace `workloads`, because a crucible Seed can hand a Secret in its namespace to a cloud account. Put Seeds there, not in `pivot`, which has the admin password.
 
-Commits reach a workload's `main` only through a pull request, which Gitea signs, as in `infra`. The workload's Argo CD doesn't check that signature yet.
+Commits reach a workload's `main` only through a pull request, which the forge signs, as in `infra`. The workload's Argo CD doesn't check that signature yet.
 
 [#269](https://github.com/hyperspike/pivot/issues/269) is a design for replacing the tokens with the agents' certificates.
 
@@ -113,4 +113,4 @@ Commits reach a workload's `main` only through a pull request, which Gitea signs
 
 - [#240](https://github.com/hyperspike/pivot/issues/240): optional OPA Gatekeeper policies and Argo CD notifications, as guardrails on what a merge can do and to report failed syncs.
 - [#241](https://github.com/hyperspike/pivot/issues/241): argocd-image-updater. It would add a second identity that writes to `infra`, so its credential has to be scoped to pull requests or protected file patterns.
-- [#236](https://github.com/hyperspike/pivot/issues/236): publicly trusted certificates (ACME) for the Gitea and Argo CD ingresses, keeping `pivot-ca` for traffic inside the cluster.
+- [#236](https://github.com/hyperspike/pivot/issues/236): publicly trusted certificates (ACME) for the forge and Argo CD ingresses, keeping `pivot-ca` for traffic inside the cluster.

@@ -1,6 +1,6 @@
 # Day 2: changing the cluster after bootstrap
 
-After `pivot run`, git is the source of truth. Every change goes through a pull request in the in-cluster Gitea, and Argo CD applies it once it's merged.
+After `pivot run`, git is the source of truth. Every change goes through a pull request in the in-cluster forge, and Argo CD applies it once it's merged.
 
 ![changing the cluster after bootstrap](changes.png)
 
@@ -19,7 +19,7 @@ git push local my-change
 # open a pull request at https://localhost:3000/infra/infra and merge it
 ```
 
-Merge with **Create merge commit** or **Squash**. Gitea signs the commit it makes, and Argo CD only syncs signed commits ([#243](https://github.com/hyperspike/pivot/issues/243)). The [tutorial](../TUTORIAL.md#3-post-installation-making-changes) has the same steps in more detail.
+Merge with **Create merge commit** or **Squash**. The forge signs the commit it makes, and Argo CD only syncs signed commits ([#243](https://github.com/hyperspike/pivot/issues/243)). The [tutorial](../TUTORIAL.md#3-post-installation-making-changes) has the same steps in more detail.
 
 After merging, keep your clone current, so it stays a usable copy (see [Disaster recovery](disaster-recovery.md)):
 
@@ -32,25 +32,25 @@ git switch main && git pull --ff-only local main
 `pivot check` checks what `pivot run` set up ([#234](https://github.com/hyperspike/pivot/issues/234)). It only reads, and exits 1 if any check fails:
 
 - the pivot CA: the `pivot-ca` Certificate and ClusterIssuer are ready
-- the `Forge` is ready, and its `SigningReady` condition is true. If it isn't, Gitea doesn't sign merge commits and Argo CD won't sync them.
+- the `Forge` is ready, and its `SigningReady` condition is true. If it isn't, the forge doesn't sign merge commits and Argo CD won't sync them.
 - Argo CD's two `OAuthApp`s are ready
 - the `pivot` AppProject and the `init` and `charts` ApplicationSets exist. A repo bootstrapped before [#164](https://github.com/hyperspike/pivot/issues/164) has no `charts` ApplicationSet, so that's only a warning.
 - every Application in the `pivot` AppProject is `Synced` and `Healthy`. Otherwise the check gives Argo CD's reason: a `ComparisonError` such as an untrusted signature, a failed sync, or the health message. `Progressing`, or `OutOfSync` but `Healthy`, with no error is only a warning, since it's normal right after a merge.
-- `infra/` in the working directory has no commits on its branch that Gitea lacks, in either `local/main` or the branch's own copy on `local`. This uses what the last push or fetch knows. Commits that exist only on your workstation are lost with it.
+- `infra/` in the working directory has no commits on its branch that the forge lacks, in either `local/main` or the branch's own copy on `local`. This uses what the last push or fetch knows. Commits that exist only on your workstation are lost with it.
 
 Run it right after `pivot run`, and again after a merge if an Application doesn't change. Pass `-n` if you bootstrapped with a different `--namespace`.
 
 ## When changes are applied
 
-Gitea tells Argo CD about each push to `infra`, so a merge is applied within seconds. The `infra` Repo in `gitea/gitea.yaml` has a webhook to `https://argocd-server.argocd.svc/api/webhook`, of type `gogs`, which is the format Argo CD reads from Gitea. Gitea signs it with the secret in the `argocd-webhook` Secret in the pivot namespace. Argo CD checks the signature against `webhook.gogs.secret` in `argocd-secret`. pivot puts the same random value in both, and commits neither.
+The forge tells Argo CD about each push to `infra`, so a merge is applied within seconds. The `infra` Repo in `gitea/gitea.yaml` has a webhook to `https://argocd-server.argocd.svc/api/webhook`, of type `gogs`, which is the format Argo CD reads from Gitea and Forgejo. The forge signs it with the secret in the `argocd-webhook` Secret in the pivot namespace. Argo CD checks the signature against `webhook.gogs.secret` in `argocd-secret`. pivot puts the same random value in both, and commits neither.
 
-For Gitea to reach argocd-server and verify it:
+For the forge to reach argocd-server and verify it:
 
 - argocd-server serves a certificate from the pivot CA (`argocd/argocd-server-tls.yaml`). It uses the `argocd-server-tls` Secret in place of its self-signed certificate.
-- The Forge sets `trustCertIssuer: true`, so Gitea trusts the pivot CA for its own requests. This needs forge-operator v0.9.0 or later.
-- The Forge's `[webhook] ALLOWED_HOST_LIST` is `external,argocd-server.argocd.svc`. Gitea's default, `external`, refuses in-cluster addresses.
+- The Forge sets `trustCertIssuer: true`, so the forge trusts the pivot CA for its own requests. This needs forge-operator v0.9.0 or later.
+- The Forge's `[webhook] ALLOWED_HOST_LIST` is `external,argocd-server.argocd.svc`. The forge's default, `external`, refuses in-cluster addresses.
 
-Argo CD still polls about every 3 minutes, which catches anything a missed webhook leaves behind. To check deliveries, open the `infra` repo's **Settings → Webhooks** in Gitea. Each delivery shows Argo CD's response.
+Argo CD still polls about every 3 minutes, which catches anything a missed webhook leaves behind. To check deliveries, open the `infra` repo's **Settings → Webhooks** in the forge. Each delivery shows Argo CD's response.
 
 Repos bootstrapped before this have no webhook. To add one, create the secret in both places, then add `trustCertIssuer`, the `[webhook]` config section and the Repo's `webhooks` entry through a pull request, as a new `pivot run --dry-run` writes them:
 
@@ -86,7 +86,7 @@ That means:
 - **Server-side apply.** Argo CD applies with server-side apply, like `pivot run` does, so objects carry no `last-applied-configuration` annotation and CRDs over its 256 KiB limit still sync. Repos bootstrapped before this was turned on need it added by hand: see [Syncing with server-side apply](upgrading.md#syncing-with-server-side-apply).
 - **Removing an ApplicationSet element deletes its Application, but not its objects.** pivot's Applications have no `resources-finalizer`, so the objects stay in the cluster.
 
-Prune stays off by default because Argo CD manages itself and Gitea: a commit that dropped their manifests would delete the repo and the controller that could put it back. To turn it on for your own apps, set `prune: true` in their Application's `syncPolicy.automated`. To protect a single object from pruning, annotate it with `argocd.argoproj.io/sync-options: Prune=false`.
+Prune stays off by default because Argo CD manages itself and the forge: a commit that dropped their manifests would delete the repo and the controller that could put it back. To turn it on for your own apps, set `prune: true` in their Application's `syncPolicy.automated`. To protect a single object from pruning, annotate it with `argocd.argoproj.io/sync-options: Prune=false`.
 
 Repos bootstrapped before self-heal was turned on don't have it. To add it, set `selfHeal: true` under `automated` in both places in `init/init.yaml` that [Syncing with server-side apply](upgrading.md#syncing-with-server-side-apply) lists, and merge it through a pull request. Check first that every Application is `Synced`: self-heal reverts any drift that's already there.
 
@@ -140,11 +140,11 @@ The `init` ApplicationSet, which syncs directories of plain manifests, uses a **
 
 Once Argo CD has synced `init/`, the ApplicationSet creates a `myapp` Application.
 
-pivot's own components are in the other ApplicationSet, `charts`, which installs each from its Helm chart in Gitea's package registry, pinned by digest ([#164](https://github.com/hyperspike/pivot/issues/164)). To install an app from a chart the same way, push the chart to the registry, add an element to `charts` with its `path`, `namespace`, `chartURL` and `digest`, add `<path>/values.yaml` and a `<path>/kustomization.yaml` holding its namespace, and add the chart's `oci://` URL to the AppProject's `sourceRepos`. Argo CD pulls it as the `argocd` user, which can read the `infra` org's packages, and needs a repository Secret for the URL, like the `chart-*` ones pivot created in `argocd`. See [Upgrading a component](upgrading.md#upgrading-a-component) for pushing a chart.
+pivot's own components are in the other ApplicationSet, `charts`, which installs each from its Helm chart in the forge's package registry, pinned by digest ([#164](https://github.com/hyperspike/pivot/issues/164)). To install an app from a chart the same way, push the chart to the registry, add an element to `charts` with its `path`, `namespace`, `chartURL` and `digest`, add `<path>/values.yaml` and a `<path>/kustomization.yaml` holding its namespace, and add the chart's `oci://` URL to the AppProject's `sourceRepos`. Argo CD pulls it as the `argocd` user, which can read the `infra` org's packages, and needs a repository Secret for the URL, like the `chart-*` ones pivot created in `argocd`. See [Upgrading a component](upgrading.md#upgrading-a-component) for pushing a chart.
 
 Everything in `pivot` shares one AppProject, so an app gets the same rights as the platform. Options under discussion in #233 include a separate, narrower AppProject for workloads, and a `pivot app add` scaffold. If you add your own AppProject, copy the `sourceIntegrity` block from the `pivot` one. Without it, Argo CD syncs that project's apps from unsigned commits.
 
-For building and deploying your own images from the in-cluster Gitea, see [#239](https://github.com/hyperspike/pivot/issues/239) (Gitea Actions and a sample app) and [#241](https://github.com/hyperspike/pivot/issues/241) (argocd-image-updater).
+For building and deploying your own images from the in-cluster forge, see [#239](https://github.com/hyperspike/pivot/issues/239) (the forge's Actions, and a sample app) and [#241](https://github.com/hyperspike/pivot/issues/241) (argocd-image-updater).
 
 ## Secrets
 
@@ -166,4 +166,4 @@ An optional component that pivot installs and commits like the operators is prop
 - [Upgrading components](upgrading.md#upgrading-a-component) ([#229](https://github.com/hyperspike/pivot/issues/229))
 - [Disaster recovery](disaster-recovery.md) ([#222](https://github.com/hyperspike/pivot/issues/222))
 - [Teardown](teardown.md) ([#231](https://github.com/hyperspike/pivot/issues/231))
-- Trusting a new Gitea signing key: [If Gitea's signing key changes](../TUTORIAL.md#if-giteas-signing-key-changes)
+- Trusting a new forge signing key: [If the forge's signing key changes](../TUTORIAL.md#if-the-forges-signing-key-changes)
