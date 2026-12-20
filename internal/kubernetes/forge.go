@@ -27,7 +27,7 @@ const (
 	// ForgejoImage is the Forgejo release the pinned forge-operator is
 	// tested with. Unlike Gitea, forge-operator doesn't run Forgejo without
 	// an image, so pivot pins it; upgrading the operator leaves it alone.
-	ForgejoImage = "codeberg.org/forgejo/forgejo:17.0.3"
+	ForgejoImage = "codeberg.org/forgejo/forgejo:17.0.4"
 )
 
 // Forges are the forges pivot can run, its default first.

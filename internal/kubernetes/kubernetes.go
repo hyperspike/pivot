@@ -855,8 +855,8 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 							"CRUD_ACTIONS": "always",
 						},
 					},
-					webhookConfig(),
 				},
+				"webhookHosts": WebhookHosts(),
 			},
 		},
 	}

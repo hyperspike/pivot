@@ -373,7 +373,7 @@ func TestCommitUpgrades(t *testing.T) {
 		tag:       "v3.7.0",
 		allow:     git.Allowed{Kinds: []git.GroupKind{{Group: "scheduling.k8s.io", Kind: "PriorityClass"}}},
 	}}
-	if err := commitUpgrades(repo, "pivot-upgrade", plan, nil); err != nil {
+	if err := commitUpgrades(repo, "pivot-upgrade", plan, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// It leaves main checked out, as it found it.
@@ -418,7 +418,7 @@ func TestCommitUpgrades(t *testing.T) {
 	if err := repo.Clean(); err != nil {
 		t.Errorf("left changes behind: %v", err)
 	}
-	err = commitUpgrades(repo, "pivot-upgrade", plan, nil)
+	err = commitUpgrades(repo, "pivot-upgrade", plan, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("existing branch: %v", err)
 	}
@@ -592,7 +592,7 @@ func TestCommitUpgradesFailureDeletesBranch(t *testing.T) {
 		digest:    "sha256:00",
 		tag:       "v3.7.0",
 	}}
-	if err := commitUpgrades(repo, "pivot-upgrade", plan, nil); err == nil {
+	if err := commitUpgrades(repo, "pivot-upgrade", plan, nil, nil); err == nil {
 		t.Fatal("want an error for a digest that isn't there")
 	}
 	if head, _ := repo.Repo.Head(); head.Name().Short() != "main" {

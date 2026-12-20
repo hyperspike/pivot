@@ -17,8 +17,11 @@ import (
 // oldForgejo is a Forgejo release older than the one pivot pins.
 const oldForgejo = "codeberg.org/forgejo/forgejo:11.0.1"
 
-// pinnedImage is what v0.6.0 committed, and the release pivot pins.
+// pinnedImage is the release pivot pins.
 const pinnedImage = "image: " + kubernetes.ForgejoImage
+
+// v060Image is the release pivot v0.6.0 committed, in testdata.
+const v060Image = "image: codeberg.org/forgejo/forgejo:17.0.3"
 
 // forgeFile returns the Forge's file in a repo of layout, as pivot run
 // writes it, with its spec.image set to image, or none if image is empty.
@@ -26,7 +29,8 @@ func forgeFile(t *testing.T, layout, image string) (string, []byte) {
 	t.Helper()
 	var data []byte
 	if layout == layoutV060 {
-		data = readFile(t, legacyForgeFile)
+		// Start from this pivot's release, as the other layouts do.
+		data = bytes.Replace(readFile(t, legacyForgeFile), []byte(v060Image), []byte(pinnedImage), 1)
 	} else {
 		forge, err := kubernetes.ParseForge(layout)
 		if err != nil {
@@ -121,13 +125,13 @@ func TestUpgradeForgejoDryRun(t *testing.T) {
 		want                string
 	}{
 		{name: "v0.6.0, older", layout: layoutV060, image: oldForgejo,
-			want: "forgejo: 11.0.1 → 17.0.3 (spec.image of the Forge in gitea/gitea.yaml)"},
+			want: "forgejo: 11.0.1 → 17.0.4 (spec.image of the Forge in gitea/gitea.yaml)"},
 		{name: "forgejo, older rootless", layout: forgejoComponent, image: oldForgejo + "-rootless",
-			want: "forgejo: 11.0.1-rootless → 17.0.3-rootless (spec.image of the Forge in forgejo/forgejo.yaml)"},
+			want: "forgejo: 11.0.1-rootless → 17.0.4-rootless (spec.image of the Forge in forgejo/forgejo.yaml)"},
 		{name: "v0.6.0, as it pinned", layout: layoutV060, image: kubernetes.ForgejoImage,
 			want: "forgejo: up to date, " + kubernetes.ForgejoImage},
 		{name: "forgejo, newer", layout: forgejoComponent, image: "codeberg.org/forgejo/forgejo:18.0.0",
-			want: "forgejo: codeberg.org/forgejo/forgejo:18.0.0 is newer than this pivot's 17.0.3; not downgraded"},
+			want: "forgejo: codeberg.org/forgejo/forgejo:18.0.0 is newer than this pivot's 17.0.4; not downgraded"},
 		{name: "gitea", layout: kubernetes.GITEA, want: "forgejo: the Forge has no spec.image, so it runs Gitea"},
 		{name: "v0.6.0 with Gitea", layout: layoutV060, want: "forgejo: the Forge has no spec.image, so it runs Gitea"},
 		{name: "mirror", layout: forgejoComponent, image: "registry.example.com/forgejo/forgejo:11.0.1",
@@ -157,7 +161,7 @@ func TestUpgradeForgejoDryRun(t *testing.T) {
 func TestUpgradeForgejoNamed(t *testing.T) {
 	dir, _ := forgeRepo(t, layoutV060, oldForgejo, false)
 	out := upgradeOut(t, dir, true, forgejoComponent)
-	if !strings.Contains(out, "forgejo: 11.0.1 → 17.0.3") || strings.Contains(out, "argo-cd") {
+	if !strings.Contains(out, "forgejo: 11.0.1 → 17.0.4") || strings.Contains(out, "argo-cd") {
 		t.Errorf("forgejo alone:\n%s", out)
 	}
 	out = upgradeOut(t, dir, true, chart.CertManager)
@@ -203,7 +207,7 @@ func TestUpgradeForgejoCommits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.HasPrefix(c.Message, "Upgrade Forgejo to 17.0.3-rootless\n") || !strings.Contains(c.Message, file) {
+			if !strings.HasPrefix(c.Message, "Upgrade Forgejo to 17.0.4-rootless\n") || !strings.Contains(c.Message, file) {
 				t.Errorf("commit message:\n%s", c.Message)
 			}
 			f, err := c.File(file)
@@ -250,7 +254,7 @@ func TestCommitUpgradesForgeLast(t *testing.T) {
 		chart:  &chart.Chart{Name: chart.ArgoCD, Version: "2.0.0"},
 		digest: "sha256:00000000000000000000000000000000000000000000000000000000000000aa", tag: "v3.7.0",
 	}}
-	if err := commitUpgrades(repo, "pivot-upgrade", plan, f); err != nil {
+	if err := commitUpgrades(repo, "pivot-upgrade", plan, f, nil); err != nil {
 		t.Fatal(err)
 	}
 	ref, err := repo.Repo.Reference(plumbing.NewBranchReferenceName("pivot-upgrade"), true)
@@ -293,18 +297,19 @@ func TestSetForgeImageOnlyTheForge(t *testing.T) {
 
 func TestSplitForgejo(t *testing.T) {
 	for _, tc := range []struct {
-		in     []string
-		charts []string
-		forge  bool
+		in             []string
+		charts         []string
+		forge, webhook bool
 	}{
-		{nil, nil, true},
-		{[]string{forgejoComponent}, nil, true},
-		{[]string{chart.CertManager, forgejoComponent}, []string{chart.CertManager}, true},
-		{[]string{chart.CertManager}, []string{chart.CertManager}, false},
+		{nil, nil, true, true},
+		{[]string{forgejoComponent}, nil, true, false},
+		{[]string{webhookComponent}, nil, false, true},
+		{[]string{chart.CertManager, forgejoComponent}, []string{chart.CertManager}, true, false},
+		{[]string{chart.CertManager}, []string{chart.CertManager}, false, false},
 	} {
-		charts, forge := splitForgejo(tc.in)
-		if strings.Join(charts, ",") != strings.Join(tc.charts, ",") || forge != tc.forge {
-			t.Errorf("splitForgejo(%v) = %v, %v", tc.in, charts, forge)
+		charts, forge, webhook := splitForgejo(tc.in)
+		if strings.Join(charts, ",") != strings.Join(tc.charts, ",") || forge != tc.forge || webhook != tc.webhook {
+			t.Errorf("splitForgejo(%v) = %v, %v, %v", tc.in, charts, forge, webhook)
 		}
 	}
 }

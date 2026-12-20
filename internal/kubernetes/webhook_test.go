@@ -50,15 +50,14 @@ func TestGiteaSendsWebhookToArgo(t *testing.T) {
 	if trust, _, _ := unstructured.NestedBool(forge.Object, SPEC, "trustCertIssuer"); !trust {
 		t.Error("the Forge must trust the pivot CA to verify argocd-server")
 	}
+	if hosts, _, _ := unstructured.NestedStringSlice(forge.Object, SPEC, "webhookHosts"); !reflect.DeepEqual(hosts, []string{ArgoServerHost}) {
+		t.Errorf("spec.webhookHosts = %v", hosts)
+	}
 	config, _, _ := unstructured.NestedSlice(forge.Object, SPEC, "config")
-	var hosts interface{}
 	for _, c := range config {
 		if c.(map[string]interface{})["section"] == "webhook" {
-			hosts = c.(map[string]interface{})["settings"].(map[string]interface{})["ALLOWED_HOST_LIST"]
+			t.Errorf("spec.config has a [webhook] section, which Gitea 28 ignores: %v", c)
 		}
-	}
-	if hosts != "external,"+ArgoServerHost {
-		t.Errorf("[webhook] ALLOWED_HOST_LIST = %v", hosts)
 	}
 
 	committed := k.list[GITEA][len(k.list[GITEA])-1]

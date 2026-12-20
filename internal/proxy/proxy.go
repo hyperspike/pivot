@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -35,7 +36,8 @@ type Forwarder struct {
 	*genericiooptions.IOStreams
 	log *zap.SugaredLogger
 	// fw is set before ForwardPorts listens, so it's there once
-	// ReadyChannel is closed.
+	// ReadyChannel is closed. A forward made again replaces it, under mu.
+	mu sync.Mutex
 	fw *portforward.PortForwarder
 }
 
@@ -43,10 +45,13 @@ type Forwarder struct {
 // ReadyChannel is closed: the one asked for, or the one picked for a
 // local port of 0.
 func (f *Forwarder) LocalPort() (uint16, error) {
-	if f.fw == nil {
+	f.mu.Lock()
+	fw := f.fw
+	f.mu.Unlock()
+	if fw == nil {
 		return 0, errors.New("not forwarding")
 	}
-	ports, err := f.fw.GetPorts()
+	ports, err := fw.GetPorts()
 	if err != nil {
 		return 0, err
 	}
@@ -178,11 +183,71 @@ func (f *Forwarder) ForwardPorts(name, namespace, port string) error {
 		f.log.Errorw("Failed to create dialer", "error", err)
 		return err
 	}
-	fw, err := portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{port}, f.StopChannel, f.ReadyChannel, f.Out, f.ErrOut)
-	if err != nil {
-		f.log.Errorw("Failed to create port forwarder", "error", err)
-		return err
+	return f.forward(dialer, port)
+}
+
+// reconnects is how many times in a row forward reconnects a forward that
+// dropped before it gives up, and reconnectDelay how long it waits first.
+// A forward that stays up for stableFor starts the count again.
+const (
+	reconnects     = 12
+	reconnectDelay = 5 * time.Second
+	stableFor      = time.Minute
+)
+
+// forward forwards port through dialer until StopChannel is closed. client-go
+// drops the whole forward when one connection fails, as it does when the
+// forge's pod is Running but not yet listening, so a forward that was up and
+// dropped is made again, on the same local port. One that never came up, say
+// because the local port is taken, is an error at once.
+func (f *Forwarder) forward(dialer httpstream.Dialer, port string) error {
+	ready, failures := f.ReadyChannel, 0
+	for {
+		fw, err := portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{port}, f.StopChannel, ready, f.Out, f.ErrOut)
+		if err != nil {
+			f.log.Errorw("Failed to create port forwarder", "error", err)
+			return err
+		}
+		f.mu.Lock()
+		f.fw = fw
+		f.mu.Unlock()
+		start := time.Now()
+		err = fw.ForwardPorts()
+		if err == nil || f.stopped() {
+			return err
+		}
+		select {
+		case <-ready:
+		default:
+			return err
+		}
+		if time.Since(start) >= stableFor {
+			failures = 0
+		}
+		if failures++; failures > reconnects {
+			return err
+		}
+		ports, perr := fw.GetPorts()
+		if perr != nil || len(ports) == 0 {
+			return err
+		}
+		f.log.Warnw("lost the port-forward; forwarding again", "error", err, "try", failures)
+		select {
+		case <-time.After(reconnectDelay):
+		case <-f.StopChannel:
+			return nil
+		}
+		port = fmt.Sprintf("%d:%d", ports[0].Local, ports[0].Remote)
+		ready = make(chan struct{})
 	}
-	f.fw = fw
-	return fw.ForwardPorts()
+}
+
+// stopped reports whether StopChannel is closed.
+func (f *Forwarder) stopped() bool {
+	select {
+	case <-f.StopChannel:
+		return true
+	default:
+		return false
+	}
 }

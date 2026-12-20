@@ -48,11 +48,11 @@ For the forge to reach argocd-server and verify it:
 
 - argocd-server serves a certificate from the pivot CA (`argocd/argocd-server-tls.yaml`). It uses the `argocd-server-tls` Secret in place of its self-signed certificate.
 - The Forge sets `trustCertIssuer: true`, so the forge trusts the pivot CA for its own requests. This needs forge-operator v0.9.0 or later.
-- The Forge's `[webhook] ALLOWED_HOST_LIST` is `external,argocd-server.argocd.svc`. The forge's default, `external`, refuses in-cluster addresses.
+- The Forge's `spec.webhookHosts` lists `argocd-server.argocd.svc`, since the forge refuses in-cluster addresses by default. forge-operator writes it to the forge's allow list in the form each release reads, with argocd-server's ClusterIP for Gitea 28 and later, which only admit a private address by its IP. A repo whose Forge still has the `[webhook] ALLOWED_HOST_LIST` pivot used to set in `spec.config` loses its webhook on Gitea 28; see [The forge's webhook allow list](upgrading.md#the-forges-webhook-allow-list).
 
 Argo CD still polls about every 3 minutes, which catches anything a missed webhook leaves behind. To check deliveries, open the `infra` repo's **Settings → Webhooks** in the forge. Each delivery shows Argo CD's response.
 
-Repos bootstrapped before this have no webhook. To add one, create the secret in both places, then add `trustCertIssuer`, the `[webhook]` config section and the Repo's `webhooks` entry through a pull request, as a new `pivot run --dry-run` writes them:
+Repos bootstrapped before this have no webhook. To add one, create the secret in both places, then add `trustCertIssuer`, `webhookHosts` and the Repo's `webhooks` entry through a pull request, as a new `pivot run --dry-run` writes them:
 
 ```bash
 secret=$(openssl rand -hex 32)
