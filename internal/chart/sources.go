@@ -107,9 +107,9 @@ var DefaultPins = map[string]Pin{
 		Digest:     "sha256:bc7e6eab17e8cc799bb8d122f6074ce66c551dec8900ffaaf138a0ac158fc115",
 	},
 	ForgeOperator: {
-		Version:    "0.10.0",
-		AppVersion: "v0.10.0",
-		Digest:     "sha256:1d2e5c39d6b26185feae4637dd474fc1bf3bf1e5976e887f2ab9a04123675227",
+		Version:    "0.10.1",
+		AppVersion: "v0.10.1",
+		Digest:     "sha256:db47253f8aaa451fa8f46141fd00ab9ac7dad9c3963e91e7921da76c1fa7aad0",
 	},
 	Crucible: {
 		Version:    "0.2.0",
@@ -120,7 +120,7 @@ var DefaultPins = map[string]Pin{
 	// image.tag in values/argocd-agent-principal.yaml, with crucible.
 	ArgoCDAgent: {
 		Version:    "0.3.9",
-		AppVersion: "v0.10.0",
+		AppVersion: "v0.10.1",
 		Release:    "v0.11.1",
 		Digest:     "sha256:1dbd93a8de90f336a5862efc49d7841165d5b1a45e41309877cd66b041bb8c2e",
 	},

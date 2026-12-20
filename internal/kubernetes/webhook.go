@@ -17,7 +17,8 @@ import (
 //   - argocd-server gets a certificate from the pivot CA, in the
 //     argocd-server-tls Secret it serves with when that exists.
 //   - The Forge trusts the pivot CA for its own requests
-//     (spec.trustCertIssuer), and lets webhooks reach ArgoServerHost.
+//     (spec.trustCertIssuer), and lets webhooks reach ArgoServerHost
+//     (spec.webhookHosts).
 //   - The infra Repo has a gogs webhook to ArgoWebhookURL, signed with a
 //     secret that's also argocd-secret's webhook.gogs.secret. Argo CD reads
 //     the Gogs format for Gitea; a gogs hook sends only X-Gogs-Event, so
@@ -74,13 +75,15 @@ func argoWebhook() map[string]interface{} {
 	}
 }
 
-// webhookConfig is the Forge's app.ini section that lets its webhooks reach
-// argocd-server. Gitea's default, external, refuses private addresses.
-func webhookConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"section":  "webhook",
-		"settings": map[string]interface{}{"ALLOWED_HOST_LIST": "external," + ArgoServerHost},
-	}
+// LegacyWebhookHosts is the [webhook] ALLOWED_HOST_LIST pivot used to set
+// in the Forge's spec.config, before forge-operator wrote it from
+// spec.webhookHosts. Gitea 28 ignores it: pivot upgrade moves it.
+const LegacyWebhookHosts = "external," + ArgoServerHost
+
+// WebhookHosts are the Forge's spec.webhookHosts: argocd-server, which
+// forge-operator admits in the form the forge release reads.
+func WebhookHosts() []interface{} {
+	return []interface{}{ArgoServerHost}
 }
 
 // CreateArgoWebhook issues argocd-server's certificate, and stores secret
