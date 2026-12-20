@@ -32,7 +32,7 @@ var upgradeCmd = &cobra.Command{
 	Long: `pivot upgrade moves the components of an infra repo that pivot run made to
 the releases this pivot pins: by default all of them, or the ones named
 (argo-cd, cert-manager, cloudnative-pg, valkey-operator, forge-operator,
-forgejo).
+forgejo, webhook).
 
 For each component whose chart differs from the one the repo pins, it pulls
 the new chart and checks it, as pivot run does, renders it with the repo's
@@ -59,6 +59,14 @@ only if it's the official codeberg.org/forgejo/forgejo image at an older
 release, rootless or not, and the repo already pins this pivot's
 forge-operator. It never changes a Gitea Forge, which has no image, or a
 mirror's or another registry's image.
+
+webhook is the Forge's spec.webhookHosts. pivot upgrade adds argocd-server's
+in-cluster host to it, in place of the [webhook] ALLOWED_HOST_LIST pivot used
+to set in spec.config, which Gitea 28 ignores, so the forge's webhooks reach
+Argo CD again. forge-operator writes the list in the form each forge release
+reads. It's a commit of its own, and waits, as forgejo does, until the repo
+pins this pivot's forge-operator: an older one drops spec.webhookHosts. An
+ALLOWED_HOST_LIST that isn't the one pivot set is left, and reported.
 
 --dry-run only reports what would change: it doesn't push or commit, and
 renders for Kubernetes ` + kubernetes.DryRunKubeVersion + ` without asking the cluster.`,
@@ -167,11 +175,11 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 		byPath[e.Path] = e
 	}
 
-	plan, forge, err := planAll(ctx, log, out, repo, o, byPath, readme)
+	plan, forge, hook, err := planAll(ctx, log, out, repo, o, byPath, readme)
 	if err != nil {
 		return err
 	}
-	if len(plan) == 0 && forge == nil {
+	if len(plan) == 0 && forge == nil && hook == nil {
 		printf(out, "Nothing to upgrade.\n")
 		return nil
 	}
@@ -183,6 +191,9 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 	if forge != nil {
 		printf(out, "%s\n", forge.describe())
 	}
+	if hook != nil {
+		printf(out, "%s\n", hook.describe())
+	}
 	if o.dryRun {
 		printf(out, "Dry run: nothing pushed or committed.\n")
 		return nil
@@ -193,7 +204,7 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 			return err
 		}
 	}
-	if err := commitUpgrades(repo, o.branch, plan, forge); err != nil {
+	if err := commitUpgrades(repo, o.branch, plan, forge, hook); err != nil {
 		return err
 	}
 	printf(out, `
@@ -213,6 +224,10 @@ makes, not these.
 	if forge != nil {
 		printf(out, "\nOnce Argo CD syncs %s, forge-operator upgrades Forgejo; the Forge's ImageApplied "+
 			"condition says if it holds the old release.\n", path.Dir(forge.file))
+	}
+	if hook != nil {
+		printf(out, "\nOnce Argo CD syncs %s, forge-operator rewrites the forge's webhook allow list, which rolls its pod.\n",
+			path.Dir(hook.file))
 	}
 	return nil
 }
@@ -281,16 +296,18 @@ func checkPlan(ctx context.Context, log *zap.SugaredLogger, out io.Writer, repo 
 
 // planAll pulls the charts of the components o names, or of all of them,
 // and returns the ones whose chart pivot upgrade changes and, unless
-// components are named and forgejo isn't, the move of the Forge's image.
+// components are named and forgejo isn't, the move of the Forge's image,
+// and unless they're named and webhook isn't, the move of its webhook
+// allow list.
 func planAll(ctx context.Context, log *zap.SugaredLogger, out io.Writer, repo *git.Spool, o upgradeOptions,
-	byPath map[string]git.ChartElement, readme []byte) ([]*plannedUpgrade, *forgeUpgrade, error) {
-	chartNames, upgradeForge := splitForgejo(o.components)
+	byPath map[string]git.ChartElement, readme []byte) ([]*plannedUpgrade, *forgeUpgrade, *webhookUpgrade, error) {
+	chartNames, upgradeForge, upgradeWebhook := splitForgejo(o.components)
 	var wanted []string
 	var err error
 	// Only forgejo named: no charts.
 	if len(chartNames) > 0 || len(o.components) == 0 {
 		if wanted, err = selectComponents(chartNames); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	pins := map[string]chart.Pin{}
@@ -301,10 +318,11 @@ func planAll(ctx context.Context, log *zap.SugaredLogger, out io.Writer, repo *g
 		}
 		pins[name] = chart.DefaultPins[name]
 	}
-	// The Forge's image moves only once forge-operator's chart is this
-	// pivot's, so pull that to compare, even if it isn't upgraded.
+	// The Forge's image and webhook allow list move only once
+	// forge-operator's chart is this pivot's, so pull that to compare, even
+	// if it isn't upgraded.
 	operatorPin := chart.ForgeOperator
-	if _, ok := pins[operatorPin]; !ok && upgradeForge {
+	if _, ok := pins[operatorPin]; !ok && (upgradeForge || upgradeWebhook) {
 		if _, ok := byPath[chart.Releases[operatorPin].Name]; ok {
 			pins[operatorPin] = chart.DefaultPins[operatorPin]
 		}
@@ -313,7 +331,7 @@ func planAll(ctx context.Context, log *zap.SugaredLogger, out io.Writer, repo *g
 	charts, err := pullPins(pullCtx, log, pins)
 	cancel()
 	if err != nil {
-		return nil, nil, fmt.Errorf("pulling the charts: %w", err)
+		return nil, nil, nil, fmt.Errorf("pulling the charts: %w", err)
 	}
 
 	named := map[string]bool{}
@@ -328,19 +346,28 @@ func planAll(ctx context.Context, log *zap.SugaredLogger, out io.Writer, repo *g
 	}
 	plan, err := planUpgrades(out, selected, byPath, readme, named)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	if !upgradeForge && !upgradeWebhook {
+		return plan, nil, nil, nil
+	}
+	current, err := operatorCurrent(charts, byPath)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	var forge *forgeUpgrade
 	if upgradeForge {
-		current, err := operatorCurrent(charts, byPath)
-		if err != nil {
-			return nil, nil, err
-		}
 		if forge, err = planForgeUpgrade(out, repo, current, len(o.components) > 0); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return plan, forge, nil
+	var hook *webhookUpgrade
+	if upgradeWebhook {
+		if hook, err = planWebhookUpgrade(out, repo, current, len(o.components) > 0); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	return plan, forge, hook, nil
 }
 
 // readyToUpgrade returns an error unless repo can take an upgrade: it has
@@ -651,16 +678,23 @@ func upgradePassword(k8s *kubernetes.K8s, passwordFile, user string) (string, er
 
 // commitUpgrades commits each upgrade to a new branch: its digest, what the
 // AppProject must allow for it, and its version in the README; then forge,
-// the Forge's new image, if there is one. It checks main out again when
-// it's done, or fails; if it fails, it deletes the branch too, so a run
-// that fixes the cause can make it again.
-func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade, forge *forgeUpgrade) error {
+// the Forge's new image, if there is one, and its webhook allow list, if
+// that moves. It checks main out again when it's done, or fails; if it
+// fails, it deletes the branch too, so a run that fixes the cause can make
+// it again.
+func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade,
+	forge *forgeUpgrade, hook *webhookUpgrade) error {
 	return onBranch(repo, branch, func() error {
 		if err := commitPlan(repo, plan); err != nil {
 			return err
 		}
 		if forge != nil {
-			return forge.commit(repo)
+			if err := forge.commit(repo); err != nil {
+				return err
+			}
+		}
+		if hook != nil {
+			return hook.commit(repo)
 		}
 		return nil
 	})

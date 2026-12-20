@@ -254,7 +254,7 @@ func TestCommitUpgradesForgeLast(t *testing.T) {
 		chart:  &chart.Chart{Name: chart.ArgoCD, Version: "2.0.0"},
 		digest: "sha256:00000000000000000000000000000000000000000000000000000000000000aa", tag: "v3.7.0",
 	}}
-	if err := commitUpgrades(repo, "pivot-upgrade", plan, f); err != nil {
+	if err := commitUpgrades(repo, "pivot-upgrade", plan, f, nil); err != nil {
 		t.Fatal(err)
 	}
 	ref, err := repo.Repo.Reference(plumbing.NewBranchReferenceName("pivot-upgrade"), true)
@@ -297,18 +297,19 @@ func TestSetForgeImageOnlyTheForge(t *testing.T) {
 
 func TestSplitForgejo(t *testing.T) {
 	for _, tc := range []struct {
-		in     []string
-		charts []string
-		forge  bool
+		in             []string
+		charts         []string
+		forge, webhook bool
 	}{
-		{nil, nil, true},
-		{[]string{forgejoComponent}, nil, true},
-		{[]string{chart.CertManager, forgejoComponent}, []string{chart.CertManager}, true},
-		{[]string{chart.CertManager}, []string{chart.CertManager}, false},
+		{nil, nil, true, true},
+		{[]string{forgejoComponent}, nil, true, false},
+		{[]string{webhookComponent}, nil, false, true},
+		{[]string{chart.CertManager, forgejoComponent}, []string{chart.CertManager}, true, false},
+		{[]string{chart.CertManager}, []string{chart.CertManager}, false, false},
 	} {
-		charts, forge := splitForgejo(tc.in)
-		if strings.Join(charts, ",") != strings.Join(tc.charts, ",") || forge != tc.forge {
-			t.Errorf("splitForgejo(%v) = %v, %v", tc.in, charts, forge)
+		charts, forge, webhook := splitForgejo(tc.in)
+		if strings.Join(charts, ",") != strings.Join(tc.charts, ",") || forge != tc.forge || webhook != tc.webhook {
+			t.Errorf("splitForgejo(%v) = %v, %v, %v", tc.in, charts, forge, webhook)
 		}
 	}
 }

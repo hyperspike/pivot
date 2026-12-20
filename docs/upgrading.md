@@ -4,6 +4,7 @@
 
 - [Upgrading a component](#upgrading-a-component): a newer Argo CD, cert-manager or operator ([#229](https://github.com/hyperspike/pivot/issues/229))
 - [Upgrading Forgejo](#upgrading-forgejo): the release the `Forge` runs
+- [The forge's webhook allow list](#the-forges-webhook-allow-list): before Gitea 28 refuses the webhook to Argo CD
 - [From gitea-operator to forge-operator](#from-gitea-operator-to-forge-operator) ([#214](https://github.com/hyperspike/pivot/issues/214))
 - [Adding ArgoCD SSO through Gitea](#adding-argocd-sso-through-gitea) ([#213](https://github.com/hyperspike/pivot/issues/213))
 - [From Zalando postgres-operator to CloudNativePG](#from-zalando-postgres-operator-to-cloudnativepg) ([#249](https://github.com/hyperspike/pivot/issues/249))
@@ -128,6 +129,21 @@ It leaves everything else alone and says why: a Gitea `Forge`, which has no `spe
 The change is one line, `spec.image` of the `Forge` in `forgejo/forgejo.yaml`, or `gitea/gitea.yaml` for a cluster bootstrapped with `--forge gitea` or by pivot v0.6.0 and earlier. It's in a commit of its own, after the components'. It needs no cluster, since there's no chart to push. Once it's merged, forge-operator upgrades Forgejo. If the change is an upgrade path Forgejo doesn't support, or is waiting for its pre-upgrade backup, the pod keeps the old release, and the `Forge`'s `ImageApplied` condition says why. Check it after the sync.
 
 To move an image `pivot upgrade` leaves alone, such as a mirror's, change `spec.image` yourself, through a pull request.
+
+### The forge's webhook allow list
+
+pivot used to let the forge's webhook reach Argo CD with `[webhook] ALLOWED_HOST_LIST: external,argocd-server.argocd.svc` in the `Forge`'s `spec.config`. Gitea 28 ignores `external`, and admits a private address, such as argocd-server's, only by its IP in `[security] ALLOWED_HOST_LIST`. So once a Gitea `Forge` runs Gitea 28, its webhook to Argo CD is refused, and Argo CD only applies a merge at its next poll, about 3 minutes later. A Gitea `Forge` has no `spec.image`, so it moves to Gitea 28 with forge-operator v0.10.0 and later, which default to 28.5.0. Forgejo isn't affected yet.
+
+forge-operator v0.10.1 adds `spec.webhookHosts`, which it writes in the form each forge release reads, and `pivot run` sets it. `pivot upgrade` moves an older `Forge` to it, as the component `webhook`: it adds `argocd-server.argocd.svc` to `spec.webhookHosts`, and removes pivot's `[webhook] ALLOWED_HOST_LIST`, in a commit of its own, after the image's. As for the image, it waits until the repo pins this pivot's forge-operator, since an older one's CRD drops the field: merge the forge-operator upgrade, wait for it to sync, then run `pivot upgrade` again. Once the change syncs, forge-operator rewrites the forge's config, which rolls its pod.
+
+```text
+$ pivot upgrade webhook --dry-run
+webhook: argocd-server.argocd.svc to spec.webhookHosts of the Forge in gitea/gitea.yaml, in place of spec.config's [webhook] ALLOWED_HOST_LIST, which Gitea 28 ignores
+```
+
+An `ALLOWED_HOST_LIST` that isn't the one pivot set, for example because you added hosts, is left as it is, and reported. Move those hosts to `spec.webhookHosts` yourself. Since forge-operator writes an `ALLOWED_HOST_LIST` of your own in `spec.config` over the one it makes, remove yours once its hosts are moved.
+
+To check deliveries after the sync, open the `infra` repo's **Settings → Webhooks** in the forge.
 
 ### Repos with vendored manifests
 

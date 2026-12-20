@@ -1,6 +1,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -350,5 +351,70 @@ func TestSetImage(t *testing.T) {
 			!strings.Contains(err.Error(), "forgejo/forgejo.yaml") {
 			t.Errorf("SetImage(%q): %v, want an error naming the file", in, err)
 		}
+	}
+}
+
+func TestMoveWebhookHost(t *testing.T) {
+	const legacy, host = "external,argocd-server.argocd.svc", "argocd-server.argocd.svc"
+	const head = "# the forge\n---\napiVersion: hyperspike.io/v1\nkind: Forge\nmetadata:\n  name: gitea\nspec:\n"
+	const user = "---\napiVersion: hyperspike.io/v1\nkind: User\nmetadata:\n  name: pivot\n"
+	for name, tc := range map[string]struct {
+		spec, want string
+		move       WebhookMove
+	}{
+		"pivot's section": {
+			spec: "  config:\n  - section: repository.signing\n    settings:\n      MERGES: always\n" +
+				"  - section: webhook\n    settings:\n      ALLOWED_HOST_LIST: " + legacy + "\n  tls: true\n",
+			want: "  config:\n  - section: repository.signing\n    settings:\n      MERGES: always\n  tls: true\n" +
+				"  webhookHosts:\n  - " + host + "\n",
+			move: WebhookMove{Changed: true, Removed: true},
+		},
+		"the only section": {
+			spec: "  config:\n  - section: webhook\n    settings:\n      ALLOWED_HOST_LIST: " + legacy + "\n  tls: true\n",
+			want: "  tls: true\n  webhookHosts:\n  - " + host + "\n",
+			move: WebhookMove{Changed: true, Removed: true},
+		},
+		"other webhook settings": {
+			spec: "  config:\n  - section: webhook\n    settings:\n      ALLOWED_HOST_LIST: " + legacy +
+				"\n      DELIVER_TIMEOUT: \"10\"\n",
+			want: "  config:\n  - section: webhook\n    settings:\n      DELIVER_TIMEOUT: \"10\"\n" +
+				"  webhookHosts:\n  - " + host + "\n",
+			move: WebhookMove{Changed: true, Removed: true},
+		},
+		"edited": {
+			spec: "  config:\n  - section: webhook\n    settings:\n      ALLOWED_HOST_LIST: " + legacy + ",hooks.internal\n",
+			want: "  config:\n  - section: webhook\n    settings:\n      ALLOWED_HOST_LIST: " + legacy + ",hooks.internal\n" +
+				"  webhookHosts:\n  - " + host + "\n",
+			move: WebhookMove{Changed: true, Kept: legacy + ",hooks.internal"},
+		},
+		"other hosts": {
+			spec: "  webhookHosts:\n  - hooks.internal\n",
+			want: "  webhookHosts:\n  - hooks.internal\n  - " + host + "\n",
+			move: WebhookMove{Changed: true},
+		},
+		"up to date": {
+			spec: "  tls: true\n  webhookHosts:\n  - " + host + "\n",
+			want: "  tls: true\n  webhookHosts:\n  - " + host + "\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, move, err := MoveWebhookHost([]byte(head+tc.spec+user), "gitea/gitea.yaml", legacy, host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if move != tc.move {
+				t.Errorf("move = %+v, want %+v", move, tc.move)
+			}
+			if string(out) != head+tc.want+user {
+				t.Errorf("got\n%s\nwant\n%s", out, head+tc.want+user)
+			}
+			again, move, err := MoveWebhookHost(out, "gitea/gitea.yaml", legacy, host)
+			if err != nil || move.Changed || !bytes.Equal(again, out) {
+				t.Errorf("a second run changed it: %+v, %v", move, err)
+			}
+		})
+	}
+	if _, _, err := MoveWebhookHost([]byte(user), "gitea/gitea.yaml", legacy, host); err == nil {
+		t.Error("no error for a file without a Forge")
 	}
 }

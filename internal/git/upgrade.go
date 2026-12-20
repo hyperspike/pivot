@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -329,40 +330,157 @@ func (a Allowed) Empty() bool { return len(a.Kinds) == 0 && len(a.Namespaces) ==
 // and what it added. Only the AppProject's document is rewritten, and only
 // if something is added.
 func AllowInProject(initYAML []byte, project string, want Allowed) ([]byte, Allowed, error) {
-	for _, span := range docSpans(initYAML) {
-		doc := initYAML[span[0]:span[1]]
+	var added Allowed
+	out, found, err := editDoc(initYAML, func(rn *kyaml.RNode) bool {
+		return rn.GetKind() == "AppProject" && rn.GetName() == project
+	}, func(rn *kyaml.RNode) (bool, error) {
+		var err error
+		if added, err = allow(rn, want); err != nil {
+			return false, fmt.Errorf("the %s AppProject: %w", project, err)
+		}
+		return !added.Empty(), nil
+	})
+	if err != nil {
+		return nil, Allowed{}, fmt.Errorf("%s: %w", InitFile, err)
+	}
+	if !found {
+		return nil, Allowed{}, fmt.Errorf("%s: no %s AppProject", InitFile, project)
+	}
+	return out, added, nil
+}
+
+// editDoc runs edit on the first document of b, a multi-document YAML
+// file, that match matches, and rewrites that document if edit reports a
+// change. Only that document changes: the rest of the file, separators and
+// blank lines included, stays byte for byte. found says whether a document
+// matched.
+func editDoc(b []byte, match func(*kyaml.RNode) bool, edit func(*kyaml.RNode) (bool, error)) (out []byte, found bool, err error) {
+	for _, span := range docSpans(b) {
+		doc := b[span[0]:span[1]]
 		if onlyComments(doc) {
 			continue
 		}
 		rn, err := kyaml.Parse(string(doc))
 		if err != nil {
-			return nil, Allowed{}, fmt.Errorf("%s: %w", InitFile, err)
+			return nil, false, err
 		}
-		if rn.GetKind() != "AppProject" || rn.GetName() != project {
+		if !match(rn) {
 			continue
 		}
-		added, err := allow(rn, want)
+		changed, err := edit(rn)
 		if err != nil {
-			return nil, Allowed{}, fmt.Errorf("%s: the %s AppProject: %w", InitFile, project, err)
+			return nil, true, err
 		}
-		if added.Empty() {
-			return initYAML, added, nil
+		if !changed {
+			return b, true, nil
 		}
 		text, err := rn.String()
 		if err != nil {
-			return nil, Allowed{}, err
+			return nil, true, err
 		}
-		// Only this document changes: the rest of the file, separators
-		// and blank lines included, stays byte for byte.
 		lead := len(doc) - len(bytes.TrimLeft(doc, "\n"))
 		trail := len(doc) - len(bytes.TrimRight(doc, " \t\r\n"))
-		var out bytes.Buffer
-		out.Write(initYAML[:span[0]+lead])
-		out.WriteString(strings.TrimRight(text, "\n"))
-		out.Write(initYAML[span[1]-trail:])
-		return out.Bytes(), added, nil
+		var buf bytes.Buffer
+		buf.Write(b[:span[0]+lead])
+		buf.WriteString(strings.TrimRight(text, "\n"))
+		buf.Write(b[span[1]-trail:])
+		return buf.Bytes(), true, nil
 	}
-	return nil, Allowed{}, fmt.Errorf("%s: no %s AppProject", InitFile, project)
+	return b, false, nil
+}
+
+// WebhookMove is what MoveWebhookHost found in a Forge.
+type WebhookMove struct {
+	// Changed says the file changed: the host was added to
+	// spec.webhookHosts, or pivot's [webhook] ALLOWED_HOST_LIST removed.
+	Changed bool
+	// Removed says pivot's [webhook] ALLOWED_HOST_LIST was removed.
+	Removed bool
+	// Kept is a [webhook] ALLOWED_HOST_LIST that isn't pivot's, left as
+	// it is: Gitea 28 ignores it, and it replaces the list forge-operator
+	// writes for the other forges.
+	Kept string
+}
+
+// MoveWebhookHost moves the Forge in data, file in the repo, from the
+// [webhook] ALLOWED_HOST_LIST pivot used to set, legacy, in spec.config,
+// to host in spec.webhookHosts, which forge-operator writes in the form
+// each forge release reads. A [webhook] ALLOWED_HOST_LIST other than
+// legacy is kept, and reported; host is added either way.
+func MoveWebhookHost(data []byte, file, legacy, host string) ([]byte, WebhookMove, error) {
+	var move WebhookMove
+	out, found, err := editDoc(data, func(rn *kyaml.RNode) bool {
+		return rn.GetKind() == "Forge"
+	}, func(rn *kyaml.RNode) (bool, error) {
+		var err error
+		move, err = moveWebhookHost(rn, legacy, host)
+		return move.Changed, err
+	})
+	if err != nil {
+		return nil, WebhookMove{}, fmt.Errorf("%s: %w", file, err)
+	}
+	if !found {
+		return nil, WebhookMove{}, fmt.Errorf("%s: no Forge", file)
+	}
+	return out, move, nil
+}
+
+func moveWebhookHost(rn *kyaml.RNode, legacy, host string) (WebhookMove, error) {
+	var move WebhookMove
+	spec := rn.Field("spec")
+	if spec == nil || spec.Value == nil {
+		return move, errors.New("the Forge has no spec")
+	}
+	if config := spec.Value.Field("config"); config != nil && config.Value != nil {
+		sections, err := config.Value.Elements()
+		if err != nil {
+			return move, fmt.Errorf("spec.config: %w", err)
+		}
+		var keep []*kyaml.Node
+		for _, section := range sections {
+			settings := section.Field("settings")
+			if field(section, "section") != "webhook" || settings == nil || settings.Value == nil {
+				keep = append(keep, section.YNode())
+				continue
+			}
+			switch list := field(settings.Value, "ALLOWED_HOST_LIST"); list {
+			case "":
+			case legacy:
+				if _, err := settings.Value.Pipe(kyaml.Clear("ALLOWED_HOST_LIST")); err != nil {
+					return move, err
+				}
+				move.Removed, move.Changed = true, true
+			default:
+				move.Kept = list
+			}
+			if len(settings.Value.YNode().Content) == 0 {
+				continue
+			}
+			keep = append(keep, section.YNode())
+		}
+		if len(keep) == 0 {
+			if _, err := spec.Value.Pipe(kyaml.Clear("config")); err != nil {
+				return move, err
+			}
+		} else {
+			config.Value.YNode().Content = keep
+		}
+	}
+	hosts, err := spec.Value.Pipe(kyaml.LookupCreate(kyaml.SequenceNode, "webhookHosts"))
+	if err != nil {
+		return move, fmt.Errorf("spec.webhookHosts: %w", err)
+	}
+	var have []string
+	for _, n := range hosts.YNode().Content {
+		have = append(have, n.Value)
+	}
+	if !slices.Contains(have, host) {
+		if err := hosts.PipeE(kyaml.Append(kyaml.NewStringRNode(host).YNode())); err != nil {
+			return move, err
+		}
+		move.Changed = true
+	}
+	return move, nil
 }
 
 // docSpans returns where each document of a multi-document YAML file is,

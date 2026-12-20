@@ -28,20 +28,23 @@ type forgeUpgrade struct {
 	to   string
 }
 
-// splitForgejo takes forgejoComponent out of the components named on the
-// command line, and reports whether the Forge's image is to be upgraded:
-// when it's named, or nothing is.
-func splitForgejo(names []string) ([]string, bool) {
-	var charts []string
-	forge := len(names) == 0
+// splitForgejo takes forgejoComponent and webhookComponent out of the
+// components named on the command line, and reports whether the Forge's
+// image and its webhook allow list are to be upgraded: each when it's
+// named, or nothing is.
+func splitForgejo(names []string) (charts []string, image, webhook bool) {
+	image, webhook = len(names) == 0, len(names) == 0
 	for _, n := range names {
-		if n == forgejoComponent {
-			forge = true
-			continue
+		switch n {
+		case forgejoComponent:
+			image = true
+		case webhookComponent:
+			webhook = true
+		default:
+			charts = append(charts, n)
 		}
-		charts = append(charts, n)
 	}
-	return charts, forge
+	return charts, image, webhook
 }
 
 // planForgeUpgrade returns the move of the Forge's image to this pivot's
