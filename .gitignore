@@ -6,3 +6,4 @@ postgres-operator/
 .ingress.yaml
 blank.yaml
 cilium/
+.Corefile

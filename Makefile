@@ -61,10 +61,14 @@ e2e: pivot
 .PHONY: minikube minikube-destroy tunnel registry-proxy
 # minikube starts a 3-node minikube cluster, profile north, for development:
 # kvm2 with Cilium on Linux, the registry and ingress addons, and every PVC
-# writable by rootless pods. It doesn't install anything pivot run does.
+# writable by rootless pods, and --remote and --argocd-host (REMOTE=,
+# ARGOCD_HOST=) resolving to the ingress in CoreDNS. It doesn't install
+# anything pivot run does.
 minikube: ## Spool up a local minikube cluster for development
 	$QK8S_VERSION=$(K8S_VERSION) \
 	  CILIUM_VERSION=$(CILIUM_VERSION) \
+	  $(if $(filter command line environment,$(origin REMOTE)),REMOTE=$(REMOTE)) \
+	  $(if $(filter command line environment,$(origin ARGOCD_HOST)),ARGOCD_HOST=$(ARGOCD_HOST)) \
 		hack/minikube.sh
 
 minikube-destroy: ## Destroy the local minikube cluster
@@ -78,7 +82,7 @@ registry-proxy: ## Turn on a port to push locally built images into the cluster
 
 .PHONY: clean real-clean
 clean:
-	$Qrm -rf pivot pivot-* infra postgres-operator blank.yaml .cni-north.yaml .ingress.yaml .coredns.yaml cilium
+	$Qrm -rf pivot pivot-* infra postgres-operator blank.yaml .cni-north.yaml .ingress.yaml .coredns.yaml .Corefile cilium
 
 real-clean: clean
 	$Qgo clean -cache -testcache -modcache

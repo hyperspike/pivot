@@ -120,6 +120,32 @@ addons() {
 
 }
 
+# pivot needs --remote and --argocd-host to resolve from inside the cluster
+# (argocd-server discovers the forge's OIDC provider there, and repo-server
+# pulls infra from it), so point both at the ingress controller in CoreDNS,
+# as hack/e2e/e2e.sh does. REMOTE= ARGOCD_HOST= (empty) skips it.
+dns() {
+	remote=${REMOTE-git.local.net}
+	argocd=${ARGOCD_HOST-argocd.local.net}
+	if [ -z "$remote" ] && [ -z "$argocd" ]; then
+		return
+	fi
+	svc=ingress-nginx-controller.ingress-nginx.svc.cluster.$1
+	kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' |
+		awk -v r="$remote" -v a="$argocd" -v svc="$svc" '
+			/^ *rewrite name exact / { next }
+			/^ *kubernetes / && !done {
+				if (r != "") print "    rewrite name exact " r " " svc
+				if (a != "") print "    rewrite name exact " a " " svc
+				done = 1
+			}
+			{ print }' > .Corefile
+	kubectl create configmap coredns -n kube-system --from-file=Corefile=.Corefile \
+		--dry-run=client -o yaml | kubectl apply -f -
+	kubectl rollout restart -n kube-system deploy/coredns
+	kubectl rollout status -n kube-system deploy/coredns --timeout=120s
+}
+
 OS=$(uname)
 
 if [ "$OS" = "Darwin" ]; then
@@ -132,3 +158,4 @@ else
 fi
 
 addons
+dns north
