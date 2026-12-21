@@ -13,6 +13,12 @@ endif
 SRC = $(shell find . -name "*.go")
 IMAGE ?= pivot
 
+MINIKUBE := $(shell which minikube)
+KUBECTL := $(shell which kubectl)
+# make minikube's cluster, as in forge-operator's hack/minikube.sh.
+K8S_VERSION ?= 1.37.3
+CILIUM_VERSION ?= 1.20.5
+
 build: pivot
 
 pivot: $(SRC)
@@ -52,9 +58,31 @@ test:
 e2e: pivot
 	$QPIVOT=./pivot hack/e2e/e2e.sh
 
+.PHONY: minikube minikube-destroy tunnel registry-proxy
+# minikube starts a 3-node minikube cluster, profile north, for development:
+# kvm2 with Cilium on Linux, the registry and ingress addons, and every PVC
+# writable by rootless pods, and --remote and --argocd-host (REMOTE=,
+# ARGOCD_HOST=) resolving to the ingress in CoreDNS. It doesn't install
+# anything pivot run does.
+minikube: ## Spool up a local minikube cluster for development
+	$QK8S_VERSION=$(K8S_VERSION) \
+	  CILIUM_VERSION=$(CILIUM_VERSION) \
+	  $(if $(filter command line environment,$(origin REMOTE)),REMOTE=$(REMOTE)) \
+	  $(if $(filter command line environment,$(origin ARGOCD_HOST)),ARGOCD_HOST=$(ARGOCD_HOST)) \
+		hack/minikube.sh
+
+minikube-destroy: ## Destroy the local minikube cluster
+	$Q$(MINIKUBE) delete -p north
+
+tunnel: ## Turn on minikube's tunnel, to reach the ingress
+	$Q$(MINIKUBE) tunnel -p north
+
+registry-proxy: ## Turn on a port to push locally built images into the cluster
+	$Q$(KUBECTL) port-forward --namespace kube-system service/registry 5000:80
+
 .PHONY: clean real-clean
 clean:
-	$Qrm -rf pivot pivot-* infra postgres-operator
+	$Qrm -rf pivot pivot-* infra postgres-operator blank.yaml .cni-north.yaml .ingress.yaml .coredns.yaml .Corefile cilium
 
 real-clean: clean
 	$Qgo clean -cache -testcache -modcache
