@@ -378,6 +378,13 @@ func planAll(ctx context.Context, log *zap.SugaredLogger, out io.Writer, repo *g
 // unless it's a dry run, has no branch o.branch yet. It runs before
 // anything is pulled or pushed, so a refusal costs nothing.
 func readyToUpgrade(repo *git.Spool, o upgradeOptions) error {
+	return readyToBranch(repo, o.dir, o.branch, o.dryRun)
+}
+
+// readyToBranch returns an error unless repo, at dir, is clean and on a
+// main that has what the forge's has, and branch can be made, unless
+// dryRun, which makes none.
+func readyToBranch(repo *git.Spool, dir, branch string, dryRun bool) error {
 	if err := repo.Clean(); err != nil {
 		return fmt.Errorf("%w; commit or stash them first", err)
 	}
@@ -386,12 +393,12 @@ func readyToUpgrade(repo *git.Spool, o upgradeOptions) error {
 	case errors.Is(err, git.ErrNotOnMain):
 		return fmt.Errorf("%w; check out main first, then pull it from the forge", err)
 	case errors.Is(err, git.ErrBehind):
-		return fmt.Errorf("%w; pull it first, with pivot proxy running: git -C %s pull local main", err, o.dir)
+		return fmt.Errorf("%w; pull it first, with pivot proxy running: git -C %s pull local main", err, dir)
 	case err != nil:
 		return err
 	}
-	if !o.dryRun {
-		if err := repo.CanBranch(o.branch); err != nil {
+	if !dryRun {
+		if err := repo.CanBranch(branch); err != nil {
 			return branchError(err)
 		}
 	}

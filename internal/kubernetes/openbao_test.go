@@ -177,3 +177,50 @@ func TestCreateOpenBaoCA(t *testing.T) {
 		t.Error("ClusterIssuer wasn't recorded for the AppProject")
 	}
 }
+
+// An app's SecretStore signs in as the namespace's eso-reader, with the
+// role whose policy keeps it to secret/<namespace>/*, and checks OpenBao's
+// certificate with the TLS Secret vault-operator copies to the namespace.
+func TestAppSecretsYAML(t *testing.T) {
+	b, err := AppSecretsYAML("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var objs []*unstructured.Unstructured
+	for _, d := range strings.Split(string(b), "---\n") {
+		if strings.TrimSpace(d) == "" {
+			continue
+		}
+		o := &unstructured.Unstructured{}
+		if err := yaml.Unmarshal([]byte(d), &o.Object); err != nil {
+			t.Fatal(err)
+		}
+		objs = append(objs, o)
+	}
+	if sa := byKind(t, objs, "ServiceAccount"); sa.GetName() != ESOReader || sa.GetNamespace() != "shop" {
+		t.Errorf("ServiceAccount %s/%s", sa.GetNamespace(), sa.GetName())
+	}
+	store := byKind(t, objs, "SecretStore")
+	if store.GetNamespace() != "shop" {
+		t.Errorf("SecretStore in %s", store.GetNamespace())
+	}
+	vault := store.Object[SPEC].(map[string]interface{})["provider"].(map[string]interface{})["vault"].(map[string]interface{})
+	for path, want := range map[string]string{
+		"server":                                 OpenBaoAddr,
+		"path":                                   "secret",
+		"version":                                "v2",
+		"auth.kubernetes.role":                   esoRole,
+		"auth.kubernetes.serviceAccountRef.name": ESOReader,
+		"caProvider.name":                        openBaoTLS,
+		"caProvider.key":                         "ca.crt",
+		"caProvider.type":                        kindSecret,
+	} {
+		got, _, _ := unstructured.NestedString(vault, strings.Split(path, ".")...)
+		if got != want {
+			t.Errorf("vault.%s = %q, want %q", path, got, want)
+		}
+	}
+	if _, ok, _ := unstructured.NestedFieldNoCopy(vault, "caProvider", NAMESPACE); ok {
+		t.Error("a namespace's SecretStore can't name caProvider's namespace")
+	}
+}

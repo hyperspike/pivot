@@ -93,7 +93,35 @@ Repos bootstrapped before self-heal was turned on don't have it. To add it, set 
 
 ## Adding an app
 
-The `init` ApplicationSet, which syncs directories of plain manifests, uses a **list** of directories, not a scan of the repo ([#233](https://github.com/hyperspike/pivot/issues/233)). A new top-level directory does nothing until you add it to that list. The `pivot` AppProject also only allows the namespaces and cluster-scoped kinds that `pivot run` applied. To add an app called `myapp`, in one pull request:
+`pivot app add` scaffolds an app in `infra/`, on a new branch ([#233](https://github.com/hyperspike/pivot/issues/233)):
+
+```bash
+pivot app add shop                        # infra/shop/, deploying to the shop namespace
+pivot app add blog --app-namespace web    # infra/blog/, deploying to web
+pivot app add shop --secrets              # with a SecretStore for OpenBao; see Secrets
+pivot app add shop --dry-run              # print the files, commit nothing
+```
+
+It commits these to the branch `app-<name>` (or `--branch`):
+
+- **`<name>/`**, with a `namespace.yaml` and a `kustomization.yaml` that sets the namespace and lists it. Add the app's manifests to the directory and list them under `resources:`.
+- **The `apps` AppProject and ApplicationSet**, added to `init/init.yaml` the first time, and an element for the app in that ApplicationSet. Each element makes an Application named after the directory, which deploys to its namespace.
+
+The `apps` AppProject is narrower than the `pivot` one the platform is in. It syncs only from the infra repo, not the charts' registries. It deploys only to the namespaces `pivot app add` added, and it allows no cluster-scoped kind but `Namespace`. So an app's directory can't deploy into `argocd` or `openbao`, or bind a ClusterRole. It copies the `pivot` AppProject's `sourceIntegrity`, so Argo CD syncs only signed commits. `pivot app add` refuses a namespace the `pivot` AppProject deploys to, Kubernetes' own namespaces, and a name that's already an Application or a directory.
+
+Like `pivot upgrade`, it starts from `main`, which must be clean and have everything the forge's `main` has, and it checks `main` out again when it's done. Commit the app's manifests to the branch, then push it and merge it through a pull request:
+
+```bash
+git -C infra switch app-shop
+# add the manifests to infra/shop/ and to its kustomization.yaml, and commit them
+pivot proxy &
+git -C infra push local app-shop
+# open a pull request at https://localhost:3000/infra/infra
+```
+
+Merge it with a merge commit or a squash, which the forge signs. Argo CD syncs `init` first, which adds the app to the `apps` ApplicationSet, and then the app.
+
+An app that needs more, such as a CRD, a ClusterRole or another source repo, is a platform component rather than an app. Add it to the `pivot` AppProject by hand:
 
 1. **Add the directory**, with a `kustomization.yaml` that sets the namespace:
 
@@ -112,12 +140,14 @@ The `init` ApplicationSet, which syncs directories of plain manifests, uses a **
    - deployment.yaml
    ```
 
-   Every Application's destination namespace is `argocd`, so set `namespace:` in the kustomization. Otherwise objects without a namespace end up in `argocd`.
+   The `init` ApplicationSet's destination namespace is `argocd`, so set `namespace:` in the kustomization. Otherwise objects without a namespace end up in `argocd`.
 
-2. **Add it to the ApplicationSet** in `init/init.yaml`:
+2. **Add it to the `init` ApplicationSet** in `init/init.yaml`:
 
    ```yaml
    kind: ApplicationSet
+   metadata:
+     name: init
    spec:
      generators:
      - list:
@@ -130,6 +160,8 @@ The `init` ApplicationSet, which syncs directories of plain manifests, uses a **
 
    ```yaml
    kind: AppProject
+   metadata:
+     name: pivot
    spec:
      destinations:
      # ...the existing destinations
@@ -137,13 +169,13 @@ The `init` ApplicationSet, which syncs directories of plain manifests, uses a **
        server: https://kubernetes.default.svc
    ```
 
-   If the app has cluster-scoped objects other than its Namespace, such as CRDs or ClusterRoles of kinds pivot didn't install, add each kind to `clusterResourceWhitelist` as well.
+   If it has cluster-scoped objects other than its Namespace, such as CRDs or ClusterRoles of kinds pivot didn't install, add each kind to `clusterResourceWhitelist` as well.
 
 Once Argo CD has synced `init/`, the ApplicationSet creates a `myapp` Application.
 
 pivot's own components are in the other ApplicationSet, `charts`, which installs each from its Helm chart in the forge's package registry, pinned by digest ([#164](https://github.com/hyperspike/pivot/issues/164)). To install an app from a chart the same way, push the chart to the registry, add an element to `charts` with its `path`, `namespace`, `chartURL` and `digest`, add `<path>/values.yaml` and a `<path>/kustomization.yaml` holding its namespace, and add the chart's `oci://` URL to the AppProject's `sourceRepos`. Argo CD pulls it as the `argocd` user, which can read the `infra` org's packages, and needs a repository Secret for the URL, like the `chart-*` ones pivot created in `argocd`. See [Upgrading a component](upgrading.md#upgrading-a-component) for pushing a chart.
 
-Everything in `pivot` shares one AppProject, so an app gets the same rights as the platform. Options under discussion in #233 include a separate, narrower AppProject for workloads, and a `pivot app add` scaffold. If you add your own AppProject, copy the `sourceIntegrity` block from the `pivot` one. Without it, Argo CD syncs that project's apps from unsigned commits.
+If you add an AppProject of your own, copy the `sourceIntegrity` block from the `pivot` one, as the `apps` one does. Without it, Argo CD syncs that project's apps from unsigned commits.
 
 For building and deploying your own images from the in-cluster forge, see [#239](https://github.com/hyperspike/pivot/issues/239) (the forge's Actions, and a sample app) and [#241](https://github.com/hyperspike/pivot/issues/241) (argocd-image-updater).
 

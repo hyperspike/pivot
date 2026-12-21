@@ -15,7 +15,7 @@ It's off by default. It can't be used with `--crucible` yet: argocd-agent's CA i
 | `cert-manager/pivot-ca.yaml` | The `pivot-ca` ClusterIssuer, which signs with OpenBao's `pki/sign/pivot` role, the `pivot-ca-issuer` ServiceAccount it signs in as, and the `pivot-ca` Certificate |
 | `external-secrets/` | ESO's chart, with ClusterSecretStores and ClusterExternalSecrets turned off |
 
-OpenBao is a single replica, on integrated (Raft) storage with a 1Gi volume, at `https://openbao.openbao:8200` in the cluster. vault-operator gives it a certificate from its own CA, `openbao-tls`, and copies that CA to `cert-manager` for the issuer to check it with.
+OpenBao is a single replica, on integrated (Raft) storage with a 1Gi volume, at `https://openbao.openbao:8200` in the cluster. vault-operator gives it a certificate from its own CA, `openbao-tls`, and copies that CA's certificate to `cert-manager` for the issuer to check it with, and to each app namespace `pivot app add --secrets` adds.
 
 bank-vaults, beside OpenBao, initializes it on its first start, keeps the five unseal keys and the root token in the `openbao-unseal-keys` Secret in `openbao`, and unseals OpenBao whenever it restarts. It then configures OpenBao from the `Vault` resource's `externalConfig`: the engines, policies and roles below. Change them there, through a pull request, like anything else in `infra`. bank-vaults applies a change without restarting OpenBao.
 
@@ -31,21 +31,15 @@ The root is an ECDSA P-256 key, valid for ten years, like the CA it replaces. Ce
 
 Each namespace's secrets are under its name, in OpenBao's KV engine at `secret/`. A namespace's `eso-reader` ServiceAccount can read `secret/<namespace>/*` and nothing else. One OpenBao role, `eso`, accepts the `eso-reader` of any namespace, and its policy keeps each to its own path.
 
-1. Write the secret to OpenBao, as an admin (see [Signing in to OpenBao](#signing-in-to-openbao)):
+1. Scaffold the app with `--secrets` (see [Adding an app](day-2.md#adding-an-app)):
 
    ```bash
-   bao kv put secret/my-app/db password="$(openssl rand -hex 24)"
+   pivot app add my-app --secrets
    ```
 
-2. Commit a ServiceAccount, a SecretStore and an ExternalSecret to the app's directory in `infra`:
+   Besides the app's directory, this commits `my-app/secrets.yaml`, with the namespace's `eso-reader` ServiceAccount and a SecretStore, `openbao`, that signs in to OpenBao as it. It also adds `my-app` to the `caNamespaces` of the `Vault` resource in `openbao/openbao.yaml`. vault-operator then copies `openbao-tls`'s `ca.crt`, and only that, to the namespace, and the store checks OpenBao's certificate with it:
 
    ```yaml
-   apiVersion: v1
-   kind: ServiceAccount
-   metadata:
-     name: eso-reader
-     namespace: my-app
-   ---
    apiVersion: external-secrets.io/v1
    kind: SecretStore
    metadata:
@@ -57,16 +51,29 @@ Each namespace's secrets are under its name, in OpenBao's KV engine at `secret/`
          server: https://openbao.openbao:8200
          path: secret
          version: v2
-         # The ca.crt of the openbao-tls Secret in cert-manager, base64
-         # encoded. A namespace's store can't read it from there.
-         caBundle: <base64 CA>
+         caProvider:
+           type: Secret
+           name: openbao-tls
+           key: ca.crt
          auth:
            kubernetes:
              mountPath: kubernetes
              role: eso
              serviceAccountRef:
                name: eso-reader
-   ---
+   ```
+
+   For an app you added by hand, commit the same: the ServiceAccount, the SecretStore, and the namespace in `caNamespaces`.
+
+2. Write the secret to OpenBao, as an admin (see [Signing in to OpenBao](#signing-in-to-openbao)):
+
+   ```bash
+   bao kv put secret/my-app/db password="$(openssl rand -hex 24)"
+   ```
+
+3. Commit an ExternalSecret to the app's directory, and list it in its `kustomization.yaml`:
+
+   ```yaml
    apiVersion: external-secrets.io/v1
    kind: ExternalSecret
    metadata:
@@ -86,19 +93,13 @@ Each namespace's secrets are under its name, in OpenBao's KV engine at `secret/`
            property: password
    ```
 
-   Get the CA bundle with:
-
-   ```bash
-   kubectl -n cert-manager get secret openbao-tls -o jsonpath='{.data.ca\.crt}'
-   ```
-
 ESO creates the `db` Secret, and updates it at each `refreshInterval` after the value in OpenBao changes. An `ExternalSecret` that was made while its store was failing may not try again on its own once the store works; annotate it to sync now:
 
 ```bash
 kubectl -n my-app annotate externalsecret db force-sync=$(date +%s) --overwrite
 ```
 
-The `pivot` AppProject only allows the namespaces pivot applied to, so an app in a new namespace needs it allowed first; see [Adding an app](day-2.md#adding-an-app).
+`pivot app add` allows the app's namespace in the `apps` AppProject. An app added by hand needs its namespace allowed in an AppProject first; see [Adding an app](day-2.md#adding-an-app).
 
 ## Signing in to OpenBao
 
@@ -118,7 +119,7 @@ bao status
 | Secret | Namespace | What it protects |
 |---|---|---|
 | `openbao-unseal-keys` | openbao | The unseal keys and the root token. Anyone who can read it can unseal OpenBao, sign in as root, issue any certificate from the pivot CA, and read every app's secrets. |
-| `openbao-tls` | openbao, cert-manager | OpenBao's own certificate and its CA's key. Anyone with the key can pose as OpenBao to cert-manager and ESO. |
+| `openbao-tls` | openbao | OpenBao's own certificate and its CA's key. Anyone with the key can pose as OpenBao to cert-manager and ESO. vault-operator's copies, in `cert-manager` and each of the `Vault`'s `caNamespaces`, hold only the CA's certificate. |
 | The Raft volume | openbao | OpenBao's data, encrypted. It's useless without the unseal keys. |
 
 So the pivot CA's key can't be copied out of a Secret any more, but whoever can read Secrets in `openbao` can still use it, through OpenBao. Keep `openbao` to cluster admins. Unseal keys kept off the cluster, with cloud KMS or transit auto-unseal, would close that gap; pivot doesn't set that up yet.
