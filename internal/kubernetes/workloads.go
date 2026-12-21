@@ -159,7 +159,7 @@ func (k *K8s) CreateWorkloadGit(w WorkloadGit, user, readerPassword string, ca [
 		APIVERSION: "networking.k8s.io/v1",
 		KIND:       "Ingress",
 		METADATA: map[string]interface{}{
-			NAME: WorkloadGitIngress, NAMESPACE: k.namespace, "annotations": annotations,
+			NAME: WorkloadGitIngress, NAMESPACE: k.namespace, ANNOTATIONS: annotations,
 		},
 		SPEC: map[string]interface{}{
 			"ingressClassName": ingressClass,

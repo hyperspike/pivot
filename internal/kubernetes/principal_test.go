@@ -155,8 +155,8 @@ func TestArgoValuesAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := v["server"]; ok {
-		t.Errorf("server set without Agents: %v", v["server"])
+	if args, ok := v["server"].(map[string]interface{})["extraArgs"]; ok {
+		t.Errorf("server.extraArgs set without Agents: %v", args)
 	}
 	if v, err = (ArgoSettings{Agents: true}).Values(); err != nil {
 		t.Fatal(err)

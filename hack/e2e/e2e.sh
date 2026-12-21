@@ -167,42 +167,6 @@ log "pivot check --pre"
 log "pivot run ${flags[*]}"
 "$PIVOT" run "${flags[@]}"
 
-# pivot doesn't expose argocd-server; the SSO callback needs it at
-# https://<--argocd-host>.
-log "exposing argocd-server at $ARGOCD_HOST"
-kubectl apply -f - <<EOF
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: argocd-ingress-tls
-  namespace: $ARGOCD
-spec:
-  secretName: argocd-ingress-tls
-  dnsNames: [$ARGOCD_HOST]
-  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: pivot-ca}
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: argocd-server
-  namespace: $ARGOCD
-  annotations:
-    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
-spec:
-  ingressClassName: nginx
-  tls:
-  - hosts: [$ARGOCD_HOST]
-    secretName: argocd-ingress-tls
-  rules:
-  - host: $ARGOCD_HOST
-    http:
-      paths:
-      - path: /
-        pathType: Prefix
-        backend:
-          service: {name: argocd-server, port: {number: 443}}
-EOF
-
 log "waiting up to ${HEALTH_TIMEOUT}s for pivot check to pass"
 deadline=$((SECONDS + HEALTH_TIMEOUT))
 while :; do

@@ -17,7 +17,7 @@ import (
 )
 
 func TestArgoServerCertificate(t *testing.T) {
-	cert := ArgoServerCertificate()
+	cert := ArgoServerCertificate("argocd.example.com")
 	if cert.GetNamespace() != ARGOCD || cert.GetName() != argoServerTLS {
 		t.Errorf("certificate is %s/%s", cert.GetNamespace(), cert.GetName())
 	}
@@ -29,12 +29,15 @@ func TestArgoServerCertificate(t *testing.T) {
 		t.Errorf("issuerRef = %v, want the pivot CA, which Gitea trusts", issuer)
 	}
 	names, _, _ := unstructured.NestedStringSlice(cert.Object, SPEC, "dnsNames")
-	found := false
+	has := map[string]bool{}
 	for _, n := range names {
-		found = found || n == ArgoServerHost
+		has[n] = true
 	}
-	if !found {
+	if !has[ArgoServerHost] {
 		t.Errorf("dnsNames = %v, want %s, the webhook's host", names, ArgoServerHost)
+	}
+	if !has["argocd.example.com"] {
+		t.Errorf("dnsNames = %v, want argocd.example.com, where the Ingress serves it", names)
 	}
 	if !strings.HasPrefix(ArgoWebhookURL, "https://"+ArgoServerHost+"/") {
 		t.Errorf("ArgoWebhookURL = %s", ArgoWebhookURL)
@@ -122,7 +125,7 @@ func TestCreateArgoWebhook(t *testing.T) {
 	k := dryK8s(t)
 	k.dryRun = false
 	k.client = client
-	if err := k.CreateArgoWebhook("s3cret"); err != nil {
+	if err := k.CreateArgoWebhook("argocd.example.com", "s3cret"); err != nil {
 		t.Fatal(err)
 	}
 
