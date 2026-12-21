@@ -16,6 +16,48 @@ import (
 // fieldManager owns the fields pivot sets with server-side apply.
 const fieldManager = "pivot"
 
+// managedAnnotation marks an object pivot applied or created that would
+// otherwise carry nothing but its name: the API server doesn't track
+// metadata.name or metadata.namespace as fields, so it drops the field
+// manager entry of such an object, such as a bare Namespace or
+// ServiceAccount, and pivot uninstall couldn't tell it was pivot's.
+const managedAnnotation = "pivot.hyperspike.io/managed-by"
+
+// marked returns obj, or, if it has no fields but its kind and identity, a
+// copy of it with managedAnnotation, so pivot's field manager entry
+// survives. obj is left alone: it's also what pivot commits.
+func marked(obj *unstructured.Unstructured) *unstructured.Unstructured {
+	if !bare(obj) {
+		return obj
+	}
+	obj = obj.DeepCopy()
+	obj.SetAnnotations(map[string]string{managedAnnotation: fieldManager})
+	return obj
+}
+
+// bare reports whether obj has no fields but apiVersion, kind and its
+// metadata's name and namespace.
+func bare(obj *unstructured.Unstructured) bool {
+	for key, v := range obj.Object {
+		switch key {
+		case APIVERSION, KIND:
+		case METADATA:
+			meta, ok := v.(map[string]interface{})
+			if !ok {
+				return false
+			}
+			for mk := range meta {
+				if mk != NAME && mk != NAMESPACE {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // ApplyRelease server-side applies a rendered chart's objects a stage at a
 // time: its pre-install hooks, then its objects, then its post-install
 // hooks. Each stage is waited on until kstatus reports every object in it
@@ -114,7 +156,7 @@ func (k *K8s) apply(namespace string, obj *unstructured.Unstructured) (*applied,
 	kind, name, ns := obj.GetKind(), obj.GetName(), obj.GetNamespace()
 	k.record(obj)
 	k.log.Infow("Applying resource", NAMESPACE, ns, KIND, kind, NAME, name)
-	live, err := client.Apply(k.ctx, name, obj, metav1.ApplyOptions{FieldManager: fieldManager, Force: true})
+	live, err := client.Apply(k.ctx, name, marked(obj), metav1.ApplyOptions{FieldManager: fieldManager, Force: true})
 	if err != nil {
 		k.log.Errorw("failed to apply resource", "error", err, NAMESPACE, ns, KIND, kind, NAME, name)
 		return nil, errors.Wrapf(err, "applying %s %s/%s", kind, ns, name)

@@ -331,9 +331,12 @@ func (c classifier) component(o *unstructured.Unstructured) string {
 }
 
 // managedByPivot reports whether pivot applied or created o. pivot applies
-// as fieldManager, and its client's user agent makes that the manager of
-// what it creates too.
+// and creates as fieldManager. An object with nothing but its name has no
+// field manager entry, so pivot marks it with managedAnnotation instead.
 func managedByPivot(o *unstructured.Unstructured) bool {
+	if o.GetAnnotations()[managedAnnotation] == fieldManager {
+		return true
+	}
 	for _, f := range o.GetManagedFields() {
 		if f.Manager == fieldManager {
 			return true

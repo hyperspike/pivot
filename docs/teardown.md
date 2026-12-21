@@ -20,7 +20,7 @@ pivot uninstall             # print it, ask you to type the context's name, then
 It lists every object on the cluster and keeps the ones that are pivot's:
 
 - objects that one of pivot's Argo CD Applications tracks (its `argocd.argoproj.io/tracking-id` annotation), including what Argo CD added after `pivot run`;
-- objects `pivot run` applied or created itself, which no Application tracks yet;
+- objects `pivot run` applied or created itself, which no Application tracks yet. The API server records no field manager for an object that has nothing but a name, such as a bare Namespace or ServiceAccount, so `pivot run` gives one the annotation `pivot.hyperspike.io/managed-by: pivot`. A run from an older pivot didn't. If it failed before Argo CD took over, its bare namespaces, `openbao` among them, are left behind: delete them with `kubectl delete namespace`;
 - the CRDs forge-operator and valkey-operator install when they start (`*.hyperspike.io`), and Zalando's (`*.acid.zalan.do`) on older repos.
 
 Then it deletes them in stages, waiting until each stage's objects, and what they own, are gone before starting the next:

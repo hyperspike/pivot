@@ -15,6 +15,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
+
+	"hyperspike.io/pivot/internal/chart"
 )
 
 // res is an apiResource for tests.
@@ -550,5 +552,34 @@ func TestPlanUninstallKeepsCrucible(t *testing.T) {
 		if !strings.Contains(all, s) {
 			t.Errorf("plan doesn't delete %s:\n%s", s, all)
 		}
+	}
+}
+
+// byPivotBare is an object pivot applied or created with nothing but its name:
+// the API server keeps no field manager entry for it, only pivot's mark.
+func byPivotBare(o *unstructured.Unstructured) {
+	o.SetAnnotations(map[string]string{managedAnnotation: fieldManager})
+}
+
+// A --secrets openbao run that failed before Argo CD took over leaves
+// OpenBao's namespace, with its unseal keys, and its ServiceAccount, both
+// bare. They're pivot's by its mark; a bare namespace without it isn't.
+func TestPlanUninstallBareObjects(t *testing.T) {
+	k := dryK8s(t)
+	saRes := res("", "v1", "serviceaccounts", "ServiceAccount", true)
+	bao := chart.Releases[chart.VaultOperator]
+	objs := []listed{
+		item(nsRes, "", bao.Namespace, byPivotBare),
+		item(saRes, bao.Namespace, "openbao", byPivotBare),
+		item(secretRes, bao.Namespace, "openbao-unseal-keys", byPivot),
+		item(nsRes, "", "someone-elses"),
+		item(saRes, "someone-elses", "default"),
+	}
+	want := []string{bao.Name + ": " +
+		"Secret " + bao.Namespace + "/openbao-unseal-keys, " +
+		"ServiceAccount " + bao.Namespace + "/openbao, " +
+		"Namespace " + bao.Namespace}
+	if got := stages(k.plan(objs, nil)); !reflect.DeepEqual(got, want) {
+		t.Errorf("stages:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

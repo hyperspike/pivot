@@ -244,3 +244,34 @@ func apiStatus(s metav1.Status) metav1.Status {
 	s.TypeMeta = metav1.TypeMeta{Kind: reflect.TypeOf(s).Name(), APIVersion: "v1"}
 	return s
 }
+
+// A Namespace pivot creates with nothing but its name is created as pivot
+// and with pivot's mark, so pivot uninstall finds it.
+func TestCreateNamespaceMarked(t *testing.T) {
+	var got map[string]interface{}
+	var manager string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		manager = r.URL.Query().Get("fieldManager")
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(got)
+	}))
+	defer srv.Close()
+	client, err := dynamic.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := dryK8s(t)
+	k.dryRun = false
+	k.client = client
+	if err := k.CreateNamespace("openbao"); err != nil {
+		t.Fatal(err)
+	}
+	if manager != fieldManager {
+		t.Errorf("created as %q, want %q", manager, fieldManager)
+	}
+	if !managedByPivot(&unstructured.Unstructured{Object: got}) {
+		t.Errorf("created %v without pivot's mark", got)
+	}
+}
