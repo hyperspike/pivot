@@ -108,6 +108,8 @@ type K8s struct {
 	forge string
 	// remote is the forge's public host, --remote; see UseRemote.
 	remote string
+	// acme, if set, issues the public hosts' certificates; see UseACME.
+	acme *ACME
 	// clusterKinds and namespaces record what pivot applies, so the
 	// AppProject only allows those.
 	clusterKinds map[schema.GroupKind]struct{}
@@ -835,13 +837,14 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 				"trustCertIssuer": true,
 				"ingress": map[string]interface{}{
 					"host": domain,
-					// The Ingress's own certificate, from the pivot CA.
+					// The Ingress's own certificate, from the pivot CA,
+					// or with ACME (UseACME) from ACMEIssuer.
 					// forge-operator issues none without this, and the
 					// ingress controller then serves its default one,
 					// which Argo CD refuses at domain: as the OIDC
 					// issuer, and as the registry's token endpoint.
 					"certificate": map[string]interface{}{
-						"issuer":     CAName,
+						"issuer":     k.publicIssuer(),
 						"issuerKind": kindClusterIssuer,
 					},
 				},

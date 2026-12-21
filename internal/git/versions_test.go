@@ -26,6 +26,7 @@ func TestResolveDefaults(t *testing.T) {
 	// crucible is optional: left empty, it isn't installed.
 	want.Crucible = ""
 	want.ArgoCDAgent = ""
+	want.ExternalDNS = ""
 	if got != want {
 		t.Errorf("Resolve() = %+v, want %+v", got, want)
 	}

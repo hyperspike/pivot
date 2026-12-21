@@ -6,8 +6,8 @@
 
 - **cluster-admin rights** for the context pivot uses (`--context`, or the current one). pivot installs CRDs, ClusterIssuers, ClusterRoles and webhook configurations, and creates namespaces.
 - **A default StorageClass.** The forge and its Postgres database use PersistentVolumeClaims and don't name a class.
-- **An ingress controller.** pivot doesn't install one. The `Forge` gets an Ingress for `--remote` (default `git.local.net`), with a certificate from the pivot CA. Argo CD gets an Ingress for `--argocd-host` (default `argocd.local.net`), with the `argocd-server-tls` certificate from the pivot CA, which SSO needs. Both Ingresses use the `nginx` IngressClass and ingress-nginx's `backend-protocol` annotation.
-- **DNS that resolves from inside the cluster.** argocd-server checks SSO tokens against the forge's public address, `https://<--remote>/`, and argocd-repo-server pulls the infra repo from `https://<--remote>/infra/infra`, so that name must resolve and be reachable from pods. An `/etc/hosts` entry on your workstation isn't enough. Public certificates and external-dns are proposed in [#236](https://github.com/hyperspike/pivot/issues/236).
+- **An ingress controller.** pivot doesn't install one. The `Forge` gets an Ingress for `--remote` (default `git.local.net`), with a certificate from the pivot CA. Argo CD gets an Ingress for `--argocd-host` (default `argocd.local.net`), with the `argocd-server-tls` certificate from the pivot CA, which SSO needs. Both Ingresses use the `nginx` IngressClass and ingress-nginx's `backend-protocol` annotation. With `--acme-email`, both get publicly trusted certificates instead; see [DNS and TLS](dns-and-tls.md).
+- **DNS that resolves from inside the cluster.** argocd-server checks SSO tokens against the forge's public address, `https://<--remote>/`, and argocd-repo-server pulls the infra repo from `https://<--remote>/infra/infra`, so that name must resolve and be reachable from pods. An `/etc/hosts` entry on your workstation isn't enough. See [DNS and TLS](dns-and-tls.md#what-has-to-resolve-and-from-where); `--external-dns` publishes both names with your DNS provider.
 - **Outbound internet access** while `pivot run` runs and while the components start:
   - the registries the components' Helm charts come from: `ghcr.io` (Argo CD, CloudNativePG, valkey-operator, forge-operator) and `quay.io` (cert-manager)
   - the container registries the component images come from
@@ -25,7 +25,7 @@
 
 ## Checking first
 
-`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote`, `--argocd-host`, `--forge` and `--crucible` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
+`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote`, `--argocd-host`, `--forge`, `--crucible` and `--external-dns` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
 
 On a hub (`--crucible`), workload clusters connect to argocd-agent's principal on port 443 of a `LoadBalancer` Service, so the cluster needs a load balancer implementation, and the name in `--agent-host` a DNS record for it.
 

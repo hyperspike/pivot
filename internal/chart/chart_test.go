@@ -433,6 +433,7 @@ func TestDefaultPins(t *testing.T) {
 		"forge-operator":  v.ForgeOperator,
 		"crucible":        v.Crucible,
 		ArgoCDAgent:       v.ArgoCDAgent,
+		ExternalDNS:       v.ExternalDNS,
 	}
 	sources, err := Sources()
 	if err != nil {
@@ -454,8 +455,9 @@ func TestDefaultPins(t *testing.T) {
 		if src.Chart != name {
 			t.Errorf("%s: source is for chart %s", name, src.Chart)
 		}
-		// argocd-agent signs with cosign only; see sources.
-		if len(src.Signers) == 0 && name != ArgoCDAgent {
+		// argocd-agent and external-dns sign with cosign only; see
+		// sources.
+		if len(src.Signers) == 0 && name != ArgoCDAgent && name != ExternalDNS {
 			t.Errorf("%s: no signing key", name)
 		}
 		for _, e := range src.Signers {

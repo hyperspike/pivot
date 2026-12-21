@@ -29,6 +29,9 @@ type Versions struct {
 	// ArgoCDAgent is argocd-agent's release, for the principal. It's
 	// installed with Crucible, and is optional in the same way.
 	ArgoCDAgent string
+	// ExternalDNS is external-dns's release. It's optional, like
+	// Crucible.
+	ExternalDNS string
 }
 
 // DefaultVersions are the releases this version of pivot installs and was
@@ -42,6 +45,7 @@ var DefaultVersions = Versions{
 	ForgeOperator:  "v0.10.1",
 	Crucible:       "v0.2.0",
 	ArgoCDAgent:    "v0.11.1",
+	ExternalDNS:    "v0.24.0",
 }
 
 // component is one entry of Versions, with the GitHub repo it is released
@@ -62,6 +66,7 @@ func (v *Versions) components() []component {
 		{"forge-operator", "hyperspike/forge-operator", &v.ForgeOperator, false},
 		{"crucible", "hyperspike/crucible", &v.Crucible, true},
 		{"argocd-agent", "argoproj-labs/argocd-agent", &v.ArgoCDAgent, true},
+		{"external-dns", "kubernetes-sigs/external-dns", &v.ExternalDNS, true},
 	}
 }
 

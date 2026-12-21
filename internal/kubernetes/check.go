@@ -197,8 +197,8 @@ func (k *K8s) checkNoNamespace(ns string) Check {
 		"(see \"Re-running pivot\" in TUTORIAL.md)")
 }
 
-// Health checks what pivot run set up: the pivot CA, the Forge, Argo CD's
-// OAuthApps, the pivot AppProject and its ApplicationSets, and that every
+// Health checks what pivot run set up: the pivot CA, the Forge, the ACME
+// issuer if there is one, Argo CD's OAuthApps, the pivot AppProject and its ApplicationSets, and that every
 // Application in it is synced and healthy.
 func (k *K8s) Health() []Check {
 	out := []Check{
@@ -206,6 +206,7 @@ func (k *K8s) Health() []Check {
 		k.checkCurrent("pivot CA issuer", clusterIssuersGVR, "", CAName),
 		k.checkForge(),
 	}
+	out = append(out, k.checkACME()...)
 	for _, app := range k.ArgoOAuthApps("") {
 		out = append(out, k.checkCurrent("OAuthApp "+app.GetName(), oauthAppsGVR, ARGOCD, app.GetName()))
 	}
@@ -214,6 +215,24 @@ func (k *K8s) Health() []Check {
 	out = append(out, k.checkExists("ApplicationSet "+ChartsAppSet, appSetsGVR, ARGOCD, ChartsAppSet,
 		"repos bootstrapped before charts (#164) have none"))
 	return append(out, k.checkApplications()...)
+}
+
+// checkACME checks the ACME issuer, and argocd-server's Ingress's
+// certificate from it, if pivot run was given --acme-email: there are no
+// checks without the issuer. A certificate that isn't ready yet is usually
+// a challenge the ACME server can't complete: see its Order and Challenges.
+func (k *K8s) checkACME() []Check {
+	issuer, c, notFound := k.get("ACME issuer", clusterIssuersGVR, "", ACMEIssuer)
+	switch {
+	case notFound:
+		return nil
+	case c != nil:
+		return []Check{*c}
+	}
+	return []Check{
+		current("ACME issuer", issuer),
+		k.checkCurrent("Argo CD's Ingress certificate", certificatesGVR, ARGOCD, argoIngressTLS),
+	}
 }
 
 // get returns the object, or a Check that says why it couldn't, and

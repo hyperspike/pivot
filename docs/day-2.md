@@ -32,6 +32,7 @@ git switch main && git pull --ff-only local main
 `pivot check` checks what `pivot run` set up ([#234](https://github.com/hyperspike/pivot/issues/234)). It only reads, and exits 1 if any check fails:
 
 - the pivot CA: the `pivot-ca` Certificate and ClusterIssuer are ready
+- with `--acme-email`, the `pivot-acme` ClusterIssuer and Argo CD's Ingress certificate, `argocd-server-ingress-tls`, are ready. A certificate that isn't is usually a challenge the ACME server can't complete; see [DNS and TLS](dns-and-tls.md#publicly-trusted-certificates-with-acme).
 - the `Forge` is ready, and its `SigningReady` condition is true. If it isn't, the forge doesn't sign merge commits and Argo CD won't sync them.
 - Argo CD's two `OAuthApp`s are ready
 - the `pivot` AppProject and the `init` and `charts` ApplicationSets exist. A repo bootstrapped before [#164](https://github.com/hyperspike/pivot/issues/164) has no `charts` ApplicationSet, so that's only a warning.

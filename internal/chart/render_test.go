@@ -294,10 +294,14 @@ func TestRenderUpstream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if name == ArgoCDAgent {
+			switch name {
+			case ArgoCDAgent:
 				// It publishes no release manifest.
 				checkPrincipal(t, m)
-			} else {
+			case ExternalDNS:
+				// Nor does it.
+				checkExternalDNS(t, m)
+			default:
 				compareToRelease(t, r, m, download(t, releaseManifests[name]))
 			}
 
@@ -314,6 +318,34 @@ func TestRenderUpstream(t *testing.T) {
 
 // checkPrincipal checks the rendered principal: it runs the pinned release,
 // and is set up with Secrets that keep the pivot CA out of what it trusts.
+// checkExternalDNS checks external-dns's chart runs the release pivot pins,
+// with pivot's policy, all in its own namespace but for its ClusterRole.
+func checkExternalDNS(t *testing.T, m *Manifests) {
+	t.Helper()
+	if got, want := images(m.Objects), []string{"registry.k8s.io/external-dns/external-dns:" + git.DefaultVersions.ExternalDNS}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the chart runs %v, want %v", got, want)
+	}
+	found := false
+	for _, o := range m.Objects {
+		if ns := o.GetNamespace(); ns != "" && ns != Releases[ExternalDNS].Namespace {
+			t.Errorf("%s %s is in namespace %s", o.GetKind(), o.GetName(), ns)
+		}
+		if o.GetKind() != "Deployment" {
+			continue
+		}
+		containers, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
+		for _, c := range containers {
+			args, _, _ := unstructured.NestedStringSlice(c.(map[string]interface{}), "args")
+			for _, a := range args {
+				found = found || a == "--policy=upsert-only"
+			}
+		}
+	}
+	if !found {
+		t.Error("external-dns doesn't run with --policy=upsert-only")
+	}
+}
+
 func checkPrincipal(t *testing.T, m *Manifests) {
 	t.Helper()
 	if got, want := images(m.Objects), []string{"quay.io/argoprojlabs/argocd-agent:" + git.DefaultVersions.ArgoCDAgent}; !reflect.DeepEqual(got, want) {

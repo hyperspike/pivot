@@ -73,6 +73,9 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 				versions.ArgoCDAgent = git.DefaultVersions.ArgoCDAgent
 			}
 			argo.Agents = versions.ArgoCDAgent != ""
+			if dns, _ := cmd.Flags().GetBool("external-dns"); dns && versions.ExternalDNS == "" {
+				versions.ExternalDNS = git.DefaultVersions.ExternalDNS
+			}
 			checks = append(checks, checkCharts(ctx, log, k8s, versions, argo)...)
 		} else {
 			if k8s != nil {
@@ -402,4 +405,6 @@ func init() {
 		"--forge passed to pivot run [env PIVOT_FORGE]")
 	checkCmd.Flags().Bool("crucible", false,
 		"--crucible passed to pivot run: check crucible's and argocd-agent's charts too [env PIVOT_CRUCIBLE]")
+	checkCmd.Flags().Bool("external-dns", false,
+		"--external-dns passed to pivot run: check external-dns's chart too [env PIVOT_EXTERNAL_DNS]")
 }
