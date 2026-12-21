@@ -55,3 +55,9 @@ If anything fails, it prints pods, events, logs and the Applications' conditions
 | `ARTIFACTS` | a temporary directory | where diagnostics go |
 
 CI runs it on every pull request that changes code, once for each forge (`.github/workflows/e2e.yaml`). A failed job uploads the diagnostics as an artifact.
+
+## Local development cluster
+
+`make minikube` starts the same development cluster as forge-operator's: a 3-node minikube cluster, profile `north`, on kvm2 with Cilium and cri-o on Linux (minikube's Cilium CNI on macOS), with minikube's registry and ingress-nginx addons, and a DaemonSet that lets rootless pods write to PVCs on the workers ([`hack/minikube.sh`](../hack/minikube.sh)). It installs nothing that `pivot run` installs. `K8S_VERSION` and `CILIUM_VERSION` pick the versions.
+
+pivot still needs `--remote` and `--argocd-host` to resolve from inside the cluster, as in [Prerequisites](prerequisites.md#the-cluster); the e2e script's CoreDNS rewrite is one way. `make tunnel` exposes the ingress on your workstation, `make registry-proxy` puts the in-cluster registry on `localhost:5000`, and `make minikube-destroy` deletes the cluster.

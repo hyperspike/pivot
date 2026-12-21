@@ -1,0 +1,134 @@
+#!/bin/sh
+
+export CILIUM_CLI_MODE=classic
+# $0, not BASH_SOURCE, and no &>: /bin/sh may be dash, where neither works.
+export SCRIPT_DIR=$( cd -- "$( dirname -- "$0" )" >/dev/null 2>&1 && pwd )
+
+
+bootcluster_linux() {
+	name=$1
+	clusterid=$2
+	podcidr=$3
+	servicecidr=$4
+
+	helm repo add cilium https://helm.cilium.io/ || true
+	helm repo update cilium
+	helm pull cilium/cilium --untar
+
+	echo "---
+kind: ConfigMap
+apiVersion: v1
+metadata:
+  name: blank-cni
+  namespace: kube-system
+data:
+  description: This CM intentioanlly left blank to fake out minikube/kubeadm
+" > blank.yaml
+	minikube start --memory 4g --container-runtime=cri-o \
+		--kubernetes-version=v${K8S_VERSION} \
+		--extra-config kubeadm.pod-network-cidr=$podcidr \
+		--service-cluster-ip-range $servicecidr \
+		--extra-config kubeadm.skip-phases=addon/kube-proxy \
+		--network north-south \
+		--subnet 10.59.0.0/16 \
+		--host-only-cidr 10.59.0.0/16 \
+		--dns-domain cluster.$name --cni=blank.yaml --profile=$name
+
+	echo "---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bgp-config
+  namespace: kube-system
+data:
+  config.yaml: |
+    peers: []
+    #- peer-address: 10.0.0.1
+    #  peer-asn: 64512
+    #  my-asn: 64512
+    address-pools: []
+    #- name: default
+    #  protocol: bgp
+    #  addresses:
+    #  - 192.168.39.0/24
+---
+" > .cni-$name.yaml
+	helm template cilium cilium --validate --version ${CILIUM_VERSION} --namespace kube-system \
+		--set cluster.name=$name \
+		--set cluster.id=$clusterid \
+		--set externalIPs.enabled=true \
+		--set ipam.operator.clusterPoolIPv4PodCIDRList=$podcidr  \
+		--set ipv4NativeRoutingCIDR=10.0.0.0/8 \
+		--set routingMode="native" \
+		--set autoDirectNodeRoutes=true \
+		--set operator.replicas=1 \
+		--set socketLB.enabled=true \
+		--set kubeProxyReplacement=true \
+		--set k8sServiceHost=$(minikube ip -p $name) \
+		--set ingressController.enabled=true \
+		--set ingressController.loadbalancerMode=dedicated \
+		--set ingressController.secretsNamespace.name=kube-system \
+		--set ingressController.secretsNamespace.create=false \
+		--set localRedirectPolicy=true \
+		--set loadBalancer.l7.backend=envoy \
+		--set-string extraConfig.enable-envoy-config=true \
+		--set socketLB.hostNamespaceOnly=true \
+		--set hostPort.enabled=true \
+		--set externalIPs.enabled=true \
+		--set bgpControlPlane.enabled=true \
+		--set endpointRoutes.enabled=true \
+		--set nodePort.enabled=true \
+		--set k8sServicePort=8443 >> .cni-$name.yaml
+	minikube kubectl  -p $name --  apply -f .cni-$name.yaml
+	minikube node add -p $name
+	minikube node add -p $name
+	# PVCs on the worker nodes aren't writable by rootless pods without this.
+	minikube kubectl -p $name -- apply -f ${SCRIPT_DIR}/storage.yaml
+	# sleep 15 #@TODO build a watch loop
+}
+
+bootcluster_macos() {
+	name=$1
+	clusterid=$2
+	podcidr=$3
+	servicecidr=$4
+
+	minikube start --memory 4g --container-runtime=cri-o \
+		--kubernetes-version=v${K8S_VERSION} \
+		--extra-config kubeadm.pod-network-cidr=$podcidr \
+		--service-cluster-ip-range $servicecidr \
+		--network north-south \
+		--subnet 10.59.0.0/16 \
+		--host-only-cidr 10.59.0.0/16 \
+		--dns-domain cluster.$name --cni=cilium --profile=$name
+}
+
+addons() {
+	kubectl delete pod -l k8s-app=kube-dns -n kube-system
+	minikube addons enable registry -p north
+	minikube addons enable ingress  -p north
+	# sed reads from a pipe, not -i: GNU and BSD (macOS) sed disagree on -i.
+	kubectl get svc -n ingress-nginx ingress-nginx-controller -o yaml |
+		sed -e 's/NodePort/LoadBalancer/' -e '/allocateNode/d' > .ingress.yaml
+	kubectl apply -f .ingress.yaml
+	kubectl apply -f ${SCRIPT_DIR}/ingress.yaml
+	kubectl delete po -n ingress-nginx -l app.kubernetes.io/component=controller
+	kubectl delete pod -l k8s-app=kube-dns -n kube-system
+	kubectl get deployment -n kube-system coredns -o yaml |
+		sed -e 's/\(replicas:\).*/\1 2/' > .coredns.yaml
+	kubectl apply -f .coredns.yaml
+
+}
+
+OS=$(uname)
+
+if [ "$OS" = "Darwin" ]; then
+	bootcluster_macos north 1 10.60.0.0/16 10.96.0.0/16
+elif [ "$OS" = "Linux" ]; then
+	bootcluster_linux north 1 10.60.0.0/16 10.96.0.0/16
+else
+	echo "Unsupported OS"
+	exit 1
+fi
+
+addons

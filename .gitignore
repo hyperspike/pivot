@@ -1,3 +1,8 @@
 /pivot
 infra/
 postgres-operator/
+.cni-north.yaml
+.coredns.yaml
+.ingress.yaml
+blank.yaml
+cilium/
