@@ -57,6 +57,10 @@ func (k *K8s) components() []component {
 		// them.
 		{name: r[chart.ExternalDNS].Name, apps: []string{r[chart.ExternalDNS].Name},
 			namespaces: []string{r[chart.ExternalDNS].Namespace}},
+		// The secrets it synced stay, as Secrets: Argo CD doesn't track
+		// them.
+		{name: r[chart.ExternalSecrets].Name, apps: []string{r[chart.ExternalSecrets].Name},
+			namespaces: []string{r[chart.ExternalSecrets].Namespace}},
 		{name: r[chart.ForgeOperator].Name,
 			apps:       []string{r[chart.ForgeOperator].Name, "gitea-operator"},
 			namespaces: []string{r[chart.ForgeOperator].Namespace, "gitea-operator"},
@@ -71,6 +75,10 @@ func (k *K8s) components() []component {
 		// while it runs, it puts an agent's Applications back.
 		{name: r[chart.ArgoCD].Name, apps: []string{r[chart.ArgoCD].Name, INIT, r[chart.ArgoCDAgent].Name},
 			namespaces: []string{r[chart.ArgoCD].Namespace}},
+		// With OpenBao, deleting its namespace deletes the pivot CA's
+		// key, its unseal keys and apps' secrets in it, for good.
+		{name: r[chart.VaultOperator].Name, apps: []string{r[chart.VaultOperator].Name},
+			namespaces: []string{r[chart.VaultOperator].Namespace}},
 		{name: r[chart.CertManager].Name, apps: []string{r[chart.CertManager].Name},
 			namespaces: []string{r[chart.CertManager].Namespace}},
 	}

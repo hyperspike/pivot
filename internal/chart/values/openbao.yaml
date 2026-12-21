@@ -1,0 +1,12 @@
+# Values for bank-vaults' vault-operator chart, installed with pivot run
+# --secrets openbao. It runs OpenBao from the Vault resource pivot commits
+# beside these values, in openbao/openbao.yaml.
+
+# Watch only this namespace, where the Vault resource is. The operator still
+# copies OpenBao's CA to cert-manager's namespace, for the pivot-ca issuer.
+watchNamespace: openbao
+
+# The chart's PodDisruptionBudget keeps its only replica up, which would
+# block every drain of the node it runs on.
+pdb:
+  create: false

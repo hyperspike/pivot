@@ -301,6 +301,9 @@ func TestRenderUpstream(t *testing.T) {
 			case ExternalDNS:
 				// Nor does it.
 				checkExternalDNS(t, m)
+			case VaultOperator, ExternalSecrets:
+				// Nor do they.
+				checkOwnNamespace(t, name, m)
 			default:
 				compareToRelease(t, r, m, download(t, releaseManifests[name]))
 			}
@@ -318,6 +321,30 @@ func TestRenderUpstream(t *testing.T) {
 
 // checkPrincipal checks the rendered principal: it runs the pinned release,
 // and is set up with Secrets that keep the pivot CA out of what it trusts.
+// checkOwnNamespace checks a chart with no release manifest runs only the
+// release pivot pins, and puts its namespaced objects only in its own
+// namespace, as pivot's values ask.
+func checkOwnNamespace(t *testing.T, name string, m *Manifests) {
+	t.Helper()
+	want := map[string][]string{
+		VaultOperator: {"ghcr.io/bank-vaults/vault-operator:" + git.DefaultVersions.VaultOperator},
+		ExternalSecrets: {
+			"ghcr.io/external-secrets/external-secrets:" + git.DefaultVersions.ExternalSecrets,
+		},
+	}[name]
+	if got := images(m.Objects); !reflect.DeepEqual(got, want) {
+		t.Errorf("the chart runs %v, want %v", got, want)
+	}
+	for _, o := range append(append([]*unstructured.Unstructured{}, m.PreInstall...), m.Objects...) {
+		if ns := o.GetNamespace(); ns != "" && ns != Releases[name].Namespace {
+			t.Errorf("%s %s is in namespace %s", o.GetKind(), o.GetName(), ns)
+		}
+		if o.GetKind() == "PodDisruptionBudget" {
+			t.Errorf("PodDisruptionBudget %s would block drains of its only replica", o.GetName())
+		}
+	}
+}
+
 // checkExternalDNS checks external-dns's chart runs the release pivot pins,
 // with pivot's policy, all in its own namespace but for its ClusterRole.
 func checkExternalDNS(t *testing.T, m *Manifests) {

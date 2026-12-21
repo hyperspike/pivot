@@ -51,34 +51,37 @@ Usage:
   pivot run [flags]
 
 Flags:
-      --acme-ca-file string              PEM roots the ACME server's certificates chain to; pivot knows Let's Encrypt's [env PIVOT_ACME_CA_FILE]
-      --acme-email string                get publicly trusted certificates for --remote and --argocd-host with ACME, with this account email (from the pivot CA if not set) [env PIVOT_ACME_EMAIL]
-      --acme-server string               ACME directory URL; Let's Encrypt staging is https://acme-staging-v02.api.letsencrypt.org/directory [env PIVOT_ACME_SERVER] (default "https://acme-v02.api.letsencrypt.org/directory")
-      --acme-solver string               how the ACME server checks the hosts: http01 (through the Ingress, on port 80), or dns01 (with --dns-provider) [env PIVOT_ACME_SOLVER] (default "http01")
-      --agent-host string                with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at [env PIVOT_AGENT_HOST] (default "argocd-agent.local.net")
-      --argocd-host string               host Argo CD is served at, for SSO through the forge [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
-      --argocd-version string            release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
-      --cert-manager-version string      release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
-      --cnpg-version string              release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.31.0")
-      --crucible[=true|false]            make this cluster a crucible hub: install crucible-operator and argocd-agent's principal [env PIVOT_CRUCIBLE]
-      --crucible-version string          release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.2.0")
-      --dns-credentials-file string      file of the DNS provider's credentials, as KEY=value lines: CF_API_TOKEN, DO_TOKEN, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY [env PIVOT_DNS_CREDENTIALS_FILE]
-      --dns-provider string              DNS provider for --acme-solver dns01 and --external-dns: cloudflare, digitalocean or route53 [env PIVOT_DNS_PROVIDER]
-      --dns-zone string                  DNS zone --remote and --argocd-host are in, such as example.com; only it is used [env PIVOT_DNS_ZONE]
-  -d, --dry-run[=true|false]             generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]
-      --external-dns[=true|false]        install external-dns, which publishes --remote and --argocd-host with --dns-provider [env PIVOT_EXTERNAL_DNS]
-      --external-dns-version string      release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_DNS_VERSION] (default "v0.24.0")
-      --forge string                     forge to run: forgejo, or gitea [env PIVOT_FORGE] (default "forgejo")
-      --forge-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.10.1")
-  -h, --help[=true|false]                help for run
-  -n, --namespace string                 namespace for the forge and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
-      --password-file string             file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
-  -r, --remote string                    remote repository [env PIVOT_REMOTE] (default "git.local.net")
-  -u, --user string                      remote user [env PIVOT_USER] (default "pivot")
-  -k, --valkey[=true|false]              enable valkey support
-      --valkey-operator-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.5.1")
-      --workload-allow-from string       with --crucible, the IPs or CIDRs, separated by commas, that may connect to --workload-git-host; any if not set [env PIVOT_WORKLOAD_ALLOW_FROM]
-      --workload-git-host string         with --crucible, the DNS name workload clusters pull their git repos from; it can't be --remote [env PIVOT_WORKLOAD_GIT_HOST] (default "workloads.local.net")
+      --acme-ca-file string               PEM roots the ACME server's certificates chain to; pivot knows Let's Encrypt's [env PIVOT_ACME_CA_FILE]
+      --acme-email string                 get publicly trusted certificates for --remote and --argocd-host with ACME, with this account email (from the pivot CA if not set) [env PIVOT_ACME_EMAIL]
+      --acme-server string                ACME directory URL; Let's Encrypt staging is https://acme-staging-v02.api.letsencrypt.org/directory [env PIVOT_ACME_SERVER] (default "https://acme-v02.api.letsencrypt.org/directory")
+      --acme-solver string                how the ACME server checks the hosts: http01 (through the Ingress, on port 80), or dns01 (with --dns-provider) [env PIVOT_ACME_SOLVER] (default "http01")
+      --agent-host string                 with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at [env PIVOT_AGENT_HOST] (default "argocd-agent.local.net")
+      --argocd-host string                host Argo CD is served at, for SSO through the forge [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
+      --argocd-version string             release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
+      --cert-manager-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
+      --cnpg-version string               release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.31.0")
+      --crucible[=true|false]             make this cluster a crucible hub: install crucible-operator and argocd-agent's principal [env PIVOT_CRUCIBLE]
+      --crucible-version string           release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.2.0")
+      --dns-credentials-file string       file of the DNS provider's credentials, as KEY=value lines: CF_API_TOKEN, DO_TOKEN, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY [env PIVOT_DNS_CREDENTIALS_FILE]
+      --dns-provider string               DNS provider for --acme-solver dns01 and --external-dns: cloudflare, digitalocean or route53 [env PIVOT_DNS_PROVIDER]
+      --dns-zone string                   DNS zone --remote and --argocd-host are in, such as example.com; only it is used [env PIVOT_DNS_ZONE]
+  -d, --dry-run[=true|false]              generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]
+      --external-dns[=true|false]         install external-dns, which publishes --remote and --argocd-host with --dns-provider [env PIVOT_EXTERNAL_DNS]
+      --external-dns-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_DNS_VERSION] (default "v0.24.0")
+      --external-secrets-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_SECRETS_VERSION] (default "v3.0.0")
+      --forge string                      forge to run: forgejo, or gitea [env PIVOT_FORGE] (default "forgejo")
+      --forge-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.10.1")
+  -h, --help[=true|false]                 help for run
+  -n, --namespace string                  namespace for the forge and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
+      --password-file string              file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
+  -r, --remote string                     remote repository [env PIVOT_REMOTE] (default "git.local.net")
+      --secrets string                    where secrets are kept: openbao runs OpenBao as the pivot CA, and External Secrets Operator to sync apps' secrets from it (the pivot CA's key is in a Secret if not set) [env PIVOT_SECRETS]
+  -u, --user string                       remote user [env PIVOT_USER] (default "pivot")
+  -k, --valkey[=true|false]               enable valkey support
+      --valkey-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.5.1")
+      --vault-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_VAULT_OPERATOR_VERSION] (default "v1.24.1")
+      --workload-allow-from string        with --crucible, the IPs or CIDRs, separated by commas, that may connect to --workload-git-host; any if not set [env PIVOT_WORKLOAD_ALLOW_FROM]
+      --workload-git-host string          with --crucible, the DNS name workload clusters pull their git repos from; it can't be --remote [env PIVOT_WORKLOAD_GIT_HOST] (default "workloads.local.net")
 
 Global Flags:
   -c, --context string   use an explicit Kubernetes context [env PIVOT_CONTEXT]
@@ -102,6 +105,8 @@ The `Forge` is named after the forge: `forgejo`, or `gitea` with `--forge gitea`
 ### Public certificates and DNS
 
 By default, the Ingresses at `--remote` and `--argocd-host` serve certificates from the pivot CA, which only Argo CD, the forge and pivot trust. `--acme-email` gets them from Let's Encrypt instead (or another ACME server, with `--acme-server`), through an HTTP-01 challenge on the Ingress or, with `--acme-solver dns01`, a DNS-01 challenge with your DNS provider. Everything inside the cluster keeps the pivot CA. `--external-dns` installs [external-dns](https://github.com/kubernetes-sigs/external-dns), which publishes both names with the same provider. Cloudflare, DigitalOcean and Route53 are supported. See [DNS and TLS](docs/dns-and-tls.md).
+
+`--secrets openbao` makes [OpenBao](https://openbao.org/) the pivot CA, so its key never leaves OpenBao instead of sitting in a Secret, and installs [External Secrets Operator](https://external-secrets.io/) to sync apps' secrets from it into their namespaces. See [Secrets with OpenBao](docs/secrets.md).
 
 ### Crucible hubs
 
@@ -225,8 +230,10 @@ Each pivot release installs fixed, tested versions of its components:
 | [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.2.0` | `--crucible-version` |
 | [argocd-agent](https://github.com/argoproj-labs/argocd-agent)'s principal, with `--crucible` | `v0.11.1` | none: it has to be the version crucible installs on workload clusters |
 | [external-dns](https://github.com/kubernetes-sigs/external-dns), with `--external-dns` | `v0.24.0` | `--external-dns-version` |
+| bank-vaults' [vault-operator](https://github.com/bank-vaults/vault-operator), running [OpenBao](https://github.com/openbao/openbao) `2.7.4`, with `--secrets openbao` | `v1.24.1` | `--vault-operator-version` |
+| [External Secrets Operator](https://github.com/external-secrets/external-secrets), with `--secrets openbao` | `v3.0.0` | `--external-secrets-version` |
 
-So two runs of the same pivot release produce the same stack. Each component is installed from its Helm chart, and pivot carries the chart version, digest and, except for argocd-agent and external-dns, signing key for each default ([#164](https://github.com/hyperspike/pivot/issues/164)), so a `--*-version` flag accepts only that release: any other, `latest` included, stops `pivot run` before it changes the cluster. Upgrading a component after bootstrap is a pull request that changes its chart's digest; see [Upgrading](docs/upgrading.md#upgrading-a-component).
+So two runs of the same pivot release produce the same stack. Each component is installed from its Helm chart, and pivot carries the chart version, digest and, except for argocd-agent, external-dns, vault-operator and External Secrets Operator, which pivot checked by their cosign signatures, signing key for each default ([#164](https://github.com/hyperspike/pivot/issues/164)), so a `--*-version` flag accepts only that release: any other, `latest` included, stops `pivot run` before it changes the cluster. Upgrading a component after bootstrap is a pull request that changes its chart's digest; see [Upgrading](docs/upgrading.md#upgrading-a-component).
 
 pivot records the versions it installed in the `infra` repo's `README.md` and in the commit messages that add each component.
 

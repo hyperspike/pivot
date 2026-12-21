@@ -76,6 +76,10 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 			if dns, _ := cmd.Flags().GetBool("external-dns"); dns && versions.ExternalDNS == "" {
 				versions.ExternalDNS = git.DefaultVersions.ExternalDNS
 			}
+			if s, _ := cmd.Flags().GetString("secrets"); s == kubernetes.SecretsOpenBao && versions.VaultOperator == "" {
+				versions.VaultOperator = git.DefaultVersions.VaultOperator
+				versions.ExternalSecrets = git.DefaultVersions.ExternalSecrets
+			}
 			checks = append(checks, checkCharts(ctx, log, k8s, versions, argo)...)
 		} else {
 			if k8s != nil {
@@ -407,4 +411,7 @@ func init() {
 		"--crucible passed to pivot run: check crucible's and argocd-agent's charts too [env PIVOT_CRUCIBLE]")
 	checkCmd.Flags().Bool("external-dns", false,
 		"--external-dns passed to pivot run: check external-dns's chart too [env PIVOT_EXTERNAL_DNS]")
+	checkCmd.Flags().String("secrets", "",
+		"--secrets passed to pivot run: check vault-operator's and External Secrets Operator's charts too "+
+			"[env PIVOT_SECRETS]")
 }

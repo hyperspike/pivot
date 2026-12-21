@@ -10,7 +10,8 @@
 | Pull requests, reviews, issues, users other than pivot's | The forge's Postgres database | No, without a database backup |
 | The components' Helm charts | The forge's package registry ([#164](https://github.com/hyperspike/pivot/issues/164)) | Yes: they're public upstream. A new `pivot run` pushes its pinned charts again; a chart you upgraded to since has to be pulled from upstream and pushed again. Until then Argo CD can't sync that component, its own chart included. |
 | The forge's signing key | A Secret forge-operator created | No. A new Forge generates a new key, which Argo CD has to be told to trust. |
-| The pivot CA's private key | `pivot-ca` Secret in `cert-manager` | No. A new run issues a new CA. |
+| The pivot CA's private key | `pivot-ca` Secret in `cert-manager`, or OpenBao with `--secrets openbao` | No. A new run issues a new CA. |
+| Apps' secrets in OpenBao, with `--secrets openbao` | OpenBao's Raft volume in `openbao`, sealed with the keys in `openbao-unseal-keys` | Only from a [Raft snapshot](https://openbao.org/docs/commands/operator/raft/#snapshot) restored into a new OpenBao, with the old unseal keys. Keep both off the cluster. See [Secrets with OpenBao](secrets.md#limits). |
 | Passwords | Secrets in the pivot namespace | They're regenerated, or you pass them again with `--password-file` |
 | Secrets you created by hand | Wherever you created them | Only if you kept them elsewhere (see [Secrets](day-2.md#secrets)) |
 

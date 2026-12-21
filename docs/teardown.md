@@ -28,7 +28,7 @@ Then it deletes them in stages, waiting until each stage's objects, and what the
 1. **Stop Argo CD.** Its controllers are scaled to zero, then its Applications, ApplicationSets and AppProjects are deleted with Argo CD's finalizers removed, so Argo CD deletes nothing of what they deployed. While the ApplicationSet controller runs, it could put a finalizer back on an Application it generated.
 2. **The forge.** Its users, orgs, repos and OAuth apps, then the `Forge`, then the forge's namespace, while forge-operator, valkey-operator and CloudNativePG still run.
 3. **The operators' remaining custom resources**, such as the Valkey and the database.
-4. **Each component**, in the reverse of the order `pivot run` installed them: external-dns if it's there, forge-operator, valkey-operator, CloudNativePG, then Argo CD. Each one's webhook configurations go first and its namespace last.
+4. **Each component**, in the reverse of the order `pivot run` installed them: external-dns and External Secrets Operator if they're there, forge-operator, valkey-operator, CloudNativePG, Argo CD, then OpenBao if it's there. Each one's webhook configurations go first and its namespace last.
 5. **cert-manager's custom resources**, the pivot CA among them, then cert-manager.
 6. **Anything else `pivot run` created**, then **the components' CRDs**.
 
@@ -51,6 +51,7 @@ If a stage doesn't finish in time, `pivot uninstall` stops, names the object and
 - **crucible, on a hub.** Its Clusters, NodePools and Networks are live clusters, and deleting one whose `deletionPolicy` is `Delete` deletes the cluster, so `pivot uninstall` never touches crucible-operator, its CRDs or anything of its kinds, whichever Application syncs them. Without `--force` it stops on a hub; with it, crucible-operator keeps running without the Argo CD and cert-manager it relies on. To remove crucible, decide what happens to each cluster first, then delete its objects and its `crucible` Application yourself.
 - **The `workloads` namespace, on a hub.** The crucible Seeds for your workload clusters are in it. Their git tokens stop working when the forge goes, so move the clusters to another git server first: without one they keep running but get no more changes.
 - **DNS records**, with `--external-dns`. external-dns never deletes the records it made, nor their `pivot-` TXT records, so delete them with your DNS provider. Revoke the `pivot-dns` credentials there too.
+- **Nothing of OpenBao**, with `--secrets openbao`. Deleting the `openbao` namespace deletes its volume, so the pivot CA's key and every secret in OpenBao are gone for good. Take a [Raft snapshot](https://openbao.org/docs/commands/operator/raft/#snapshot) first if you need them. The Secrets External Secrets Operator synced into apps' namespaces stay.
 - **ACME certificates.** They aren't revoked, and expire on their own within 90 days.
 - **Your own apps' objects**, with `--force`. Instances of pivot's CRDs, such as your own `Certificate`s, are deleted with cert-manager, whichever app made them.
 

@@ -72,6 +72,13 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := k8s.UseACME(public.ACME); err != nil {
 			log.Fatalw("check the --acme-* flags", "error", err)
 		}
+		secrets, err := secretsBackend()
+		if err != nil {
+			log.Fatalw("check --secrets", "error", err)
+		}
+		if err := checkSecrets(secrets, viper.GetBool("PIVOT_CRUCIBLE")); err != nil {
+			log.Fatalw("check --secrets", "error", err)
+		}
 		hubGit := workloadGit()
 		if viper.GetBool("PIVOT_CRUCIBLE") {
 			if err := hubGit.Validate(viper.GetString("PIVOT_REMOTE"), k8s.Namespace()); err != nil {
@@ -123,7 +130,17 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := in.install(ctx, chart.CertManager, certManagerValues); err != nil {
 			log.Fatalw("failed to install cert-manager", "error", err)
 		}
-		ca, err := k8s.CreateCA()
+		// With --secrets openbao, OpenBao is the pivot CA, so it's
+		// installed first; everything after issues from it the same way.
+		var ca []byte
+		if r.Versions.VaultOperator != "" {
+			if err := installOpenBao(ctx, in); err != nil {
+				log.Fatalw("failed to install OpenBao", "error", err)
+			}
+			ca, err = k8s.CreateOpenBaoCA()
+		} else {
+			ca, err = k8s.CreateCA()
+		}
 		if err != nil {
 			log.Fatalw("failed to create pivot CA", "error", err)
 		}
@@ -206,6 +223,15 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			}
 			if err := in.install(ctx, name, values); err != nil {
 				log.Fatalw("failed to install "+name, "error", err)
+			}
+		}
+		if r.Versions.ExternalSecrets != "" {
+			values, err := chart.Releases[chart.ExternalSecrets].Values()
+			if err != nil {
+				log.Fatalw("failed to read External Secrets Operator's values", "error", err)
+			}
+			if err := in.install(ctx, chart.ExternalSecrets, values); err != nil {
+				log.Fatalw("failed to install External Secrets Operator", "error", err)
 			}
 		}
 		if r.Versions.ExternalDNS != "" {
@@ -582,15 +608,18 @@ func pushWithRetry(log *zap.SugaredLogger, push func() error) error {
 // versionsFromFlags returns the component versions given on the command
 // line; empty ones fall back to git.DefaultVersions.
 func versionsFromFlags() git.Versions {
+	vaultOperator, externalSecrets := openBaoVersions()
 	return git.Versions{
-		ArgoCD:         viper.GetString("PIVOT_ARGOCD_VERSION"),
-		CertManager:    viper.GetString("PIVOT_CERT_MANAGER_VERSION"),
-		ValkeyOperator: viper.GetString("PIVOT_VALKEY_OPERATOR_VERSION"),
-		CNPG:           viper.GetString("PIVOT_CNPG_VERSION"),
-		ForgeOperator:  viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
-		Crucible:       crucibleVersion(),
-		ArgoCDAgent:    agentVersion(),
-		ExternalDNS:    externalDNSVersion(),
+		ArgoCD:          viper.GetString("PIVOT_ARGOCD_VERSION"),
+		CertManager:     viper.GetString("PIVOT_CERT_MANAGER_VERSION"),
+		ValkeyOperator:  viper.GetString("PIVOT_VALKEY_OPERATOR_VERSION"),
+		CNPG:            viper.GetString("PIVOT_CNPG_VERSION"),
+		ForgeOperator:   viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
+		Crucible:        crucibleVersion(),
+		ArgoCDAgent:     agentVersion(),
+		ExternalDNS:     externalDNSVersion(),
+		VaultOperator:   vaultOperator,
+		ExternalSecrets: externalSecrets,
 	}
 }
 
@@ -756,6 +785,9 @@ func init() {
 	runCmd.Flags().String("dns-credentials-file", "",
 		"file of the DNS provider's credentials, as KEY=value lines: CF_API_TOKEN, DO_TOKEN, or "+
 			"AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY [env PIVOT_DNS_CREDENTIALS_FILE]")
+	runCmd.Flags().String("secrets", "",
+		"where secrets are kept: openbao runs OpenBao as the pivot CA, and External Secrets Operator "+
+			"to sync apps' secrets from it (the pivot CA's key is in a Secret if not set) [env PIVOT_SECRETS]")
 	runCmd.Flags().Bool("external-dns", false,
 		"install external-dns, which publishes --remote and --argocd-host with --dns-provider "+
 			"[env PIVOT_EXTERNAL_DNS]")
@@ -768,6 +800,7 @@ func init() {
 		{"dns-zone", "PIVOT_DNS_ZONE"},
 		{"dns-credentials-file", "PIVOT_DNS_CREDENTIALS_FILE"},
 		{"external-dns", "PIVOT_EXTERNAL_DNS"},
+		{"secrets", "PIVOT_SECRETS"},
 	} {
 		if err := viper.BindPFlag(f.env, runCmd.Flags().Lookup(f.flag)); err != nil {
 			panic(err)
@@ -781,6 +814,8 @@ func init() {
 		{"forge-operator-version", "PIVOT_FORGE_OPERATOR_VERSION", git.DefaultVersions.ForgeOperator},
 		{"crucible-version", "PIVOT_CRUCIBLE_VERSION", git.DefaultVersions.Crucible},
 		{"external-dns-version", "PIVOT_EXTERNAL_DNS_VERSION", git.DefaultVersions.ExternalDNS},
+		{"vault-operator-version", "PIVOT_VAULT_OPERATOR_VERSION", git.DefaultVersions.VaultOperator},
+		{"external-secrets-version", "PIVOT_EXTERNAL_SECRETS_VERSION", git.DefaultVersions.ExternalSecrets},
 	} {
 		runCmd.Flags().String(f.flag, f.def,
 			"release tag to install; it must be one pivot pins a chart for [env "+f.env+"]")

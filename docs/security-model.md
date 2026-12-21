@@ -73,7 +73,8 @@ branchProtections:
 |---|---|---|
 | `<user>-password`, `argocd-password` | pivot | Forge logins: the admin user and Argo CD's reader |
 | The forge's signing key (created by forge-operator for the Forge) | pivot | Signing as the forge, which lets a commit sync |
-| `pivot-ca` | cert-manager | The CA private key. Anyone with it can impersonate the forge to Argo CD. |
+| `pivot-ca` | cert-manager | The CA private key. Anyone with it can impersonate the forge to Argo CD. With `--secrets openbao`, the key is in OpenBao instead, and this Secret holds a certificate OpenBao issued, whose `ca.crt` is the pivot CA. |
+| `openbao-unseal-keys`, with `--secrets openbao` | openbao | OpenBao's unseal keys and root token. Anyone with them can issue any certificate from the pivot CA, and read every app's secrets in OpenBao. See [Secrets with OpenBao](secrets.md#what-it-protects-and-what-it-doesnt). |
 | `argocd-agent-ca`, with `--crucible` | argocd | An intermediate of the pivot CA, read by crucible-operator. Anyone with it can pose as a workload cluster's argocd-agent or as the principal, but not as the forge or argocd-server: those trust the pivot CA, and this is a different key. |
 | `argocd-agent-principal-tls`, on a hub | argocd | The principal's certificate from `argocd-agent-ca`. Anyone with its key can pose as the principal to workload clusters' agents. Its `ca.crt` is also what the principal checks agents with. |
 | `<cluster>-git`, on a hub | workloads | A workload cluster's forge token, which can read that cluster's repo |
