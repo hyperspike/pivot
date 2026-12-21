@@ -24,6 +24,44 @@ jobs:
     - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
       with:
         dockerfile: Dockerfile
+  # Builds the image a release would publish, checks that it starts, and
+  # scans it. The release workflow scans only after pushing.
+  container:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: 1.27
+    - name: Build the image
+      run: make V=1 container IMAGE=pivot:ci
+    # The image is FROM scratch: a binary that isn't static can't start.
+    - name: Run the image
+      run: docker run --rm pivot:ci version
+    - name: Scan the image, for the Security tab
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: pivot:ci
+        format: sarif
+        output: trivy-results.sarif
+    - name: Upload the scan
+      if: always() && hashFiles('trivy-results.sarif') != ''
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: trivy-results.sarif
+        category: container
+    - name: Fail on fixable high and critical vulnerabilities
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: pivot:ci
+        format: table
+        severity: CRITICAL,HIGH
+        ignore-unfixed: true
+        exit-code: '1'
   gosec:
     needs: changes
     if: needs.changes.outputs.code == 'true'

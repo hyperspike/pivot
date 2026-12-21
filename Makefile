@@ -22,7 +22,7 @@ CILIUM_VERSION ?= 1.20.5
 build: pivot
 
 pivot: $(SRC)
-	$QGCO_ENABLED=0 go build $(VV) \
+	$QCGO_ENABLED=0 go build $(VV) \
 		-trimpath \
 		-installsuffix cgo \
 		-ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(SHA)" \
@@ -30,7 +30,7 @@ pivot: $(SRC)
 
 pivot-%: $(SRC)
 	$QGOOS=$(shell echo $@ | cut -d- -f2) GOARCH=$(shell echo $@ | cut -d- -f3) \
-	GCO_ENABLED=0 go build $(VV) \
+	CGO_ENABLED=0 go build $(VV) \
 		-trimpath \
 		-installsuffix cgo \
 		-ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(SHA)" \
