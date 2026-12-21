@@ -115,3 +115,52 @@ func TestArgoSettingsIngress(t *testing.T) {
 		}
 	}
 }
+
+// With ACME, Argo CD checks GiteaHost against the ACME server's roots, both
+// for SSO and for registry tokens, the in-cluster host against the pivot CA
+// and those roots, and the Ingress serves its own certificate.
+func TestArgoSettingsACME(t *testing.T) {
+	roots, _ := KnownRoots(LetsEncrypt)
+	ca := []byte("-----BEGIN CERTIFICATE-----\npivot\n-----END CERTIFICATE-----")
+	v, err := ArgoSettings{ArgoHost: testArgoHost, GiteaHost: "git.example.com", InClusterHost: "forgejo.pivot.svc",
+		WorkloadGitHost: "workloads.example.com", CA: ca, PublicRoots: roots}.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configs := v["configs"].(map[string]interface{})
+	certs := configs["tls"].(map[string]interface{})["certificates"].(map[string]interface{})
+	if certs["git.example.com"] != string(roots) {
+		t.Errorf("git.example.com is checked against %q, want the ACME roots", certs["git.example.com"])
+	}
+	if in := certs["forgejo.pivot.svc"].(string); !strings.HasPrefix(in, string(ca)+"\n") || !strings.HasSuffix(in, string(roots)) {
+		t.Errorf("the in-cluster host is checked against %q, want the pivot CA and the ACME roots", in)
+	}
+	if certs["workloads.example.com"] != string(ca) {
+		t.Error("the workloads' host isn't checked against the pivot CA, which issues its certificate")
+	}
+	oidc := configs["cm"].(map[string]interface{})["oidc.config"].(string)
+	if !strings.Contains(oidc, strings.Split(string(roots), "\n")[1]) {
+		t.Errorf("oidc.config's rootCA isn't the ACME roots:\n%s", oidc)
+	}
+	if strings.Contains(oidc, "pivot\n") {
+		t.Errorf("oidc.config's rootCA has the pivot CA:\n%s", oidc)
+	}
+	ingress := v["server"].(map[string]interface{})["ingress"].(map[string]interface{})
+	if _, ok := ingress["tls"]; ok {
+		t.Errorf("ingress.tls is set, which would serve argocd-server-tls: %v", ingress)
+	}
+	want := []interface{}{map[string]interface{}{"hosts": []interface{}{testArgoHost}, "secretName": argoIngressTLS}}
+	if !reflect.DeepEqual(ingress["extraTls"], want) {
+		t.Errorf("ingress.extraTls = %v, want %v", ingress["extraTls"], want)
+	}
+
+	// A dry run has no pivot CA, but still knows the ACME roots.
+	v, err = ArgoSettings{ArgoHost: "a", GiteaHost: "g", InClusterHost: "i", PublicRoots: roots}.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	certs = v["configs"].(map[string]interface{})["tls"].(map[string]interface{})["certificates"].(map[string]interface{})
+	if _, ok := certs["i"]; ok || certs["g"] != string(roots) {
+		t.Errorf("dry run certificates = %v", certs)
+	}
+}

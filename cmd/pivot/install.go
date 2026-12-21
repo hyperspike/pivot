@@ -97,6 +97,25 @@ func installCrucible(ctx context.Context, in *installer, agentHost string) error
 	return in.install(ctx, chart.Crucible, values)
 }
 
+// installExternalDNS installs external-dns, which publishes the Ingresses'
+// hosts with d's provider, marking its records as owner's. Its credentials
+// go in its namespace's DNSCredentials Secret, which isn't committed, before
+// it starts.
+func installExternalDNS(ctx context.Context, in *installer, d *kubernetes.DNS, owner string) error {
+	r := chart.Releases[chart.ExternalDNS]
+	if err := in.k8s.CreateNamespace(r.Namespace); err != nil {
+		return fmt.Errorf("creating %s's namespace: %w", r.Name, err)
+	}
+	if err := in.k8s.CreateDNSCredentials(r.Namespace, d); err != nil {
+		return fmt.Errorf("storing %s's credentials: %w", r.Name, err)
+	}
+	values, err := r.ValuesWith(kubernetes.ExternalDNSSettings(d, owner))
+	if err != nil {
+		return err
+	}
+	return in.install(ctx, chart.ExternalDNS, values)
+}
+
 // installPrincipal installs argocd-agent's principal in Argo CD's namespace,
 // with its certificates, for agents that reach it at agentHost.
 func installPrincipal(ctx context.Context, in *installer, agentHost string) error {

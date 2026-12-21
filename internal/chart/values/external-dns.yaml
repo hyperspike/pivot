@@ -1,0 +1,22 @@
+# Values for the external-dns chart, installed with pivot run --external-dns.
+#
+# pivot run adds the settings it generates for this cluster (the DNS
+# provider, its credentials from the pivot-dns Secret, the zone, and the TXT
+# owner ID) at the end, under provider, env, domainFilters and txtOwnerId, so
+# none may be set above them.
+
+# Only Ingresses: the forge's at --remote and argocd-server's at
+# --argocd-host, and any an app adds later.
+sources:
+  - ingress
+
+# Create and update records, never delete them. A record external-dns made
+# stays if its Ingress goes away, or external-dns is uninstalled: delete it by
+# hand. sync would also delete records, which a wrong zone or owner ID could
+# turn into deleting someone else's.
+policy: upsert-only
+
+# Ownership is kept in a TXT record next to each record, named with this
+# prefix, so a CNAME can have one too.
+registry: txt
+txtPrefix: "pivot-"

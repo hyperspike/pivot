@@ -23,6 +23,18 @@ cosign verify ghcr.io/argoproj-labs/argocd-agent/argocd-agent-principal:<version
 
 That covers the OCI manifest. Pin the digest of the manifest's chart layer.
 
+external-dns's charts have no `.prov` either. Kubernetes' image promoter signs
+them with cosign when it copies them to `registry.k8s.io`:
+
+```sh
+cosign verify registry.k8s.io/external-dns/charts/external-dns:<version> \
+  --certificate-oidc-issuer https://accounts.google.com \
+  --certificate-identity krel-trust@k8s-releng-prod.iam.gserviceaccount.com
+```
+
+Then pin the digest of the chart layer of the manifest it verified, as for
+argocd-agent.
+
 Check a file against its fingerprint with:
 
 ```sh

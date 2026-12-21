@@ -65,6 +65,13 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := k8s.UseForge(forge.Name()); err != nil {
 			log.Fatalw("check --forge", "error", err)
 		}
+		public, err := publicTLSFromFlags(cmd)
+		if err != nil {
+			log.Fatalw("check the --acme-* and --dns-* flags", "error", err)
+		}
+		if err := k8s.UseACME(public.ACME); err != nil {
+			log.Fatalw("check the --acme-* flags", "error", err)
+		}
 		hubGit := workloadGit()
 		if viper.GetBool("PIVOT_CRUCIBLE") {
 			if err := hubGit.Validate(viper.GetString("PIVOT_REMOTE"), k8s.Namespace()); err != nil {
@@ -130,6 +137,18 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := r.AddToKustomization("cert-manager", "pivot-ca.yaml", "resources", caYAML); err != nil {
 			log.Fatalw("failed to add pivot CA to repo", "error", err)
 		}
+		if public.ACME != nil {
+			if err := k8s.CreateACMEIssuer(); err != nil {
+				log.Fatalw("failed to create the ACME issuer", "error", err)
+			}
+			issuer, err := k8s.ACMEIssuerYAML()
+			if err != nil {
+				log.Fatalw("failed to marshal the ACME issuer", "error", err)
+			}
+			if err := r.AddToKustomization("cert-manager", kubernetes.ACMEIssuer+".yaml", "resources", issuer); err != nil {
+				log.Fatalw("failed to add the ACME issuer to the repo", "error", err)
+			}
+		}
 		if ca != nil {
 			if err := r.TrustCA("https://localhost:3000/", ca); err != nil {
 				log.Fatalw("failed to trust pivot CA in the infra repo", "error", err)
@@ -167,6 +186,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			Keys:          signingKeys,
 			Agents:        r.Versions.ArgoCDAgent != "",
 		}
+		if public.ACME != nil {
+			argo.PublicRoots = public.ACME.Roots
+		}
 		if r.Versions.Crucible != "" {
 			argo.WorkloadGitHost = hubGit.Host
 		}
@@ -184,6 +206,11 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			}
 			if err := in.install(ctx, name, values); err != nil {
 				log.Fatalw("failed to install "+name, "error", err)
+			}
+		}
+		if r.Versions.ExternalDNS != "" {
+			if err := installExternalDNS(ctx, in, public.DNS, hostOnly(remote)); err != nil {
+				log.Fatalw("failed to install external-dns", "error", err)
 			}
 		}
 		if r.Versions.Crucible != "" {
@@ -256,6 +283,15 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		repoURL = "https://" + remote + "/infra/infra.git"
 		if err := r.AddRemote("origin", repoURL); err != nil {
 			log.Fatalw("failed to add remote", "error", err)
+		}
+		// The forge's Ingress at --remote serves a certificate from the
+		// pivot CA too, so origin trusts it as local does. With ACME it's
+		// publicly trusted instead, and git's sslCAInfo would replace the
+		// system's CAs, so origin keeps them.
+		if ca != nil && public.ACME == nil {
+			if err := r.TrustCA("https://"+remote+"/", ca); err != nil {
+				log.Fatalw("failed to trust pivot CA for "+remote+" in the infra repo", "error", err)
+			}
 		}
 		if !dryRun {
 			go func() {
@@ -554,6 +590,7 @@ func versionsFromFlags() git.Versions {
 		ForgeOperator:  viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
 		Crucible:       crucibleVersion(),
 		ArgoCDAgent:    agentVersion(),
+		ExternalDNS:    externalDNSVersion(),
 	}
 }
 
@@ -700,6 +737,42 @@ func init() {
 	if err := viper.BindPFlag("PIVOT_WORKLOAD_ALLOW_FROM", runCmd.Flags().Lookup("workload-allow-from")); err != nil {
 		panic(err)
 	}
+	runCmd.Flags().String("acme-email", "",
+		"get publicly trusted certificates for --remote and --argocd-host with ACME, with this account email "+
+			"(from the pivot CA if not set) [env PIVOT_ACME_EMAIL]")
+	runCmd.Flags().String("acme-server", kubernetes.LetsEncrypt,
+		"ACME directory URL; Let's Encrypt staging is "+kubernetes.LetsEncryptStaging+" [env PIVOT_ACME_SERVER]")
+	runCmd.Flags().String("acme-solver", string(kubernetes.HTTP01),
+		"how the ACME server checks the hosts: http01 (through the Ingress, on port 80), "+
+			"or dns01 (with --dns-provider) [env PIVOT_ACME_SOLVER]")
+	runCmd.Flags().String("acme-ca-file", "",
+		"PEM roots the ACME server's certificates chain to; pivot knows Let's Encrypt's [env PIVOT_ACME_CA_FILE]")
+	runCmd.Flags().String("dns-provider", "",
+		"DNS provider for --acme-solver dns01 and --external-dns: cloudflare, digitalocean or route53 "+
+			"[env PIVOT_DNS_PROVIDER]")
+	runCmd.Flags().String("dns-zone", "",
+		"DNS zone --remote and --argocd-host are in, such as example.com; only it is used "+
+			"[env PIVOT_DNS_ZONE]")
+	runCmd.Flags().String("dns-credentials-file", "",
+		"file of the DNS provider's credentials, as KEY=value lines: CF_API_TOKEN, DO_TOKEN, or "+
+			"AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY [env PIVOT_DNS_CREDENTIALS_FILE]")
+	runCmd.Flags().Bool("external-dns", false,
+		"install external-dns, which publishes --remote and --argocd-host with --dns-provider "+
+			"[env PIVOT_EXTERNAL_DNS]")
+	for _, f := range []struct{ flag, env string }{
+		{"acme-email", "PIVOT_ACME_EMAIL"},
+		{"acme-server", "PIVOT_ACME_SERVER"},
+		{"acme-solver", "PIVOT_ACME_SOLVER"},
+		{"acme-ca-file", "PIVOT_ACME_CA_FILE"},
+		{"dns-provider", "PIVOT_DNS_PROVIDER"},
+		{"dns-zone", "PIVOT_DNS_ZONE"},
+		{"dns-credentials-file", "PIVOT_DNS_CREDENTIALS_FILE"},
+		{"external-dns", "PIVOT_EXTERNAL_DNS"},
+	} {
+		if err := viper.BindPFlag(f.env, runCmd.Flags().Lookup(f.flag)); err != nil {
+			panic(err)
+		}
+	}
 	for _, f := range []struct{ flag, env, def string }{
 		{"argocd-version", "PIVOT_ARGOCD_VERSION", git.DefaultVersions.ArgoCD},
 		{"cert-manager-version", "PIVOT_CERT_MANAGER_VERSION", git.DefaultVersions.CertManager},
@@ -707,6 +780,7 @@ func init() {
 		{"cnpg-version", "PIVOT_CNPG_VERSION", git.DefaultVersions.CNPG},
 		{"forge-operator-version", "PIVOT_FORGE_OPERATOR_VERSION", git.DefaultVersions.ForgeOperator},
 		{"crucible-version", "PIVOT_CRUCIBLE_VERSION", git.DefaultVersions.Crucible},
+		{"external-dns-version", "PIVOT_EXTERNAL_DNS_VERSION", git.DefaultVersions.ExternalDNS},
 	} {
 		runCmd.Flags().String(f.flag, f.def,
 			"release tag to install; it must be one pivot pins a chart for [env "+f.env+"]")

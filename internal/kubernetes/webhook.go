@@ -16,7 +16,8 @@ import (
 //
 //   - argocd-server gets a certificate from the pivot CA, in the
 //     argocd-server-tls Secret it serves with when that exists. Its
-//     Ingress serves the same one at --argocd-host.
+//     Ingress serves the same one at --argocd-host, or with ACME another,
+//     argocd-server-ingress-tls, from the ACME server.
 //   - The Forge trusts the pivot CA for its own requests
 //     (spec.trustCertIssuer), and lets webhooks reach ArgoServerHost
 //     (spec.webhookHosts).
@@ -48,8 +49,17 @@ const (
 
 // ArgoServerCertificate is argocd-server's certificate from the pivot CA,
 // for its in-cluster names, so Gitea can verify it, and for argoHost, where
-// its Ingress serves it.
+// its Ingress serves it. With an empty argoHost it names only the
+// in-cluster names, for when the Ingress has a certificate of its own.
 func ArgoServerCertificate(argoHost string) *unstructured.Unstructured {
+	names := []interface{}{
+		"argocd-server",
+		"argocd-server." + ARGOCD,
+		ArgoServerHost,
+	}
+	if argoHost != "" {
+		names = append(names, argoHost)
+	}
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: certManagerGroup + "/v1",
 		KIND:       kindCertificate,
@@ -57,12 +67,7 @@ func ArgoServerCertificate(argoHost string) *unstructured.Unstructured {
 		SPEC: map[string]interface{}{
 			secretNameKey: argoServerTLS,
 			"issuerRef":   clusterIssuerRef(CAName),
-			"dnsNames": []interface{}{
-				"argocd-server",
-				"argocd-server." + ARGOCD,
-				ArgoServerHost,
-				argoHost,
-			},
+			"dnsNames":    names,
 		},
 	}}
 }
@@ -90,16 +95,22 @@ func WebhookHosts() []interface{} {
 }
 
 // CreateArgoWebhook issues argocd-server's certificate, for its in-cluster
-// names and argoHost, and stores secret
+// names and argoHost (with ACME, the certificate for argoHost is its
+// Ingress's own, from ACMEIssuer), and stores secret
 // where Gitea signs the infra repo's webhook with it and Argo CD checks it.
 // Argo CD and the pivot namespace must exist; the Repo that uses the secret
 // is created after.
 func (k *K8s) CreateArgoWebhook(argoHost, secret string) error {
-	cert := ArgoServerCertificate(argoHost)
-	k.list[webhookCert] = []*unstructured.Unstructured{cert}
-	k.record(cert)
-	if err := k.retry("cert-manager webhook", func() error { return k.create(certificatesGVR, cert) }); err != nil {
-		return err
+	certs := []*unstructured.Unstructured{ArgoServerCertificate(argoHost)}
+	if k.acme != nil {
+		certs = []*unstructured.Unstructured{ArgoServerCertificate(""), argoIngressCertificate(argoHost)}
+	}
+	k.list[webhookCert] = certs
+	for _, cert := range certs {
+		k.record(cert)
+		if err := k.retry("cert-manager webhook", func() error { return k.create(certificatesGVR, cert) }); err != nil {
+			return err
+		}
 	}
 	s := &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: "v1",
@@ -132,11 +143,19 @@ func (k *K8s) CreateArgoWebhook(argoHost, secret string) error {
 }
 
 // ArgoWebhookYAML returns the objects CreateArgoWebhook created that belong
-// in the infra repo: argocd-server's certificate.
+// in the infra repo: argocd-server's certificate, and with ACME its
+// Ingress's.
 func (k *K8s) ArgoWebhookYAML() ([]byte, error) {
 	if len(k.list[webhookCert]) == 0 {
 		return nil, errors.New("no objects to write, you may need to run CreateArgoWebhook first")
 	}
-	y, err := goyaml.Marshal(k.list[webhookCert][0].Object)
-	return append([]byte("---\n"), y...), errors.Wrap(err, "")
+	var out []byte
+	for _, cert := range k.list[webhookCert] {
+		y, err := goyaml.Marshal(cert.Object)
+		if err != nil {
+			return nil, errors.Wrap(err, "")
+		}
+		out = append(append(out, "---\n"...), y...)
+	}
+	return out, nil
 }

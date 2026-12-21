@@ -5,6 +5,7 @@
 | [Prerequisites](prerequisites.md) | What the cluster and your workstation need, and what `--dry-run` does | [#225](https://github.com/hyperspike/pivot/issues/225), [#234](https://github.com/hyperspike/pivot/issues/234) |
 | [Workflow](workflow.md) | What `pivot run` does, step by step | [#209](https://github.com/hyperspike/pivot/issues/209), [#243](https://github.com/hyperspike/pivot/issues/243) |
 | [Security model](security-model.md) | Who can change the cluster, and how Argo CD decides what to sync | [#227](https://github.com/hyperspike/pivot/issues/227), [#243](https://github.com/hyperspike/pivot/issues/243), [#240](https://github.com/hyperspike/pivot/issues/240) |
+| [DNS and TLS](dns-and-tls.md) | What has to resolve and from where, publicly trusted certificates with ACME, and external-dns | [#236](https://github.com/hyperspike/pivot/issues/236), [#225](https://github.com/hyperspike/pivot/issues/225) |
 | [Day 2](day-2.md) | Making changes, the sync policy, adding apps, and secrets | [#233](https://github.com/hyperspike/pivot/issues/233), [#228](https://github.com/hyperspike/pivot/issues/228) |
 | [Upgrading](upgrading.md) | Upgrading components, and migrating older `infra` repos | [#229](https://github.com/hyperspike/pivot/issues/229), [#235](https://github.com/hyperspike/pivot/issues/235) |
 | [Disaster recovery](disaster-recovery.md) | What's lost with the cluster, and how to rebuild | [#222](https://github.com/hyperspike/pivot/issues/222), [#237](https://github.com/hyperspike/pivot/issues/237) |

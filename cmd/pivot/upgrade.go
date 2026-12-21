@@ -117,6 +117,7 @@ var componentRepos = map[string]string{
 	chart.ForgeOperator:  "hyperspike/forge-operator",
 	chart.Crucible:       "hyperspike/crucible",
 	chart.ArgoCDAgent:    "argoproj-labs/argocd-agent",
+	chart.ExternalDNS:    "kubernetes-sigs/external-dns",
 }
 
 // componentByName returns the component a name on the command line names:

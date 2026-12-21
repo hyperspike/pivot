@@ -28,6 +28,9 @@ const (
 	// ArgoCDAgent is argocd-agent's principal, which workload clusters'
 	// agents connect to. It's installed with Crucible.
 	ArgoCDAgent = "argocd-agent-principal"
+	// ExternalDNS publishes the Ingresses' hosts with a DNS provider.
+	// pivot installs it only with --external-dns.
+	ExternalDNS = "external-dns"
 )
 
 // source is a Source before its keys are loaded.
@@ -39,9 +42,9 @@ type source struct {
 // The components' charts, by the name pivot calls the component. Each is
 // pushed with helm push, so its .prov is a layer of the OCI artifact.
 //
-// argocd-agent signs its charts with cosign and publishes no .prov, so pivot
-// checks its chart only against the pinned digest. Check the signature by
-// hand before pinning a new one: see keys/README.md.
+// argocd-agent and external-dns sign their charts with cosign and publish
+// no .prov, so pivot checks their charts only against the pinned digest.
+// Check the signature by hand before pinning a new one: see keys/README.md.
 var sources = map[string]source{
 	ArgoCD: {ArgoCD, "ghcr.io/argoproj/argo-helm/argo-cd",
 		"argo-helm.asc", []string{"2B8F22F57260EFA67BE1C5824B11F800CD9D2252"}},
@@ -56,6 +59,7 @@ var sources = map[string]source{
 	Crucible: {Crucible, "ghcr.io/hyperspike/charts/crucible",
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
 	ArgoCDAgent: {chart: ArgoCDAgent, repository: "ghcr.io/argoproj-labs/argocd-agent/argocd-agent-principal"},
+	ExternalDNS: {chart: ExternalDNS, repository: "registry.k8s.io/external-dns/charts/external-dns"},
 }
 
 // Sources returns the components' charts, by the name pivot calls the
@@ -123,6 +127,11 @@ var DefaultPins = map[string]Pin{
 		AppVersion: "v0.10.1",
 		Release:    "v0.11.1",
 		Digest:     "sha256:1dbd93a8de90f336a5862efc49d7841165d5b1a45e41309877cd66b041bb8c2e",
+	},
+	ExternalDNS: {
+		Version:    "1.24.0",
+		AppVersion: "0.24.0",
+		Digest:     "sha256:5bd5e88c90ff1cbf60317f09c81e4e5f5d399078318f5fd9719568d7ee3ff607",
 	},
 }
 

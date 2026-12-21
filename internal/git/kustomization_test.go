@@ -123,12 +123,18 @@ func TestTrustCA(t *testing.T) {
 	if err := s.TrustCA("https://localhost:3000/", []byte("PEM")); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.TrustCA("https://git.example.com/", []byte("PEM")); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := os.ReadFile(filepath.Join(dir, ".git", "config"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(cfg), `[http "https://localhost:3000/"]`) || !strings.Contains(string(cfg), "sslCAInfo") {
 		t.Errorf("config:\n%s", cfg)
+	}
+	if !strings.Contains(string(cfg), `[http "https://git.example.com/"]`) {
+		t.Errorf("both remotes should trust the CA, config:\n%s", cfg)
 	}
 	if string(s.CABundle) != "PEM" {
 		t.Error("CABundle not set")

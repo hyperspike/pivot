@@ -32,6 +32,47 @@ type ArgoSettings struct {
 	// if this is a hub. argocd-server does too, to look up the commit to
 	// sync.
 	WorkloadGitHost string
+	// PublicRoots, with ACME, are the roots the certificates of GiteaHost
+	// and ArgoHost chain to: the ACME server's (ACME.Roots). They're nil
+	// when those certificates are from the pivot CA.
+	PublicRoots []byte
+}
+
+// ingressTLS sets the tls of argocd-server's Ingress: argocd-server-tls,
+// or with PublicRoots the Ingress's own certificate, argocd-server-ingress-tls.
+func (s ArgoSettings) ingressTLS(ingress map[string]interface{}) {
+	if len(s.PublicRoots) == 0 {
+		// The chart's tls takes its certificate from argocd-server-tls.
+		ingress["tls"] = true
+		return
+	}
+	ingress["extraTls"] = []interface{}{map[string]interface{}{
+		"hosts":      []interface{}{s.ArgoHost},
+		"secretName": argoIngressTLS,
+	}}
+}
+
+// publicCA is what GiteaHost's certificate is checked against.
+func (s ArgoSettings) publicCA() []byte {
+	if len(s.PublicRoots) > 0 {
+		return s.PublicRoots
+	}
+	return s.CA
+}
+
+// joinPEM joins PEM bundles, each ending in a newline.
+func joinPEM(bundles ...[]byte) []byte {
+	var out []byte
+	for _, b := range bundles {
+		if len(b) == 0 {
+			continue
+		}
+		out = append(out, b...)
+		if b[len(b)-1] != '\n' {
+			out = append(out, '\n')
+		}
+	}
+	return out
 }
 
 // Values returns s as Argo CD chart values:
@@ -39,8 +80,9 @@ type ArgoSettings struct {
 //     argocd-server's Ingress
 //   - argocd-server's Ingress, on forge-operator's ingress class, with the
 //     argocd-server-tls certificate from the pivot CA, which also names
-//     ArgoHost (ArgoServerCertificate). argocd-server serves TLS itself, so
-//     the ingress controller talks HTTPS to it.
+//     ArgoHost (ArgoServerCertificate), or with PublicRoots the ACME
+//     certificate argocd-server-ingress-tls. argocd-server serves TLS
+//     itself, so the ingress controller talks HTTPS to it.
 //   - SSO through Gitea at https://GiteaHost, in argocd-cm's oidc.config.
 //     The client credentials are references to the OAuthApps' Secrets, not
 //     values. The local admin account is left enabled as a break-glass
@@ -48,7 +90,10 @@ type ArgoSettings struct {
 //   - RBAC in argocd-rbac-cm: the infra org's admin team are Argo CD
 //     admins, its readers team read-only, and anyone else who signs in has
 //     no access.
-//   - argocd-tls-certs-cm, trusting the pivot CA for Gitea's hosts
+//   - argocd-tls-certs-cm, trusting the pivot CA for Gitea's hosts. With
+//     PublicRoots, GiteaHost is trusted with them instead, and the
+//     in-cluster host with both: Argo CD checks the registry's token
+//     endpoint, at GiteaHost, with the in-cluster host's CAs.
 //   - argocd-gpg-keys-cm, holding Keys
 //   - on a hub with Agents, argocd-server's --application-namespaces, so it
 //     shows the Applications of every agent. It's a flag and not the
@@ -67,7 +112,7 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 		ClientSecret:    "$" + ArgoOAuthSecret + ":clientSecret",
 		CLIClientID:     "$" + ArgoCLIOAuthSecret + ":clientID",
 		RequestedScopes: []string{"openid", "profile", "email", "groups"},
-		RootCA:          string(s.CA),
+		RootCA:          string(s.publicCA()),
 	})
 	if err != nil {
 		return nil, errors.Wrap(err, "")
@@ -80,28 +125,29 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 				"g, " + infraOrg + ":" + ReadersTeam + ", role:readonly\n",
 		},
 	}
+	certs := map[string]interface{}{}
 	if len(s.CA) > 0 {
-		certs := map[string]interface{}{
-			s.InClusterHost: string(s.CA),
-			s.GiteaHost:     string(s.CA),
-		}
+		certs[s.InClusterHost] = string(joinPEM(s.CA, s.PublicRoots))
 		if s.WorkloadGitHost != "" {
 			certs[s.WorkloadGitHost] = string(s.CA)
 		}
+	}
+	if ca := s.publicCA(); len(ca) > 0 {
+		certs[s.GiteaHost] = string(ca)
+	}
+	if len(certs) > 0 {
 		configs["tls"] = map[string]interface{}{"certificates": certs}
 	}
 	if len(s.Keys) > 0 {
 		configs["gpg"] = map[string]interface{}{"keys": gpgKeyData(s.Keys)}
 	}
-	server := map[string]interface{}{
-		"ingress": map[string]interface{}{
-			"enabled":          true,
-			"ingressClassName": ingressClass,
-			ANNOTATIONS:        map[string]interface{}{nginxBackendProtocol: "HTTPS"},
-			// The chart's tls takes its certificate from argocd-server-tls.
-			"tls": true,
-		},
+	ingress := map[string]interface{}{
+		"enabled":          true,
+		"ingressClassName": ingressClass,
+		ANNOTATIONS:        map[string]interface{}{nginxBackendProtocol: "HTTPS"},
 	}
+	s.ingressTLS(ingress)
+	server := map[string]interface{}{"ingress": ingress}
 	if s.Agents {
 		server["extraArgs"] = []string{"--application-namespaces=*"}
 	}
