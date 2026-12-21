@@ -3,6 +3,11 @@
 export CILIUM_CLI_MODE=classic
 # $0, not BASH_SOURCE, and no &>: /bin/sh may be dash, where neither works.
 export SCRIPT_DIR=$( cd -- "$( dirname -- "$0" )" >/dev/null 2>&1 && pwd )
+# Memory for every node. minikube node add has no --memory: the first one
+# resets the profile to 2200MB, which the later ones copy, unless minikube's
+# own memory setting is set, so it's passed to node add as MINIKUBE_MEMORY.
+# The ISO's root filesystem takes about 1GB of it.
+MEMORY=${MEMORY:-4g}
 
 
 bootcluster_linux() {
@@ -24,7 +29,7 @@ metadata:
 data:
   description: This CM intentioanlly left blank to fake out minikube/kubeadm
 " > blank.yaml
-	minikube start --memory 4g --container-runtime=cri-o \
+	minikube start --memory "$MEMORY" --container-runtime=cri-o \
 		--kubernetes-version=v${K8S_VERSION} \
 		--extra-config kubeadm.pod-network-cidr=$podcidr \
 		--service-cluster-ip-range $servicecidr \
@@ -80,8 +85,8 @@ data:
 		--set nodePort.enabled=true \
 		--set k8sServicePort=8443 >> .cni-$name.yaml
 	minikube kubectl  -p $name --  apply -f .cni-$name.yaml
-	minikube node add -p $name
-	minikube node add -p $name
+	MINIKUBE_MEMORY=$MEMORY minikube node add -p $name
+	MINIKUBE_MEMORY=$MEMORY minikube node add -p $name
 	# PVCs on the worker nodes aren't writable by rootless pods without this.
 	minikube kubectl -p $name -- apply -f ${SCRIPT_DIR}/storage.yaml
 	# sleep 15 #@TODO build a watch loop
@@ -93,7 +98,7 @@ bootcluster_macos() {
 	podcidr=$3
 	servicecidr=$4
 
-	minikube start --memory 4g --container-runtime=cri-o \
+	minikube start --memory "$MEMORY" --container-runtime=cri-o \
 		--kubernetes-version=v${K8S_VERSION} \
 		--extra-config kubeadm.pod-network-cidr=$podcidr \
 		--service-cluster-ip-range $servicecidr \
