@@ -1,9 +1,9 @@
 # Values for the Argo CD chart (argo-cd), installed as release "argocd".
 #
 # pivot run adds the settings it generates for this cluster (the public URL,
-# SSO, RBAC, the pivot CA and the commit signing keys) at the end, under
-# global and configs, and server on a crucible hub, so none may be set above
-# them.
+# SSO, RBAC, the pivot CA, the commit signing keys, and argocd-server's
+# Ingress) at the end, under global, configs and server, so none may be set
+# above them.
 
 crds:
   install: true

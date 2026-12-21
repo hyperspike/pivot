@@ -46,7 +46,7 @@ The forge tells Argo CD about each push to `infra`, so a merge is applied within
 
 For the forge to reach argocd-server and verify it:
 
-- argocd-server serves a certificate from the pivot CA (`argocd/argocd-server-tls.yaml`). It uses the `argocd-server-tls` Secret in place of its self-signed certificate.
+- argocd-server serves a certificate from the pivot CA (`argocd/argocd-server-tls.yaml`). It uses the `argocd-server-tls` Secret in place of its self-signed certificate, and so does its Ingress at `<--argocd-host>`.
 - The Forge sets `trustCertIssuer: true`, so the forge trusts the pivot CA for its own requests. This needs forge-operator v0.9.0 or later.
 - The Forge's `spec.webhookHosts` lists `argocd-server.argocd.svc`, since the forge refuses in-cluster addresses by default. forge-operator writes it to the forge's allow list in the form each release reads, with argocd-server's ClusterIP for Gitea 28 and later, which only admit a private address by its IP. A repo whose Forge still has the `[webhook] ALLOWED_HOST_LIST` pivot used to set in `spec.config` loses its webhook on Gitea 28; see [The forge's webhook allow list](upgrading.md#the-forges-webhook-allow-list).
 

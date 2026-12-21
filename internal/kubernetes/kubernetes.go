@@ -46,6 +46,11 @@ const (
 	GITEA = "gitea"
 	DATA  = "data"
 	TYPE  = "type"
+	// ANNOTATIONS is an object's metadata.annotations.
+	ANNOTATIONS = "annotations"
+	// SERVER is an Argo CD destination's server, and the Argo CD chart's
+	// argocd-server values.
+	SERVER = "server"
 
 	kindCRD           = "CustomResourceDefinition"
 	kindClusterIssuer = "ClusterIssuer"
@@ -473,7 +478,7 @@ func (k *K8s) appProject(keyIDs []string, charts []ChartApp) (*unstructured.Unst
 	sort.Strings(namespaces)
 	destinations := make([]interface{}, 0, len(namespaces))
 	for _, ns := range namespaces {
-		destinations = append(destinations, map[string]interface{}{"server": inClusterServer, NAMESPACE: ns})
+		destinations = append(destinations, map[string]interface{}{SERVER: inClusterServer, NAMESPACE: ns})
 	}
 	kinds := maps.Keys(k.clusterKinds)
 	sort.Slice(kinds, func(i, j int) bool { return kinds[i].String() < kinds[j].String() })
@@ -509,7 +514,7 @@ func (k *K8s) repoSecret(name, kind, url, readerPassword string) *unstructured.U
 			METADATA: map[string]interface{}{
 				NAME:      name,
 				NAMESPACE: ARGOCD,
-				"annotations": map[string]interface{}{
+				ANNOTATIONS: map[string]interface{}{
 					"managed-by": "argocd.argoproj.io",
 				},
 				"labels": map[string]interface{}{
@@ -570,14 +575,14 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, char
 					"app.kubernetes.io/managed-by": "argocd.argoproj.io",
 					"app.kubernetes.io/instance":   INIT,
 				},
-				"annotations": map[string]interface{}{
+				ANNOTATIONS: map[string]interface{}{
 					"argocd.argoproj.io/manifest-generate-paths": ".", // this is the path to the kustomization.yaml
 				},
 			},
 			SPEC: map[string]interface{}{
 				"destination": map[string]interface{}{
 					NAMESPACE: ARGOCD,
-					"server":  inClusterServer,
+					SERVER:    inClusterServer,
 				},
 				"project": Project,
 				"source": map[string]interface{}{
@@ -610,7 +615,7 @@ func appMetadata() map[string]interface{} {
 			"app.kubernetes.io/managed-by": "argocd.argoproj.io",
 			"app.kubernetes.io/instance":   pathTemplate,
 		},
-		"annotations": map[string]interface{}{
+		ANNOTATIONS: map[string]interface{}{
 			// Only commits that change the Application's directory make
 			// Argo CD render it again.
 			"argocd.argoproj.io/manifest-generate-paths": ".",
@@ -664,7 +669,7 @@ func (k *K8s) dirApps() *unstructured.Unstructured {
 	return applicationSet(INIT, elements, map[string]interface{}{
 		"destination": map[string]interface{}{
 			NAMESPACE: ARGOCD,
-			"server":  inClusterServer,
+			SERVER:    inClusterServer,
 		},
 		"project": Project,
 		"source": map[string]interface{}{
@@ -699,7 +704,7 @@ func (k *K8s) chartApps(charts []ChartApp) *unstructured.Unstructured {
 	return applicationSet(ChartsAppSet, elements, map[string]interface{}{
 		"destination": map[string]interface{}{
 			NAMESPACE: "{{.namespace}}",
-			"server":  inClusterServer,
+			SERVER:    inClusterServer,
 		},
 		"project": Project,
 		"sources": []interface{}{

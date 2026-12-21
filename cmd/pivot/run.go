@@ -199,7 +199,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err != nil {
 			log.Fatalw("failed to generate the webhook secret", "error", err)
 		}
-		if err := k8s.CreateArgoWebhook(webhookSecret); err != nil {
+		if err := k8s.CreateArgoWebhook(argoHost, webhookSecret); err != nil {
 			log.Fatalw("failed to set up the webhook from "+forge.Title()+" to Argo CD", "error", err)
 		}
 		cert, err := k8s.ArgoWebhookYAML()

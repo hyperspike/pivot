@@ -15,7 +15,8 @@ import (
 // applied within seconds instead of at Argo CD's next poll (#230).
 //
 //   - argocd-server gets a certificate from the pivot CA, in the
-//     argocd-server-tls Secret it serves with when that exists.
+//     argocd-server-tls Secret it serves with when that exists. Its
+//     Ingress serves the same one at --argocd-host.
 //   - The Forge trusts the pivot CA for its own requests
 //     (spec.trustCertIssuer), and lets webhooks reach ArgoServerHost
 //     (spec.webhookHosts).
@@ -46,8 +47,9 @@ const (
 )
 
 // ArgoServerCertificate is argocd-server's certificate from the pivot CA,
-// for its in-cluster names, so Gitea can verify it.
-func ArgoServerCertificate() *unstructured.Unstructured {
+// for its in-cluster names, so Gitea can verify it, and for argoHost, where
+// its Ingress serves it.
+func ArgoServerCertificate(argoHost string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: certManagerGroup + "/v1",
 		KIND:       kindCertificate,
@@ -59,6 +61,7 @@ func ArgoServerCertificate() *unstructured.Unstructured {
 				"argocd-server",
 				"argocd-server." + ARGOCD,
 				ArgoServerHost,
+				argoHost,
 			},
 		},
 	}}
@@ -86,12 +89,13 @@ func WebhookHosts() []interface{} {
 	return []interface{}{ArgoServerHost}
 }
 
-// CreateArgoWebhook issues argocd-server's certificate, and stores secret
+// CreateArgoWebhook issues argocd-server's certificate, for its in-cluster
+// names and argoHost, and stores secret
 // where Gitea signs the infra repo's webhook with it and Argo CD checks it.
 // Argo CD and the pivot namespace must exist; the Repo that uses the secret
 // is created after.
-func (k *K8s) CreateArgoWebhook(secret string) error {
-	cert := ArgoServerCertificate()
+func (k *K8s) CreateArgoWebhook(argoHost, secret string) error {
+	cert := ArgoServerCertificate(argoHost)
 	k.list[webhookCert] = []*unstructured.Unstructured{cert}
 	k.record(cert)
 	if err := k.retry("cert-manager webhook", func() error { return k.create(certificatesGVR, cert) }); err != nil {

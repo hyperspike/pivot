@@ -90,3 +90,28 @@ func TestArgoSettingsValues(t *testing.T) {
 		t.Error("rootCA set without a CA")
 	}
 }
+
+// argocd-server's Ingress is at global.domain, with argocd-server-tls, and
+// talks HTTPS to argocd-server; a hub's agents add to server, not replace it.
+func TestArgoSettingsIngress(t *testing.T) {
+	for _, agents := range []bool{false, true} {
+		v, err := ArgoSettings{ArgoHost: "argocd.example.com", GiteaHost: "g", InClusterHost: "i", Agents: agents}.Values()
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := v["server"].(map[string]interface{})
+		ingress := server["ingress"].(map[string]interface{})
+		if ingress["enabled"] != true || ingress["tls"] != true || ingress["ingressClassName"] != ingressClass {
+			t.Errorf("agents %v: ingress = %v", agents, ingress)
+		}
+		if _, ok := ingress["hostname"]; ok {
+			t.Errorf("agents %v: hostname set; the chart takes global.domain", agents)
+		}
+		if a := ingress["annotations"].(map[string]interface{}); a[nginxBackendProtocol] != "HTTPS" {
+			t.Errorf("agents %v: annotations = %v", agents, a)
+		}
+		if _, ok := server["extraArgs"]; ok != agents {
+			t.Errorf("agents %v: extraArgs = %v", agents, server["extraArgs"])
+		}
+	}
+}

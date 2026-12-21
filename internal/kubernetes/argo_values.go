@@ -35,7 +35,12 @@ type ArgoSettings struct {
 }
 
 // Values returns s as Argo CD chart values:
-//   - global.domain, which sets argocd-cm's url
+//   - global.domain, which sets argocd-cm's url, and the host of
+//     argocd-server's Ingress
+//   - argocd-server's Ingress, on forge-operator's ingress class, with the
+//     argocd-server-tls certificate from the pivot CA, which also names
+//     ArgoHost (ArgoServerCertificate). argocd-server serves TLS itself, so
+//     the ingress controller talks HTTPS to it.
 //   - SSO through Gitea at https://GiteaHost, in argocd-cm's oidc.config.
 //     The client credentials are references to the OAuthApps' Secrets, not
 //     values. The local admin account is left enabled as a break-glass
@@ -88,12 +93,22 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 	if len(s.Keys) > 0 {
 		configs["gpg"] = map[string]interface{}{"keys": gpgKeyData(s.Keys)}
 	}
+	server := map[string]interface{}{
+		"ingress": map[string]interface{}{
+			"enabled":          true,
+			"ingressClassName": ingressClass,
+			ANNOTATIONS:        map[string]interface{}{nginxBackendProtocol: "HTTPS"},
+			// The chart's tls takes its certificate from argocd-server-tls.
+			"tls": true,
+		},
+	}
+	if s.Agents {
+		server["extraArgs"] = []string{"--application-namespaces=*"}
+	}
 	values := map[string]interface{}{
 		"global":  map[string]interface{}{"domain": s.ArgoHost},
 		"configs": configs,
-	}
-	if s.Agents {
-		values["server"] = map[string]interface{}{"extraArgs": []string{"--application-namespaces=*"}}
+		SERVER:    server,
 	}
 	return values, nil
 }

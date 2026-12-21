@@ -37,10 +37,9 @@ The logos in the diagrams are credited in [Logo credits](workflow.md#logo-credit
 
 1. creates the kind cluster `pivot-e2e`, installs ingress-nginx, and rewrites `git.pivot.test` and `argocd.pivot.test` to the ingress controller in CoreDNS, so they resolve from inside the cluster;
 2. runs `pivot check --pre`, then `pivot run`;
-3. adds an Ingress for argocd-server at `argocd.pivot.test`, which pivot doesn't create;
-4. waits for every `pivot check` check to pass;
-5. checks SSO: `https://argocd.pivot.test/auth/login` must redirect to the forge's `/login/oauth/authorize`. argocd-server only gets there if it can discover the forge's OIDC provider;
-6. checks the GitOps loop: through the forge's API, it adds a ConfigMap to `gitea/gitea.yaml` on a branch, opens a pull request and merges it. Argo CD must sync the merge commit, and create the ConfigMap, within 90 seconds, and argocd-server must log that the forge's webhook asked it to refresh the `gitea` Application. Argo CD only syncs a merge the forge signed, so this also shows the forge's signing key works.
+3. waits for every `pivot check` check to pass;
+4. checks SSO: `https://argocd.pivot.test/auth/login` must redirect to the forge's `/login/oauth/authorize`. argocd-server only gets there if it can discover the forge's OIDC provider;
+5. checks the GitOps loop: through the forge's API, it adds a ConfigMap to `gitea/gitea.yaml` on a branch, opens a pull request and merges it. Argo CD must sync the merge commit, and create the ConfigMap, within 90 seconds, and argocd-server must log that the forge's webhook asked it to refresh the `gitea` Application. Argo CD only syncs a merge the forge signed, so this also shows the forge's signing key works.
 
 If anything fails, it prints pods, events, logs and the Applications' conditions, and saves more in `$ARTIFACTS`. Then it deletes the cluster.
 
