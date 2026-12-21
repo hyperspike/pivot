@@ -35,6 +35,27 @@ cosign verify registry.k8s.io/external-dns/charts/external-dns:<version> \
 Then pin the digest of the chart layer of the manifest it verified, as for
 argocd-agent.
 
+bank-vaults' vault-operator signs its charts with cosign in its release
+workflow, at the release's tag:
+
+```sh
+cosign verify ghcr.io/bank-vaults/helm-charts/vault-operator:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/bank-vaults/vault-operator/.github/workflows/artifacts.yaml@refs/tags/v<version>
+```
+
+External Secrets Operator publishes a `.prov` too, but not the key that signs
+it (fingerprint `D2A9A3D3B857F1B0BC1054F4C44DE657075E384F`, on no keyserver or
+Artifact Hub), so pivot checks its chart by cosign as well:
+
+```sh
+cosign verify ghcr.io/external-secrets/charts/external-secrets:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/external-secrets/external-secrets/.github/workflows/helm.yml@refs/heads/main
+```
+
+Pin the digest of each one's chart layer, as for argocd-agent.
+
 Check a file against its fingerprint with:
 
 ```sh

@@ -420,9 +420,21 @@ func (k *K8s) CreateCA() ([]byte, error) {
 	if k.dryRun {
 		return nil, nil
 	}
+	return k.readCA()
+}
+
+// readCA waits for the pivot CA's Secret and returns its ca.crt.
+func (k *K8s) readCA() ([]byte, error) {
 	var ca []byte
 	err := k.retry("pivot CA certificate", func() error {
 		secret, err := k.client.Resource(secretsGVR).Namespace(CertManagerNamespace).Get(k.ctx, CAName, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			// Say why, if cert-manager knows: with OpenBao, a
+			// misconfigured issuer only shows up here.
+			if why := k.notIssued(CertManagerNamespace, CAName); why != "" {
+				return fmt.Errorf("%w: %s", err, why)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -433,6 +445,24 @@ func (k *K8s) CreateCA() ([]byte, error) {
 		return err
 	})
 	return ca, err
+}
+
+// notIssued returns why cert-manager hasn't issued the Certificate
+// namespace/name, from its Issuing condition, or "" if it doesn't say.
+func (k *K8s) notIssued(namespace, name string) string {
+	cert, err := k.client.Resource(certificatesGVR).Namespace(namespace).Get(k.ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	conditions, _, _ := unstructured.NestedSlice(cert.Object, "status", "conditions")
+	for _, c := range conditions {
+		c, ok := c.(map[string]interface{})
+		if ok && c[TYPE] == "Issuing" && c["status"] == "False" {
+			msg, _ := c["message"].(string)
+			return msg
+		}
+	}
+	return ""
 }
 
 func secretValue(secret *unstructured.Unstructured, key string) ([]byte, error) {

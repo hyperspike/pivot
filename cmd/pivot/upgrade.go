@@ -110,14 +110,16 @@ const localRemote = "local"
 // componentRepos are the GitHub repos the components are released from, as
 // the infra repo's README links them.
 var componentRepos = map[string]string{
-	chart.ArgoCD:         "argoproj/argo-cd",
-	chart.CertManager:    "cert-manager/cert-manager",
-	chart.CloudNativePG:  "cloudnative-pg/cloudnative-pg",
-	chart.ValkeyOperator: "hyperspike/valkey-operator",
-	chart.ForgeOperator:  "hyperspike/forge-operator",
-	chart.Crucible:       "hyperspike/crucible",
-	chart.ArgoCDAgent:    "argoproj-labs/argocd-agent",
-	chart.ExternalDNS:    "kubernetes-sigs/external-dns",
+	chart.ArgoCD:          "argoproj/argo-cd",
+	chart.CertManager:     "cert-manager/cert-manager",
+	chart.CloudNativePG:   "cloudnative-pg/cloudnative-pg",
+	chart.ValkeyOperator:  "hyperspike/valkey-operator",
+	chart.ForgeOperator:   "hyperspike/forge-operator",
+	chart.Crucible:        "hyperspike/crucible",
+	chart.ArgoCDAgent:     "argoproj-labs/argocd-agent",
+	chart.ExternalDNS:     "kubernetes-sigs/external-dns",
+	chart.VaultOperator:   "bank-vaults/vault-operator",
+	chart.ExternalSecrets: "external-secrets/external-secrets",
 }
 
 // componentByName returns the component a name on the command line names:

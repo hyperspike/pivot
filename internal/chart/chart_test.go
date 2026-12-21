@@ -421,6 +421,10 @@ func TestUnsignedIsDistinguishable(t *testing.T) {
 	}
 }
 
+// cosignOnly are the charts pivot checks only against their pinned
+// digest, having no key to check a .prov with.
+var cosignOnly = map[string]bool{ArgoCDAgent: true, ExternalDNS: true, VaultOperator: true, ExternalSecrets: true}
+
 // Every component has a source and a pin, and the pins are for the
 // releases pivot installs by default.
 func TestDefaultPins(t *testing.T) {
@@ -434,6 +438,8 @@ func TestDefaultPins(t *testing.T) {
 		"crucible":        v.Crucible,
 		ArgoCDAgent:       v.ArgoCDAgent,
 		ExternalDNS:       v.ExternalDNS,
+		VaultOperator:     v.VaultOperator,
+		ExternalSecrets:   v.ExternalSecrets,
 	}
 	sources, err := Sources()
 	if err != nil {
@@ -455,9 +461,9 @@ func TestDefaultPins(t *testing.T) {
 		if src.Chart != name {
 			t.Errorf("%s: source is for chart %s", name, src.Chart)
 		}
-		// argocd-agent and external-dns sign with cosign only; see
-		// sources.
-		if len(src.Signers) == 0 && name != ArgoCDAgent && name != ExternalDNS {
+		// These are checked against their cosign signatures by hand;
+		// see sources.
+		if len(src.Signers) == 0 && !cosignOnly[name] {
 			t.Errorf("%s: no signing key", name)
 		}
 		for _, e := range src.Signers {

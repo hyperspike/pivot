@@ -149,7 +149,7 @@ For building and deploying your own images from the in-cluster forge, see [#239]
 
 ## Secrets
 
-pivot doesn't install a secrets solution yet ([#228](https://github.com/hyperspike/pivot/issues/228)). **Don't commit plaintext Secrets to `infra`.** Anyone who can read the repo can read them, including the `argocd` reader, and they stay in git history.
+With `pivot run --secrets openbao`, apps' secrets go in OpenBao and External Secrets Operator syncs them into Secrets: see [Secrets with OpenBao](secrets.md). Without it, pivot installs no secrets solution ([#228](https://github.com/hyperspike/pivot/issues/228)). **Don't commit plaintext Secrets to `infra`.** Anyone who can read the repo can read them, including the `argocd` reader, and they stay in git history.
 
 Until there is one, the options are:
 

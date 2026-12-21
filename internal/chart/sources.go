@@ -31,6 +31,12 @@ const (
 	// ExternalDNS publishes the Ingresses' hosts with a DNS provider.
 	// pivot installs it only with --external-dns.
 	ExternalDNS = "external-dns"
+	// VaultOperator is bank-vaults' vault-operator, which runs OpenBao.
+	// pivot installs it, and ExternalSecrets, only with --secrets openbao.
+	VaultOperator = "vault-operator"
+	// ExternalSecrets is External Secrets Operator, which syncs secrets
+	// from OpenBao into Secrets.
+	ExternalSecrets = "external-secrets"
 )
 
 // source is a Source before its keys are loaded.
@@ -42,8 +48,10 @@ type source struct {
 // The components' charts, by the name pivot calls the component. Each is
 // pushed with helm push, so its .prov is a layer of the OCI artifact.
 //
-// argocd-agent and external-dns sign their charts with cosign and publish
-// no .prov, so pivot checks their charts only against the pinned digest.
+// argocd-agent, external-dns and vault-operator sign their charts with
+// cosign and publish no .prov, so pivot checks their charts only against the
+// pinned digest. External Secrets Operator publishes a .prov, but not the
+// key that signs it, so its chart is checked the same way.
 // Check the signature by hand before pinning a new one: see keys/README.md.
 var sources = map[string]source{
 	ArgoCD: {ArgoCD, "ghcr.io/argoproj/argo-helm/argo-cd",
@@ -58,8 +66,11 @@ var sources = map[string]source{
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
 	Crucible: {Crucible, "ghcr.io/hyperspike/charts/crucible",
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
-	ArgoCDAgent: {chart: ArgoCDAgent, repository: "ghcr.io/argoproj-labs/argocd-agent/argocd-agent-principal"},
-	ExternalDNS: {chart: ExternalDNS, repository: "registry.k8s.io/external-dns/charts/external-dns"},
+	ArgoCDAgent:   {chart: ArgoCDAgent, repository: "ghcr.io/argoproj-labs/argocd-agent/argocd-agent-principal"},
+	ExternalDNS:   {chart: ExternalDNS, repository: "registry.k8s.io/external-dns/charts/external-dns"},
+	VaultOperator: {chart: VaultOperator, repository: "ghcr.io/bank-vaults/helm-charts/vault-operator"},
+	ExternalSecrets: {chart: ExternalSecrets,
+		repository: "ghcr.io/external-secrets/charts/external-secrets"},
 }
 
 // Sources returns the components' charts, by the name pivot calls the
@@ -132,6 +143,16 @@ var DefaultPins = map[string]Pin{
 		Version:    "1.24.0",
 		AppVersion: "0.24.0",
 		Digest:     "sha256:5bd5e88c90ff1cbf60317f09c81e4e5f5d399078318f5fd9719568d7ee3ff607",
+	},
+	VaultOperator: {
+		Version:    "1.24.1",
+		AppVersion: "v1.24.1",
+		Digest:     "sha256:55cc9f21986e597bdb3d2a7e2cfa709d0d1cbbf046eaa3ea1377308a631c7d13",
+	},
+	ExternalSecrets: {
+		Version:    "3.0.0",
+		AppVersion: "v3.0.0",
+		Digest:     "sha256:94fd12937d82a2c26b809b1bf4b1d1425f89ee10d9e9ff420d45891f3cbed56a",
 	},
 }
 

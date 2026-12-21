@@ -32,20 +32,27 @@ type Versions struct {
 	// ExternalDNS is external-dns's release. It's optional, like
 	// Crucible.
 	ExternalDNS string
+	// VaultOperator is bank-vaults' vault-operator release, which runs
+	// OpenBao, and ExternalSecrets External Secrets Operator's. Both are
+	// installed with --secrets openbao, and are optional like Crucible.
+	VaultOperator   string
+	ExternalSecrets string
 }
 
 // DefaultVersions are the releases this version of pivot installs and was
 // tested with. Bump them together, in their own commit, along with their
 // charts in chart.DefaultPins.
 var DefaultVersions = Versions{
-	ArgoCD:         "v3.6.4",
-	CertManager:    "v1.21.3",
-	ValkeyOperator: "v0.5.1",
-	CNPG:           "v1.31.0",
-	ForgeOperator:  "v0.10.1",
-	Crucible:       "v0.2.0",
-	ArgoCDAgent:    "v0.11.1",
-	ExternalDNS:    "v0.24.0",
+	ArgoCD:          "v3.6.4",
+	CertManager:     "v1.21.3",
+	ValkeyOperator:  "v0.5.1",
+	CNPG:            "v1.31.0",
+	ForgeOperator:   "v0.10.1",
+	Crucible:        "v0.2.0",
+	ArgoCDAgent:     "v0.11.1",
+	ExternalDNS:     "v0.24.0",
+	VaultOperator:   "v1.24.1",
+	ExternalSecrets: "v3.0.0",
 }
 
 // component is one entry of Versions, with the GitHub repo it is released
@@ -67,6 +74,8 @@ func (v *Versions) components() []component {
 		{"crucible", "hyperspike/crucible", &v.Crucible, true},
 		{"argocd-agent", "argoproj-labs/argocd-agent", &v.ArgoCDAgent, true},
 		{"external-dns", "kubernetes-sigs/external-dns", &v.ExternalDNS, true},
+		{"vault-operator", "bank-vaults/vault-operator", &v.VaultOperator, true},
+		{"external-secrets", "external-secrets/external-secrets", &v.ExternalSecrets, true},
 	}
 }
 
