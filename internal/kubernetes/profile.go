@@ -17,8 +17,9 @@ const (
 	// ProfileStandard is what pivot run has always installed.
 	ProfileStandard Profile = "standard"
 	// ProfileHA runs two of each Argo CD component that can share the
-	// work, with PodDisruptionBudgets, and a Valkey for the forge's
-	// cache, sessions and queue. The forge itself is one pod, whatever
+	// work, with PodDisruptionBudgets, Argo CD's cache with Sentinel and
+	// HAProxy (see ArgoRedisValkey), and a Valkey for the forge's cache,
+	// sessions and queue. The forge itself is one pod, whatever
 	// the profile: forge-operator runs Gitea and Forgejo as one replica.
 	ProfileHA Profile = "ha"
 )

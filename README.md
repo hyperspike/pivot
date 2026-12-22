@@ -79,12 +79,12 @@ Flags:
       --notify-credentials-file string    file of --notify's settings, as KEY=value lines: WEBHOOK_URL (and WEBHOOK_AUTHORIZATION), SLACK_TOKEN, or EMAIL_HOST, EMAIL_PORT, EMAIL_FROM (and EMAIL_USERNAME, EMAIL_PASSWORD) [env PIVOT_NOTIFY_CREDENTIALS_FILE]
       --notify-to string                  the Slack channel, or the email address, --notify sends to [env PIVOT_NOTIFY_TO]
       --password-file string              file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
-      --profile string                    how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD server, repo server and ApplicationSet controller, and a Valkey for the forge) [env PIVOT_PROFILE] (default "standard")
+      --profile string                    how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD server, repo server and ApplicationSet controller, Argo CD's cache with Sentinel, and a Valkey for the forge) [env PIVOT_PROFILE] (default "standard")
   -r, --remote string                     remote repository [env PIVOT_REMOTE] (default "git.local.net")
       --secrets string                    where secrets are kept: openbao runs OpenBao as the pivot CA, and External Secrets Operator to sync apps' secrets from it (the pivot CA's key is in a Secret if not set) [env PIVOT_SECRETS]
   -u, --user string                       remote user [env PIVOT_USER] (default "pivot")
   -k, --valkey[=true|false]               run a Valkey for the forge's cache, sessions and queue; --profile ha always does [env PIVOT_VALKEY]
-      --valkey-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.5.1")
+      --valkey-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.6.0")
       --vault-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_VAULT_OPERATOR_VERSION] (default "v1.24.1")
       --workload-allow-from string        with --crucible, the IPs or CIDRs, separated by commas, that may connect to --workload-git-host; any if not set [env PIVOT_WORKLOAD_ALLOW_FROM]
       --workload-git-host string          with --crucible, the DNS name workload clusters pull their git repos from; it can't be --remote [env PIVOT_WORKLOAD_GIT_HOST] (default "workloads.local.net")
@@ -115,16 +115,19 @@ The `Forge` is named after the forge: `forgejo`, or `gitea` with `--forge gitea`
 | argocd-server, the repo server, the ApplicationSet controller | 1 each | 1 each | 2 each, with a PodDisruptionBudget of `minAvailable: 1` |
 | Dex | off | on | on |
 | The notifications controller | off, unless `--notify` | on | on |
+| Argo CD's cache ([Valkey](#valkey)) | one server | one server | a primary and 2 replicas, 3 Sentinels, 2 HAProxy pods |
 
 `cutdown` is for a small cluster, such as single-node k3s. Dex is safe to leave out, since Argo CD signs people in through the forge itself, not through Dex. With one Postgres instance there's nothing to fail over to, and the database has no PodDisruptionBudget, so node drains go through.
 
-`ha` needs at least two schedulable nodes to spread over: the chart's default soft anti-affinity puts the second pod of each pair on another node when it can. Some things stay single in every profile. The forge is one pod, since forge-operator runs Gitea and Forgejo as one replica. Argo CD's application controller is one pod: more replicas only shard it by cluster. Argo CD's cache (see below) is one standalone Valkey too. Its contents can always be rebuilt, so losing it only slows Argo CD down until the pod is back.
+`ha` needs at least two schedulable nodes to spread over: the chart's default soft anti-affinity puts the second pod of each pair on another node when it can. Some things stay single in every profile. The forge is one pod, since forge-operator runs Gitea and Forgejo as one replica. Argo CD's application controller is one pod: more replicas only shard it by cluster.
+
+The profile can't later move Argo CD's cache to or from Sentinel: valkey-operator refuses to add or remove `spec.sentinel` on a Valkey that exists. Moving between `ha` and the other profiles means deleting `argocd-redis` and letting Argo CD recreate it. Argo CD loses its cache, which it rebuilds.
 
 The profile's settings are at the end of `argocd/values.yaml` and in the `Forge`, so they're changed like anything else in the infra repo, through a pull request.
 
 ### Valkey
 
-Argo CD's cache is a standalone [Valkey](https://github.com/hyperspike/valkey-operator), `argocd-redis` in the `argocd` namespace, which valkey-operator runs, and not the chart's own Redis. It's committed as `argocd/argocd-redis.yaml`. It has cluster mode off, because Argo CD and argocd-agent's principal can only use a single server or Sentinel, not a Valkey Cluster. It keeps nothing on disk, and its NetworkPolicy lets in only Argo CD's pods and the principal. Its password is in the Secret `argocd-redis`, which pivot makes and doesn't commit. Argo CD reads the password from it as an external Redis's. Clusters bootstrapped before this keep the chart's Redis; see [docs/upgrading.md](docs/upgrading.md).
+Argo CD's cache is a standalone [Valkey](https://github.com/hyperspike/valkey-operator), `argocd-redis` in the `argocd` namespace, which valkey-operator runs, and not the chart's own Redis. It's committed as `argocd/argocd-redis.yaml`. It has cluster mode off, because Argo CD and argocd-agent's principal can only use a single server or Sentinel, not a Valkey Cluster. With `--profile ha` it runs a primary with two replicas, [Sentinel](https://github.com/hyperspike/valkey-operator/blob/main/docs/sentinel.md) to fail the primary over, and HAProxy in front. The `argocd-redis` Service goes through HAProxy to whichever server is the primary, so Argo CD and the principal connect to `argocd-redis:6379` the same way in every profile. That needs valkey-operator v0.6.0 or later. It keeps nothing on disk, and its NetworkPolicy lets in only Argo CD's pods and the principal. Its password is in the Secret `argocd-redis`, which pivot makes and doesn't commit. Argo CD reads the password from it as an external Redis's. Clusters bootstrapped before this keep the chart's Redis; see [docs/upgrading.md](docs/upgrading.md).
 
 `-k`/`--valkey` sets `spec.valkey` on the `Forge` pivot creates, so forge-operator gives the forge a Valkey Cluster for its cache, sessions and queue. It is off by default, and always on with `--profile ha`. Off, the forge keeps its built-in in-memory cache.
 
@@ -254,7 +257,7 @@ Each pivot release installs fixed, tested versions of its components:
 |---|---|---|
 | [Argo CD](https://github.com/argoproj/argo-cd) | `v3.6.4` | `--argocd-version` |
 | [cert-manager](https://github.com/cert-manager/cert-manager) | `v1.21.3` | `--cert-manager-version` |
-| [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.5.1` | `--valkey-operator-version` |
+| [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.6.0` | `--valkey-operator-version` |
 | [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.31.0` | `--cnpg-version` |
 | [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.10.1` | `--forge-operator-version` |
 | [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.2.0` | `--crucible-version` |

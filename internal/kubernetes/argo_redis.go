@@ -7,11 +7,14 @@ import (
 )
 
 // Argo CD's cache is a Valkey that valkey-operator runs, not the chart's
-// Redis. It's a standalone server, cluster mode off: Argo CD's Redis client
-// and argocd-agent's principal's speak to one server or to Sentinel, not to
-// a Valkey Cluster. A cache, so it keeps nothing on disk. It's named as the
-// chart's Redis was, so its Service is what the principal reaches by
-// default, argocd-redis:6379.
+// Redis. It's standalone, cluster mode off: Argo CD's Redis client and
+// argocd-agent's principal's speak to one server or to Sentinel, not to a
+// Valkey Cluster. With ProfileHA the one primary has replicas, Sentinels
+// fail it over, and HAProxy sends the Service's connections to whichever
+// server is the primary, so the clients connect to the Service as they
+// would to a single server. A cache, so it keeps nothing on disk. It's
+// named as the chart's Redis was, so its Service is what the principal
+// reaches by default, argocd-redis:6379.
 const (
 	// ArgoRedis is the Valkey, its Service, and the Secret holding its
 	// password, which pivot makes, so it isn't committed.
@@ -24,15 +27,44 @@ const (
 	ArgoRedisFile = ArgoRedis + ".yaml"
 
 	argoRedisList = "argocd-redis"
+
+	// With ProfileHA: the primary's replicas, the Sentinels (three, so a
+	// majority survives losing one) and the HAProxy pods.
+	argoRedisReplicas  = 2
+	argoRedisSentinels = 3
+	argoRedisHAProxies = 2
 )
 
-// ArgoRedisValkey is Argo CD's Valkey. Only Argo CD's pods and
-// argocd-agent's principal may connect to it.
-func ArgoRedisValkey() *unstructured.Unstructured {
+// ArgoRedisValkey is Argo CD's Valkey for p. Only Argo CD's pods and
+// argocd-agent's principal may connect to it. valkey-operator can't add or
+// remove Sentinel once the Valkey exists.
+func ArgoRedisValkey(p Profile) *unstructured.Unstructured {
 	client := func(label, value string) interface{} {
 		return map[string]interface{}{"podSelector": map[string]interface{}{
 			"matchLabels": map[string]interface{}{label: value},
 		}}
+	}
+	spec := map[string]interface{}{
+		"standalone":  true,
+		"emptyDir":    map[string]interface{}{},
+		"persistence": map[string]interface{}{"mode": "none"},
+		"servicePassword": map[string]interface{}{
+			NAME: ArgoRedis, secretKeyKey: ArgoRedisKey,
+		},
+		"networkPolicy": map[string]interface{}{
+			enabledKey: true,
+			"clients": []interface{}{
+				client("app.kubernetes.io/part-of", ARGOCD),
+				client("app.kubernetes.io/name", principalName),
+			},
+		},
+	}
+	if p == ProfileHA {
+		spec["replicas"] = int64(argoRedisReplicas)
+		spec["sentinel"] = map[string]interface{}{
+			"replicas": int64(argoRedisSentinels),
+			"haproxy":  map[string]interface{}{"replicas": int64(argoRedisHAProxies)},
+		}
 	}
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: forgeAPIVersion,
@@ -42,21 +74,7 @@ func ArgoRedisValkey() *unstructured.Unstructured {
 		// and Argo CD reads every Secret of its namespace with that label
 		// as its settings.
 		METADATA: map[string]interface{}{NAME: ArgoRedis, NAMESPACE: ARGOCD},
-		SPEC: map[string]interface{}{
-			"standalone":  true,
-			"emptyDir":    map[string]interface{}{},
-			"persistence": map[string]interface{}{"mode": "none"},
-			"servicePassword": map[string]interface{}{
-				NAME: ArgoRedis, secretKeyKey: ArgoRedisKey,
-			},
-			"networkPolicy": map[string]interface{}{
-				enabledKey: true,
-				"clients": []interface{}{
-					client("app.kubernetes.io/part-of", ARGOCD),
-					client("app.kubernetes.io/name", principalName),
-				},
-			},
-		},
+		SPEC:     spec,
 	}}
 }
 
@@ -72,7 +90,8 @@ func argoRedisSecret(password string) *unstructured.Unstructured {
 }
 
 // CreateArgoRedis creates Argo CD's namespace, the Secret with password,
-// and the Valkey, before Argo CD, which waits for the Secret. An existing
+// and the Valkey for the K8s's profile (UseProfile), before Argo CD, which
+// waits for the Secret. An existing
 // Secret is kept, with its password. valkey-operator must be installed.
 func (k *K8s) CreateArgoRedis(password string) error {
 	if err := k.CreateNamespace(ARGOCD); err != nil {
@@ -81,7 +100,7 @@ func (k *K8s) CreateArgoRedis(password string) error {
 	if err := k.create(secretsGVR, argoRedisSecret(password)); err != nil {
 		return err
 	}
-	vk := ArgoRedisValkey()
+	vk := ArgoRedisValkey(k.profile)
 	k.list[argoRedisList] = []*unstructured.Unstructured{vk}
 	k.record(vk)
 	return k.createForge("valkeys", vk)

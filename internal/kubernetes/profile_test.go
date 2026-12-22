@@ -112,6 +112,44 @@ func TestProfileForge(t *testing.T) {
 	}
 }
 
+func TestArgoRedisSentinel(t *testing.T) {
+	for _, p := range []Profile{ProfileCutdown, ProfileStandard} {
+		spec := ArgoRedisValkey(p).Object[SPEC].(map[string]interface{})
+		if _, ok := spec["sentinel"]; ok {
+			t.Errorf("%s: Argo CD's Valkey has Sentinel", p)
+		}
+		if _, ok := spec["replicas"]; ok {
+			t.Errorf("%s: Argo CD's Valkey has replicas", p)
+		}
+	}
+	// HA: a primary and replicas behind HAProxy, which Sentinel fails over.
+	// It stays standalone, which sentinel needs, and the clients still
+	// connect to the Valkey's Service.
+	vk := ArgoRedisValkey(ProfileHA).Object
+	for path, want := range map[string]interface{}{
+		"standalone":                int64(1),
+		"replicas":                  int64(argoRedisReplicas),
+		"sentinel.replicas":         int64(argoRedisSentinels),
+		"sentinel.haproxy.replicas": int64(argoRedisHAProxies),
+	} {
+		got, ok, _ := unstructured.NestedFieldNoCopy(vk, append([]string{SPEC}, strings.Split(path, ".")...)...)
+		if b, isBool := got.(bool); isBool && b {
+			got = int64(1)
+		}
+		if !ok || got != want {
+			t.Errorf("ha: spec.%s = %v, want %v", path, got, want)
+		}
+	}
+	k := dryK8s(t)
+	k.UseProfile(ProfileHA)
+	if err := k.CreateArgoRedis("pw"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := k.list[argoRedisList][0].Object[SPEC].(map[string]interface{})["sentinel"]; !ok {
+		t.Error("CreateArgoRedis with ProfileHA made a Valkey without Sentinel")
+	}
+}
+
 func TestArgoRedis(t *testing.T) {
 	k := dryK8s(t)
 	if _, err := k.ArgoRedisYAML(); err == nil {
@@ -136,10 +174,10 @@ func TestArgoRedis(t *testing.T) {
 		t.Errorf("committed %s %s/%s", vk.GetKind(), vk.GetNamespace(), vk.GetName())
 	}
 	// Argo CD's client and the principal's don't speak Valkey Cluster.
-	if v, _, _ := unstructured.NestedBool(ArgoRedisValkey().Object, SPEC, "standalone"); !v {
+	if v, _, _ := unstructured.NestedBool(ArgoRedisValkey(ProfileStandard).Object, SPEC, "standalone"); !v {
 		t.Error("Argo CD's Valkey isn't standalone")
 	}
-	spec := ArgoRedisValkey().Object[SPEC].(map[string]interface{})
+	spec := ArgoRedisValkey(ProfileStandard).Object[SPEC].(map[string]interface{})
 	if want := map[string]interface{}{NAME: ArgoRedis, "key": ArgoRedisKey}; !reflect.DeepEqual(spec["servicePassword"], want) {
 		t.Errorf("servicePassword = %v, want %v", spec["servicePassword"], want)
 	}
@@ -147,7 +185,7 @@ func TestArgoRedis(t *testing.T) {
 		t.Errorf("the Secret's data = %v", s)
 	}
 	// Argo CD's pods and the principal, which the chart's Redis let in.
-	clients, _, _ := unstructured.NestedSlice(ArgoRedisValkey().Object, SPEC, "networkPolicy", "clients")
+	clients, _, _ := unstructured.NestedSlice(ArgoRedisValkey(ProfileStandard).Object, SPEC, "networkPolicy", "clients")
 	var selectors []string
 	for _, c := range clients {
 		labels, _, _ := unstructured.NestedStringMap(c.(map[string]interface{}), "podSelector", "matchLabels")

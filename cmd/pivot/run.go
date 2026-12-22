@@ -781,7 +781,8 @@ func init() {
 	}
 	runCmd.Flags().String("profile", string(kubernetes.ProfileStandard),
 		"how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD "+
-			"server, repo server and ApplicationSet controller, and a Valkey for the forge) [env PIVOT_PROFILE]")
+			"server, repo server and ApplicationSet controller, Argo CD's cache with Sentinel, and a Valkey "+
+			"for the forge) [env PIVOT_PROFILE]")
 	if err := viper.BindPFlag("PIVOT_PROFILE", runCmd.Flags().Lookup("profile")); err != nil {
 		panic(err)
 	}
