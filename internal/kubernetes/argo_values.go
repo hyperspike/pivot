@@ -39,6 +39,8 @@ type ArgoSettings struct {
 	// Notify, if set, is where Argo CD Notifications sends word of failed
 	// syncs and degraded Applications.
 	Notify *Notify
+	// Profile sizes Argo CD's components; see Profile.argoValues.
+	Profile Profile
 }
 
 // ingressTLS sets the tls of argocd-server's Ingress: argocd-server-tls,
@@ -107,6 +109,10 @@ func joinPEM(bundles ...[]byte) []byte {
 //     application.namespaces setting, which the application controller reads
 //     too: an agent's Applications are its cluster's to reconcile, and the
 //     hub's controller must leave them alone.
+//   - what Profile sizes: with ProfileCutdown, Dex and (without Notify) the
+//     notifications controller off; with ProfileHA, replicas and
+//     PodDisruptionBudgets for argocd-server, the repo server and the
+//     ApplicationSet controller.
 func (s ArgoSettings) Values() (map[string]interface{}, error) {
 	// #nosec G117 -- clientSecret is a $secret:key reference Argo CD resolves, not a value
 	oidc, err := goyaml.Marshal(oidcConfig{
@@ -149,7 +155,7 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 		configs["gpg"] = map[string]interface{}{"keys": gpgKeyData(s.Keys)}
 	}
 	ingress := map[string]interface{}{
-		"enabled":          true,
+		enabledKey:         true,
 		"ingressClassName": ingressClass,
 		ANNOTATIONS:        map[string]interface{}{nginxBackendProtocol: "HTTPS"},
 	}
@@ -170,5 +176,6 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 		}
 		values["notifications"] = n
 	}
+	s.Profile.argoValues(values, s.Notify != nil)
 	return values, nil
 }

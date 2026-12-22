@@ -25,8 +25,8 @@ import (
 //     workload's live resources. A client of the proxy can name any agent, so
 //     an agent's certificate mustn't be one.
 //   - A key to sign its tokens with, which isn't committed.
-//   - To reach Argo CD's Redis, which a NetworkPolicy of Argo CD's chart
-//     keeps to Argo CD's own pods.
+//   - To reach Argo CD's Valkey, ArgoRedis, whose NetworkPolicy lets it in
+//     (ArgoRedisValkey).
 const (
 	// PrincipalTLS is the principal's certificate and its Secret.
 	PrincipalTLS = "argocd-agent-principal-tls"
@@ -57,8 +57,7 @@ const (
 )
 
 var (
-	issuersGVR         = schema.GroupVersionResource{Group: certManagerGroup, Version: "v1", Resource: "issuers"}
-	networkPoliciesGVR = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies"}
+	issuersGVR = schema.GroupVersionResource{Group: certManagerGroup, Version: "v1", Resource: "issuers"}
 )
 
 // argoObject is an object in the argocd namespace.
@@ -128,20 +127,6 @@ func PrincipalObjects(agentHost string) []*unstructured.Unstructured {
 			durationKey:  proxyCertDuration,
 			usagesKey:    []interface{}{usageSign, "client auth"},
 		}),
-		argoObject("networking.k8s.io/v1", "NetworkPolicy", "argocd-agent-principal-redis", map[string]interface{}{
-			"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{
-				"app.kubernetes.io/name": "argocd-redis",
-			}},
-			"policyTypes": []interface{}{"Ingress"},
-			"ingress": []interface{}{map[string]interface{}{
-				"from": []interface{}{map[string]interface{}{
-					"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{
-						"app.kubernetes.io/name": principalName,
-					}},
-				}},
-				"ports": []interface{}{map[string]interface{}{"port": int64(6379), "protocol": "TCP"}},
-			}},
-		}),
 	}
 }
 
@@ -156,7 +141,7 @@ func (k *K8s) CreatePrincipal(agentHost string) error {
 	objs := PrincipalObjects(agentHost)
 	k.list[principalList] = objs
 	gvrs := map[string]schema.GroupVersionResource{
-		"Issuer": issuersGVR, kindCertificate: certificatesGVR, "NetworkPolicy": networkPoliciesGVR,
+		"Issuer": issuersGVR, kindCertificate: certificatesGVR,
 	}
 	for _, obj := range objs {
 		k.record(obj)

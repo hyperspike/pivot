@@ -112,6 +112,8 @@ type K8s struct {
 	remote string
 	// acme, if set, issues the public hosts' certificates; see UseACME.
 	acme *ACME
+	// profile sizes the Forge; see UseProfile.
+	profile Profile
 	// clusterKinds and namespaces record what pivot applies, so the
 	// AppProject only allows those.
 	clusterKinds map[schema.GroupKind]struct{}
@@ -851,8 +853,8 @@ func (k *K8s) giteaUser(name, email string) *unstructured.Unstructured {
 	spec := map[string]interface{}{
 		"email": email,
 		"password": map[string]interface{}{
-			NAME:  name + "-password",
-			"key": "password",
+			NAME:         name + "-password",
+			secretKeyKey: "password",
 		},
 		"instance": map[string]interface{}{
 			NAME: k.forge,
@@ -871,6 +873,12 @@ func (k *K8s) giteaUser(name, email string) *unstructured.Unstructured {
 	}
 }
 
+// UseProfile sizes the Forge CreateGitea creates for p: its Postgres's
+// instances, and with ProfileHA a Valkey whatever CreateGitea is asked.
+func (k *K8s) UseProfile(p Profile) {
+	k.profile = p
+}
+
 // CreateGitea creates the forge, Forgejo or Gitea, with a certificate from
 // the pivot CA, the admin user, the read-only ArgoCD reader user, and the
 // infra org and repo. Their password Secrets are created directly and are
@@ -880,6 +888,10 @@ func (k *K8s) giteaUser(name, email string) *unstructured.Unstructured {
 func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain string, valkey bool) error {
 	if user == ArgoReader {
 		return fmt.Errorf("user %q is reserved for ArgoCD", ArgoReader)
+	}
+	postgres := map[string]interface{}{"provider": PostgresProvider}
+	if n := k.profile.postgresInstances(); n > 0 {
+		postgres["instances"] = n
 	}
 	gitea := &unstructured.Unstructured{
 		Object: map[string]interface{}{
@@ -892,10 +904,10 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 			},
 			SPEC: map[string]interface{}{
 				"tls":    true,
-				"valkey": valkey,
+				"valkey": k.profile.ForgeValkey(valkey),
 				// CloudNativePG, which pivot installs, runs the
 				// database rather than Zalando's postgres-operator.
-				"postgres":       map[string]interface{}{"provider": PostgresProvider},
+				"postgres":       postgres,
 				"certIssuer":     CAName,
 				"certIssuerType": kindClusterIssuer,
 				// Gitea verifies argocd-server's certificate, from the

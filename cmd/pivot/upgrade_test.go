@@ -454,7 +454,7 @@ func TestDrifted(t *testing.T) {
 	// The settings pivot run generates for a cluster, then with a key of
 	// the user's among them, which ValuesWith writes back just the same.
 	full, err := kubernetes.ArgoSettings{
-		ArgoHost: "argocd.example.com", GiteaHost: "git.example.com", InClusterHost: "gitea.pivot.svc",
+		ArgoHost: testArgoHost, GiteaHost: "git.example.com", InClusterHost: "gitea.pivot.svc",
 		CA: []byte("ca"), Keys: []kubernetes.GPGKey{{ID: "0A0632B0EAA0EA16", Public: []byte("key")}},
 		Agents: true,
 	}.Values()
@@ -476,7 +476,7 @@ func TestDrifted(t *testing.T) {
 		{Service: kubernetes.NotifyEmail, To: "ops@example.com", Credentials: map[string]string{
 			"EMAIL_HOST": "smtp.example.com", "EMAIL_PORT": "25", "EMAIL_FROM": "a@example.com"}},
 	} {
-		v, err := kubernetes.ArgoSettings{ArgoHost: "argocd.example.com", Notify: n}.Values()
+		v, err := kubernetes.ArgoSettings{ArgoHost: testArgoHost, Notify: n}.Values()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -488,6 +488,23 @@ func TestDrifted(t *testing.T) {
 			t.Errorf("Argo CD's values with --notify %s drifted", n.Service)
 		}
 	}
+	// Each --profile's settings, with and without --notify.
+	for _, p := range kubernetes.Profiles {
+		for _, n := range []*kubernetes.Notify{nil, {Service: kubernetes.NotifyWebhook,
+			Credentials: map[string]string{"WEBHOOK_URL": "https://h"}}} {
+			v, err := kubernetes.ArgoSettings{ArgoHost: testArgoHost, Notify: n, Profile: p}.Values()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sized, err := argo.ValuesWith(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if drifted(argo, sized) {
+				t.Errorf("Argo CD's values with --profile %s (notify %v) drifted", p, n != nil)
+			}
+		}
+	}
 	full["configs"].(map[string]interface{})["params"] = map[string]interface{}{"server.insecure": true}
 	nested, err := argo.ValuesWith(full)
 	if err != nil {
@@ -497,7 +514,7 @@ func TestDrifted(t *testing.T) {
 		t.Error("a key pivot doesn't generate, among its settings, didn't drift")
 	}
 	for name, tail := range map[string]string{
-		"a key pivot doesn't generate": "server:\n  replicas: 3\n",
+		"a key pivot doesn't generate": "controller:\n  replicas: 3\n",
 		"a generated key, edited":      "configs:\n  cm: \"y\"\n",
 		"a comment":                    "# mine\n",
 	} {

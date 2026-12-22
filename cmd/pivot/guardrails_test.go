@@ -17,6 +17,9 @@ import (
 // testChannel is the Slack channel the tests' notifications go to.
 const testChannel = "ops"
 
+// testArgoHost is --argocd-host in the tests.
+const testArgoHost = "argocd.example.com"
+
 func TestParseNotify(t *testing.T) {
 	files := map[string]string{
 		"slack.env": "SLACK_TOKEN=xoxb-1\n",

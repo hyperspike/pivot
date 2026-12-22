@@ -75,8 +75,6 @@ func (k *K8s) components() []component {
 			apps:       []string{r[chart.ForgeOperator].Name, "gitea-operator"},
 			namespaces: []string{r[chart.ForgeOperator].Namespace, "gitea-operator"},
 			crdGroups:  []string{forgeGroup}},
-		{name: r[chart.ValkeyOperator].Name, apps: []string{r[chart.ValkeyOperator].Name},
-			namespaces: []string{r[chart.ValkeyOperator].Namespace}},
 		{name: r[chart.CloudNativePG].Name,
 			apps:       []string{r[chart.CloudNativePG].Name, "postgres-operator"},
 			namespaces: []string{r[chart.CloudNativePG].Namespace, "postgres-operator"},
@@ -89,6 +87,9 @@ func (k *K8s) components() []component {
 		{name: r[chart.ArgoCD].Name, apps: []string{r[chart.ArgoCD].Name, INIT, r[chart.ArgoCDAgent].Name},
 			namespaces: []string{r[chart.ArgoCD].Namespace},
 			crds:       []string{"applications." + argoGroup, "applicationsets." + argoGroup, "appprojects." + argoGroup}},
+		// Installed before Argo CD, whose cache is a Valkey.
+		{name: r[chart.ValkeyOperator].Name, apps: []string{r[chart.ValkeyOperator].Name},
+			namespaces: []string{r[chart.ValkeyOperator].Namespace}},
 		// With OpenBao, deleting its namespace deletes the pivot CA's
 		// key, its unseal keys and apps' secrets in it, for good.
 		{name: r[chart.VaultOperator].Name, apps: []string{r[chart.VaultOperator].Name},

@@ -78,6 +78,15 @@ func (in *installer) apply(ctx context.Context, name string, r chart.Release, va
 	return in.k8s.ApplyRelease(r.Namespace, ns, m.PreInstall, m.Objects, m.PostInstall)
 }
 
+// installRelease installs name with pivot's values for it.
+func installRelease(ctx context.Context, in *installer, name string) error {
+	values, err := chart.Releases[name].Values()
+	if err != nil {
+		return fmt.Errorf("reading the values of %s: %w", name, err)
+	}
+	return in.install(ctx, name, values)
+}
+
 // installCrucible makes the cluster a crucible hub: the argocd-agent CA,
 // an intermediate of the pivot CA committed with Argo CD's directory, then
 // argocd-agent's principal, which workload clusters' agents reach at

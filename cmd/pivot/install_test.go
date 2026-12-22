@@ -63,7 +63,7 @@ func TestArgoValuesUpstream(t *testing.T) {
 	ca := "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n"
 	key := kubernetes.GPGKey{ID: "1234567890123456", Public: []byte("-----BEGIN PGP PUBLIC KEY BLOCK-----\nk\n")}
 	values, err := argoValues(kubernetes.ArgoSettings{
-		ArgoHost:      "argocd.example.com",
+		ArgoHost:      testArgoHost,
 		GiteaHost:     "git.example.com",
 		InClusterHost: "gitea.pivot.svc",
 		CA:            []byte(ca),

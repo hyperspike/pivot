@@ -79,10 +79,11 @@ Flags:
       --notify-credentials-file string    file of --notify's settings, as KEY=value lines: WEBHOOK_URL (and WEBHOOK_AUTHORIZATION), SLACK_TOKEN, or EMAIL_HOST, EMAIL_PORT, EMAIL_FROM (and EMAIL_USERNAME, EMAIL_PASSWORD) [env PIVOT_NOTIFY_CREDENTIALS_FILE]
       --notify-to string                  the Slack channel, or the email address, --notify sends to [env PIVOT_NOTIFY_TO]
       --password-file string              file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
+      --profile string                    how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD server, repo server and ApplicationSet controller, and a Valkey for the forge) [env PIVOT_PROFILE] (default "standard")
   -r, --remote string                     remote repository [env PIVOT_REMOTE] (default "git.local.net")
       --secrets string                    where secrets are kept: openbao runs OpenBao as the pivot CA, and External Secrets Operator to sync apps' secrets from it (the pivot CA's key is in a Secret if not set) [env PIVOT_SECRETS]
   -u, --user string                       remote user [env PIVOT_USER] (default "pivot")
-  -k, --valkey[=true|false]               enable valkey support
+  -k, --valkey[=true|false]               run a Valkey for the forge's cache, sessions and queue; --profile ha always does [env PIVOT_VALKEY]
       --valkey-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.5.1")
       --vault-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_VAULT_OPERATOR_VERSION] (default "v1.24.1")
       --workload-allow-from string        with --crucible, the IPs or CIDRs, separated by commas, that may connect to --workload-git-host; any if not set [env PIVOT_WORKLOAD_ALLOW_FROM]
@@ -103,9 +104,29 @@ The choice is made once, by `pivot run`. forge-operator can't switch a running f
 
 The `Forge` is named after the forge: `forgejo`, or `gitea` with `--forge gitea`. So are its directory in the infra repo, `forgejo/` or `gitea/`, its Argo CD Application, its pod, `forgejo-0` or `gitea-0`, and its in-cluster host, `forgejo.<namespace>.svc` or `gitea.<namespace>.svc`. pivot v0.6.0 and earlier named the `Forge` `gitea` whichever forge ran, and those clusters keep that name: pivot never renames it. `pivot check`, `proxy`, `upgrade`, `uninstall` and `workload` find the `Forge` either way. On the cluster, it's the one with the `pivot.hyperspike.io/forge` label pivot sets, or else the one named `gitea`, or else the only `Forge` in the namespace. In the infra repo, it's in whichever of `forgejo/forgejo.yaml` and `gitea/gitea.yaml` is there. These docs use the names a Forgejo bootstrap has. With Forgejo, Argo CD's sign-in button says Forgejo, and the first time each person signs in, Forgejo asks them to authorize Argo CD: Forgejo has no setting to skip that, which forge-operator's `skipSecondaryAuthorization` sets on Gitea.
 
+### Profiles
+
+`--profile` sizes what `pivot run` installs for the cluster it's on:
+
+| | `cutdown` | `standard` (default) | `ha` |
+|---|---|---|---|
+| The forge's Postgres (`spec.postgres.instances`) | 1, no replica | forge-operator's default: a primary and a replica | as `standard` |
+| The forge's Valkey (`spec.valkey`) | with `--valkey` | with `--valkey` | always |
+| argocd-server, the repo server, the ApplicationSet controller | 1 each | 1 each | 2 each, with a PodDisruptionBudget of `minAvailable: 1` |
+| Dex | off | on | on |
+| The notifications controller | off, unless `--notify` | on | on |
+
+`cutdown` is for a small cluster, such as single-node k3s. Dex is safe to leave out, since Argo CD signs people in through the forge itself, not through Dex. With one Postgres instance there's nothing to fail over to, and the database has no PodDisruptionBudget, so node drains go through.
+
+`ha` needs at least two schedulable nodes to spread over: the chart's default soft anti-affinity puts the second pod of each pair on another node when it can. Some things stay single in every profile. The forge is one pod, since forge-operator runs Gitea and Forgejo as one replica. Argo CD's application controller is one pod: more replicas only shard it by cluster. Argo CD's cache (see below) is one standalone Valkey too. Its contents can always be rebuilt, so losing it only slows Argo CD down until the pod is back.
+
+The profile's settings are at the end of `argocd/values.yaml` and in the `Forge`, so they're changed like anything else in the infra repo, through a pull request.
+
 ### Valkey
 
-`-k`/`--valkey` sets `spec.valkey` on the `Forge` pivot creates, so forge-operator gives the forge a [Valkey](https://github.com/hyperspike/valkey-operator) cache. It is off by default, which leaves the forge with its built-in in-memory cache; turn it on when you want the cache in a dedicated Valkey instance rather than inside the forge's pod. The valkey-operator itself is installed either way, so the flag only switches the cache on.
+Argo CD's cache is a standalone [Valkey](https://github.com/hyperspike/valkey-operator), `argocd-redis` in the `argocd` namespace, which valkey-operator runs, and not the chart's own Redis. It's committed as `argocd/argocd-redis.yaml`. It has cluster mode off, because Argo CD and argocd-agent's principal can only use a single server or Sentinel, not a Valkey Cluster. It keeps nothing on disk, and its NetworkPolicy lets in only Argo CD's pods and the principal. Its password is in the Secret `argocd-redis`, which pivot makes and doesn't commit. Argo CD reads the password from it as an external Redis's. Clusters bootstrapped before this keep the chart's Redis; see [docs/upgrading.md](docs/upgrading.md).
+
+`-k`/`--valkey` sets `spec.valkey` on the `Forge` pivot creates, so forge-operator gives the forge a Valkey Cluster for its cache, sessions and queue. It is off by default, and always on with `--profile ha`. Off, the forge keeps its built-in in-memory cache.
 
 ### Public certificates and DNS
 
