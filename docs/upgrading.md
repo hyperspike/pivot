@@ -75,6 +75,7 @@ What it leaves to you:
    | CloudNativePG | `oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg` |
    | valkey-operator | `oci://ghcr.io/hyperspike/charts/valkey-operator` |
    | forge-operator | `oci://ghcr.io/hyperspike/charts/forge-operator` |
+   | Argo CD Image Updater, with `--image-updater` | `oci://ghcr.io/argoproj/argo-helm/argocd-image-updater`. Bump the init container's image in `argocd-image-updater/values.yaml` with it. |
    | Gatekeeper, with `--gatekeeper` | `https://open-policy-agent.github.io/gatekeeper/charts/gatekeeper-<version>.tgz`, unsigned: download it and check it as [`internal/chart/keys`](../internal/chart/keys/README.md) does |
 
    A chart's version isn't its component's: check the chart's `appVersion`.

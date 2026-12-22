@@ -72,6 +72,7 @@ Flags:
       --external-secrets-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_SECRETS_VERSION] (default "v3.0.0")
       --forge string                      forge to run: forgejo, or gitea [env PIVOT_FORGE] (default "forgejo")
       --forge-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.10.4")
+      --image-updater[=true|false]        install Argo CD Image Updater, which commits new image tags from the forge's registry to main as a bot with its own signing key (see docs/image-updater.md) [env PIVOT_IMAGE_UPDATER]
       --gatekeeper[=true|false]           install OPA Gatekeeper, with baseline Pod policies that only warn [env PIVOT_GATEKEEPER]
       --gatekeeper-version string         release tag to install; it must be one pivot pins a chart for [env PIVOT_GATEKEEPER_VERSION] (default "v3.24.0")
   -h, --help[=true|false]                 help for run
@@ -141,6 +142,8 @@ By default, the Ingresses at `--remote` and `--argocd-host` serve certificates f
 `--gatekeeper` installs [OPA Gatekeeper](https://open-policy-agent.github.io/gatekeeper/), with baseline Pod policies in `infra/gatekeeper-policies/` that only warn to start with: no privileged containers, privilege escalation, host namespaces or host network, and a memory limit on every container. `--notify webhook`, `slack` or `email` has Argo CD Notifications report Applications whose sync fails or whose health degrades. See [Guardrails](docs/guardrails.md).
 
 `--actions` runs Actions runners for the `infra` org's repositories, in a user namespace of their own rather than a privileged pod, so a push can build and test a repo and push an image to the forge's registry. It needs Kubernetes 1.33 or later, and nodes whose kernel and container runtime support user namespaces. See [Actions](docs/actions.md).
+
+`--image-updater` installs [Argo CD Image Updater](https://argocd-image-updater.readthedocs.io/en/stable/), which watches the forge's registry and commits new image tags to `main` of `infra`, so a pushed image deploys without a pull request. It commits as a bot that may change only Image Updater's `.argocd-source-*.yaml` files on `main`, signed with a key of its own that Argo CD trusts. See [Image Updater](docs/image-updater.md).
 
 ### Crucible hubs
 
@@ -269,6 +272,7 @@ Each pivot release installs fixed, tested versions of its components:
 | bank-vaults' [vault-operator](https://github.com/bank-vaults/vault-operator), running [OpenBao](https://github.com/openbao/openbao) `2.7.4`, with `--secrets openbao` | `v1.24.1` | `--vault-operator-version` |
 | [External Secrets Operator](https://github.com/external-secrets/external-secrets), with `--secrets openbao` | `v3.0.0` | `--external-secrets-version` |
 | [OPA Gatekeeper](https://github.com/open-policy-agent/gatekeeper), with `--gatekeeper` | `v3.24.0` | `--gatekeeper-version` |
+| [Argo CD Image Updater](https://github.com/argoproj-labs/argocd-image-updater), with `--image-updater` | `v1.5.1` | none: pivot's values run its image in an init container too |
 
 So two runs of the same pivot release produce the same stack. Each component is installed from its Helm chart, and pivot carries the chart version, digest and, except for argocd-agent, external-dns, vault-operator and External Secrets Operator, which pivot checked by their cosign signatures, and Gatekeeper, whose chart is unsigned and was checked against its git tag, signing key for each default ([#164](https://github.com/hyperspike/pivot/issues/164)), so a `--*-version` flag accepts only that release: any other, `latest` included, stops `pivot run` before it changes the cluster. Upgrading a component after bootstrap is a pull request that changes its chart's digest; see [Upgrading](docs/upgrading.md#upgrading-a-component).
 

@@ -84,9 +84,13 @@ func (k *K8s) components() []component {
 		// Its CRDs carry neither a tracking annotation nor a Helm
 		// release label. They're named, not found by their group, which
 		// Argo Rollouts and Workflows share.
-		{name: r[chart.ArgoCD].Name, apps: []string{r[chart.ArgoCD].Name, INIT, r[chart.ArgoCDAgent].Name},
+		// So is Image Updater, which would commit to the repo, and
+		// whose CRD the chart keeps on a helm uninstall.
+		{name: r[chart.ArgoCD].Name,
+			apps:       []string{r[chart.ArgoCD].Name, INIT, r[chart.ArgoCDAgent].Name, r[chart.ImageUpdater].Name},
 			namespaces: []string{r[chart.ArgoCD].Namespace},
-			crds:       []string{"applications." + argoGroup, "applicationsets." + argoGroup, "appprojects." + argoGroup}},
+			crds: []string{"applications." + argoGroup, "applicationsets." + argoGroup, "appprojects." + argoGroup,
+				"imageupdaters." + imageUpdaterGroup}},
 		// Installed before Argo CD, whose cache is a Valkey.
 		{name: r[chart.ValkeyOperator].Name, apps: []string{r[chart.ValkeyOperator].Name},
 			namespaces: []string{r[chart.ValkeyOperator].Namespace}},

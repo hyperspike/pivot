@@ -44,7 +44,7 @@ These issues ask for documentation. Each now has a page, and the issue stays ope
 - [#237](https://github.com/hyperspike/pivot/issues/237) Push-mirror `infra` outside the cluster
 - [#240](https://github.com/hyperspike/pivot/issues/240) OPA Gatekeeper policies and Argo CD notifications: `--gatekeeper` and `--notify`; see [Guardrails](guardrails.md)
 - [#239](https://github.com/hyperspike/pivot/issues/239) An Actions runner for the forge, and a sample app
-- [#241](https://github.com/hyperspike/pivot/issues/241) argocd-image-updater, pulling from the forge's registry
+- [#241](https://github.com/hyperspike/pivot/issues/241) argocd-image-updater, pulling from the forge's registry: `--image-updater`; see [Image Updater](image-updater.md)
 - [#238](https://github.com/hyperspike/pivot/issues/238) An air-gapped bundle (scope undecided)
 
 ## CI

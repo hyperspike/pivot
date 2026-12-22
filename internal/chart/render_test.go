@@ -311,6 +311,10 @@ func TestRenderUpstream(t *testing.T) {
 				// Its gatekeeper.yaml is generated from the chart with
 				// other values, so it's checked against pivot's.
 				checkGatekeeper(t, m)
+			case ImageUpdater:
+				// Its install.yaml isn't the chart's, which mounts
+				// other things.
+				checkImageUpdater(t, m)
 			default:
 				compareToRelease(t, r, m, download(t, releaseManifests[name]))
 			}
@@ -349,6 +353,58 @@ func checkOwnNamespace(t *testing.T, name string, m *Manifests) {
 		if o.GetKind() == "PodDisruptionBudget" {
 			t.Errorf("PodDisruptionBudget %s would block drains of its only replica", o.GetName())
 		}
+	}
+}
+
+// checkImageUpdater checks Image Updater's chart runs only the release
+// pivot pins, in the controller and the init container that imports the
+// bot's signing key, all in Argo CD's namespace, and that the controller's
+// gpg and git find the keyring and the forge's CA.
+func checkImageUpdater(t *testing.T, m *Manifests) {
+	t.Helper()
+	want := []string{"quay.io/argoprojlabs/argocd-image-updater:" + git.DefaultVersions.ImageUpdater}
+	if got := images(m.Objects); !reflect.DeepEqual(got, want) {
+		t.Errorf("the chart runs %v, want %v", got, want)
+	}
+	var deployments int
+	for _, o := range append(append([]*unstructured.Unstructured{}, m.PreInstall...), m.Objects...) {
+		if ns := o.GetNamespace(); ns != "" && ns != Releases[ImageUpdater].Namespace {
+			t.Errorf("%s %s is in namespace %s", o.GetKind(), o.GetName(), ns)
+		}
+		if o.GetKind() != kindDeployment {
+			continue
+		}
+		deployments++
+		containers, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
+		inits, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "initContainers")
+		if len(containers) != 1 || len(inits) != 1 {
+			t.Fatalf("%d containers and %d init containers, want 1 and 1", len(containers), len(inits))
+		}
+		for _, c := range []interface{}{containers[0], inits[0]} {
+			c := c.(map[string]interface{})
+			env := map[string]string{}
+			list, _, _ := unstructured.NestedSlice(c, "env")
+			for _, e := range list {
+				e := e.(map[string]interface{})
+				v, _ := e["value"].(string)
+				env[e["name"].(string)] = v
+			}
+			if env["GNUPGHOME"] != "/app/gnupg" {
+				t.Errorf("container %s: GNUPGHOME is %q", c["name"], env["GNUPGHOME"])
+			}
+			mounts := map[string]string{}
+			list, _, _ = unstructured.NestedSlice(c, "volumeMounts")
+			for _, v := range list {
+				v := v.(map[string]interface{})
+				mounts[v["mountPath"].(string)] = v["name"].(string)
+			}
+			if mounts["/app/gnupg"] != "gnupg" {
+				t.Errorf("container %s doesn't mount the keyring at /app/gnupg: %v", c["name"], mounts)
+			}
+		}
+	}
+	if deployments != 1 {
+		t.Errorf("%d Deployments, want 1", deployments)
 	}
 }
 

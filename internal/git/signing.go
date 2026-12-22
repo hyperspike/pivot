@@ -114,3 +114,42 @@ func keyID(e *openpgp.Entity) string {
 func hexKeyID(id uint64) string {
 	return fmt.Sprintf("%016X", id)
 }
+
+// NewBotKey generates an OpenPGP key for a bot that signs its own commits
+// to the repository, such as Argo CD Image Updater, as name <email>. It
+// returns the armored private key, unencrypted, for the bot's Secret, and
+// the armored public key, for Argo CD to trust. Like the bootstrap key,
+// its primary key signs.
+func NewBotKey(name, email string) (private, public []byte, err error) {
+	e, err := openpgp.NewEntity(name, "", email, &packet.Config{
+		Algorithm: packet.PubKeyAlgoEdDSA,
+		Curve:     packet.Curve25519,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("generating %s's signing key: %w", name, err)
+	}
+	var priv bytes.Buffer
+	w, err := armor.Encode(&priv, openpgp.PrivateKeyType, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := e.SerializePrivate(w, nil); err != nil {
+		return nil, nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, nil, err
+	}
+	priv.WriteByte('\n')
+	var pub bytes.Buffer
+	if w, err = armor.Encode(&pub, openpgp.PublicKeyType, nil); err != nil {
+		return nil, nil, err
+	}
+	if err := e.Serialize(w); err != nil {
+		return nil, nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, nil, err
+	}
+	pub.WriteByte('\n')
+	return priv.Bytes(), pub.Bytes(), nil
+}

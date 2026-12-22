@@ -4,7 +4,8 @@
 #
 #   FORGE=gitea hack/e2e/e2e.sh
 #
-# It needs docker, kind, kubectl, curl and jq. See docs/README.md#end-to-end-test.
+# It needs docker, kind, kubectl, curl and jq, and with IMAGE_UPDATER=1 git and
+# gpg. See docs/README.md#end-to-end-test.
 set -Eeuo pipefail
 
 FORGE=${FORGE:-forgejo}
@@ -21,6 +22,10 @@ HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-1500}
 SYNC_TIMEOUT=${SYNC_TIMEOUT:-90}
 # GATEKEEPER=1 runs pivot with --gatekeeper, and checks its policies apply.
 GATEKEEPER=${GATEKEEPER:-0}
+# IMAGE_UPDATER=1 runs pivot with --image-updater, and checks the bot's push
+# rule and that Argo CD syncs a commit signed with the bot's key. It needs
+# git and gpg too.
+IMAGE_UPDATER=${IMAGE_UPDATER:-0}
 # The kind node image; empty for kind's default.
 KIND_IMAGE=${KIND_IMAGE:-}
 # ingress-nginx is what forge-operator's Ingress defaults to. The kind
@@ -166,6 +171,10 @@ pre_flags=(--remote "$REMOTE" --argocd-host "$ARGOCD_HOST")
 if [ "$GATEKEEPER" = 1 ]; then
 	flags+=(--gatekeeper)
 	pre_flags+=(--gatekeeper)
+fi
+if [ "$IMAGE_UPDATER" = 1 ]; then
+	flags+=(--image-updater)
+	pre_flags+=(--image-updater)
 fi
 
 log "pivot check --pre"
@@ -363,5 +372,69 @@ if ! grep -q "Requested app '$FORGE_NAME' refresh" <<<"$server_log"; then
 	fail "Argo CD synced $SHA, but not because of the forge's webhook: argocd-server didn't refresh the $FORGE_NAME Application"
 fi
 echo "ok: the forge's webhook made Argo CD refresh the $FORGE_NAME Application" >&2
+
+if [ "$IMAGE_UPDATER" = 1 ]; then
+	log "checking Image Updater's bot"
+	kubectl rollout status -n "$ARGOCD" deploy/argocd-image-updater-controller --timeout=300s
+	for s in argocd-image-updater-signing-key argocd-image-updater-git argocd-image-updater-registry; do
+		kubectl get secret -n "$ARGOCD" "$s" >/dev/null || fail "no Secret $ARGOCD/$s"
+	done
+	BOT_TOKEN=$(kubectl get secret -n "$ARGOCD" argocd-image-updater-git -o jsonpath='{.data.password}' | base64 -d)
+	bot_create() { # bot_create <path>: create a file on main as the bot, through the API
+		local body
+		body=$(jq -n --arg content "$(printf 'e2e %s\n' "$RUN_ID" | base64 | tr -d '\n')" \
+			'{content: $content, branch: "main", message: "e2e: as the bot"}')
+		https "$REMOTE" -H "Authorization: token $BOT_TOKEN" -H 'Content-Type: application/json' -X POST \
+			--data "$body" -o "$WORK/bot.out" -w '%{http_code}' "https://$REMOTE:$PORT/api/v1/repos/infra/infra/contents/$1"
+	}
+	# The same call for a write-back file works, so a refusal below is the
+	# push rule's.
+	code=$(bot_create e2e-probe/.argocd-source-api.yaml) || code=000
+	[ "${code:0:1}" = 2 ] || fail "the bot couldn't create a write-back file on main: $code $(head -c 500 "$WORK/bot.out")"
+	for path in e2e-probe/notes.yaml init/.argocd-source-init.yaml "$FORGE_NAME/.argocd-source-$FORGE_NAME.yaml"; do
+		code=$(bot_create "$path") || code=000
+		[ "${code:0:1}" != 2 ] || fail "the bot could create $path on main"
+	done
+	echo "ok: the forge refuses the bot's other changes to main" >&2
+
+	# As Image Updater would: a commit of a write-back file, signed with the
+	# bot's key, pushed to main over git.
+	export GNUPGHOME=$WORK/gnupg
+	mkdir -m 700 "$GNUPGHOME"
+	kubectl get secret -n "$ARGOCD" argocd-image-updater-signing-key -o jsonpath='{.data.private\.asc}' |
+		base64 -d | gpg --batch --import 2>/dev/null
+	# The keyring is new, so the bot's is the only key in it.
+	KEY_ID=$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "sec" { print $5; exit }')
+	[ -n "$KEY_ID" ] || fail "couldn't import the bot's signing key"
+	git_bot=(git -c http.sslCAInfo="$WORK/ca.crt" -c http.curloptResolve="$REMOTE:$PORT:127.0.0.1"
+		-c user.name=image-updater -c user.email=image-updater@noreply.invalid)
+	"${git_bot[@]}" clone -q "https://image-updater:$BOT_TOKEN@$REMOTE:$PORT/infra/infra.git" "$WORK/bot-clone"
+	mkdir -p "$WORK/bot-clone/e2e-probe"
+	printf 'kustomize:\n  images:\n  - registry.k8s.io/pause:3.10\n' >"$WORK/bot-clone/e2e-probe/.argocd-source-e2e-probe.yaml"
+	"${git_bot[@]}" -C "$WORK/bot-clone" add e2e-probe
+	"${git_bot[@]}" -C "$WORK/bot-clone" commit -q -S"$KEY_ID" -m "e2e: a write-back as the bot"
+	"${git_bot[@]}" -C "$WORK/bot-clone" push -q origin main || fail "the forge refused the bot's write-back to main"
+	BOT_SHA=$(git -C "$WORK/bot-clone" rev-parse HEAD)
+	echo "the bot pushed $BOT_SHA, signed with $KEY_ID" >&2
+
+	# Argo CD checks the signature of the head of main when it resolves it.
+	kubectl annotate application "$FORGE_NAME" -n "$ARGOCD" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+	deadline=$((SECONDS + SYNC_TIMEOUT))
+	while :; do
+		app=$(kubectl get application "$FORGE_NAME" -n "$ARGOCD" -o json 2>/dev/null) || app='{}'
+		revision=$(jq -r .status.sync.revision <<<"$app")
+		sync=$(jq -r .status.sync.status <<<"$app")
+		errors=$(jq -r '[.status.conditions[]? | select(.type | test("Error"))] | length' <<<"$app")
+		if [ "$revision" = "$BOT_SHA" ] && [ "$sync" = Synced ] && [ "$errors" = 0 ]; then
+			break
+		fi
+		if [ "$SECONDS" -ge "$deadline" ]; then
+			jq '.status.conditions' <<<"$app" >&2 || true
+			fail "Argo CD didn't accept the bot's commit $BOT_SHA: the $FORGE_NAME Application is $sync at $revision"
+		fi
+		sleep 3
+	done
+	echo "ok: Argo CD syncs a commit signed with the bot's key" >&2
+fi
 
 log "PASS: pivot run ${flags[*]}"

@@ -209,6 +209,16 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			log.Fatalw("failed to read the commit signing key", "error", err)
 		}
 		signingKeys := []kubernetes.GPGKey{pivotKey}
+		// With --image-updater, its bot commits to main too, signed with
+		// a key of its own, which Argo CD trusts from the start.
+		var botKey kubernetes.GPGKey
+		var botPrivate []byte
+		if r.Versions.ImageUpdater != "" {
+			if botKey, botPrivate, err = imageUpdaterKey(); err != nil {
+				log.Fatalw("failed to generate the image-updater bot's signing key", "error", err)
+			}
+			signingKeys = append(signingKeys, botKey)
+		}
 		// Argo CD trusts the CA for Gitea before it's installed, and signs
 		// users in through Gitea. The OAuthApps that hold the client
 		// credentials are created once Gitea exists; until then Argo CD
@@ -286,6 +296,18 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			if err := installCrucible(ctx, in, viper.GetString("PIVOT_AGENT_HOST")); err != nil {
 				log.Fatalw("failed to install crucible", "error", err)
 			}
+		}
+		if r.Versions.ImageUpdater != "" {
+			// The forge's certificate at --remote is from the pivot
+			// CA, unless it's from ACME.
+			registryCA := ca
+			if public.ACME != nil {
+				registryCA = nil
+			}
+			if err := installImageUpdater(ctx, in, remote, registryCA, botKey, botPrivate); err != nil {
+				log.Fatalw("failed to install Argo CD Image Updater", "error", err)
+			}
+			k8s.UseImageUpdater()
 		}
 		// Last of the charts, so its webhook sees none of their installs.
 		if r.Versions.Gatekeeper != "" {
@@ -396,7 +418,8 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to fetch "+forge.Title()+"'s commit signing key; check the Forge's SigningReady "+
 					"condition in namespace "+k8s.Namespace(), "error", err)
 			}
-			log.Infow("trusting commit signing keys", "pivot", pivotKey.ID, "forge", forgeKey.ID)
+			log.Infow("trusting commit signing keys", "pivot", pivotKey.ID, "forge", forgeKey.ID,
+				"image-updater", botKey.ID)
 			signingKeys = append(signingKeys, forgeKey)
 			argo.Keys = signingKeys
 			values, err := argoValues(argo)
@@ -439,13 +462,19 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to push the components' charts to "+forge.Title()+"'s package registry, so Argo CD "+
 					"can't take over; see \"Re-running pivot\" in TUTORIAL.md to start over", "error", err)
 			}
+			// forge-operator has made the bot by now, or soon will.
+			if r.Versions.ImageUpdater != "" {
+				if err := k8s.CreateImageUpdaterCredentials(); err != nil {
+					log.Fatalw("failed to give Argo CD Image Updater the image-updater bot's tokens", "error", err)
+				}
+			}
 		} else {
 			log.Infow("dry run: no forge to push the components' charts to", "charts", len(charts))
 		}
 
 		if dryRun {
 			log.Infow("dry run: no forge to fetch its signing key from, so the pivot AppProject "+
-				"only trusts pivot's bootstrap key", "pivot", pivotKey.ID)
+				"doesn't trust it", "pivot", pivotKey.ID, "image-updater", botKey.ID)
 		}
 		var signingKeyIDs []string
 		for _, key := range signingKeys {
@@ -673,6 +702,7 @@ func versionsFromFlags() git.Versions {
 		ArgoCDAgent:     agentVersion(),
 		ExternalDNS:     externalDNSVersion(),
 		Gatekeeper:      gatekeeperVersion(),
+		ImageUpdater:    imageUpdaterVersion(),
 		VaultOperator:   vaultOperator,
 		ExternalSecrets: externalSecrets,
 	}
@@ -856,6 +886,9 @@ func init() {
 			"[env PIVOT_EXTERNAL_DNS]")
 	runCmd.Flags().Bool("gatekeeper", false,
 		"install OPA Gatekeeper, with baseline Pod policies that only warn [env PIVOT_GATEKEEPER]")
+	runCmd.Flags().Bool("image-updater", false,
+		"install Argo CD Image Updater, which commits new image tags from the forge's registry to main "+
+			"as a bot with its own signing key (see docs/image-updater.md) [env PIVOT_IMAGE_UPDATER]")
 	runCmd.Flags().Bool("actions", false,
 		"run Actions runners for the infra org's repos, in user namespaces; needs Kubernetes 1.33+ "+
 			"and nodes that support them (see docs/actions.md) [env PIVOT_ACTIONS]")
@@ -880,6 +913,7 @@ func init() {
 		{"secrets", "PIVOT_SECRETS"},
 		{"gatekeeper", "PIVOT_GATEKEEPER"},
 		{"actions", "PIVOT_ACTIONS"},
+		{"image-updater", "PIVOT_IMAGE_UPDATER"},
 		{"notify", "PIVOT_NOTIFY"},
 		{"notify-to", "PIVOT_NOTIFY_TO"},
 		{"notify-credentials-file", "PIVOT_NOTIFY_CREDENTIALS_FILE"},
