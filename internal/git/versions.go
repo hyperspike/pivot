@@ -37,6 +37,9 @@ type Versions struct {
 	// installed with --secrets openbao, and are optional like Crucible.
 	VaultOperator   string
 	ExternalSecrets string
+	// Gatekeeper is OPA Gatekeeper's release. It's optional, like
+	// Crucible.
+	Gatekeeper string
 }
 
 // DefaultVersions are the releases this version of pivot installs and was
@@ -53,6 +56,7 @@ var DefaultVersions = Versions{
 	ExternalDNS:     "v0.24.0",
 	VaultOperator:   "v1.24.1",
 	ExternalSecrets: "v3.0.0",
+	Gatekeeper:      "v3.24.0",
 }
 
 // component is one entry of Versions, with the GitHub repo it is released
@@ -76,6 +80,7 @@ func (v *Versions) components() []component {
 		{"external-dns", "kubernetes-sigs/external-dns", &v.ExternalDNS, true},
 		{"vault-operator", "bank-vaults/vault-operator", &v.VaultOperator, true},
 		{"external-secrets", "external-secrets/external-secrets", &v.ExternalSecrets, true},
+		{"gatekeeper", "open-policy-agent/gatekeeper", &v.Gatekeeper, true},
 	}
 }
 

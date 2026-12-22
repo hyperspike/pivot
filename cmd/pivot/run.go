@@ -76,6 +76,10 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err != nil {
 			log.Fatalw("check --secrets", "error", err)
 		}
+		notify, err := notifyFromFlags()
+		if err != nil {
+			log.Fatalw("check the --notify flags", "error", err)
+		}
 		if err := checkSecrets(secrets, viper.GetBool("PIVOT_CRUCIBLE")); err != nil {
 			log.Fatalw("check --secrets", "error", err)
 		}
@@ -202,6 +206,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			CA:            ca,
 			Keys:          signingKeys,
 			Agents:        r.Versions.ArgoCDAgent != "",
+			Notify:        notify,
 		}
 		if public.ACME != nil {
 			argo.PublicRoots = public.ACME.Roots
@@ -215,6 +220,12 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		}
 		if err := in.install(ctx, chart.ArgoCD, values); err != nil {
 			log.Fatalw("failed to install Argo CD", "error", err)
+		}
+		// The chart doesn't make it, so its credentials aren't committed.
+		if notify != nil {
+			if err := k8s.CreateNotificationsSecret(notify); err != nil {
+				log.Fatalw("failed to store Argo CD Notifications' credentials", "error", err)
+			}
 		}
 		for _, name := range []string{chart.CloudNativePG, chart.ValkeyOperator, chart.ForgeOperator} {
 			values, err := chart.Releases[name].Values()
@@ -242,6 +253,12 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if r.Versions.Crucible != "" {
 			if err := installCrucible(ctx, in, viper.GetString("PIVOT_AGENT_HOST")); err != nil {
 				log.Fatalw("failed to install crucible", "error", err)
+			}
+		}
+		// Last of the charts, so its webhook sees none of their installs.
+		if r.Versions.Gatekeeper != "" {
+			if err := installGatekeeper(ctx, in); err != nil {
+				log.Fatalw("failed to install Gatekeeper", "error", err)
 			}
 		}
 		if err := k8s.CreateNamespace(k8s.Namespace()); err != nil {
@@ -618,6 +635,7 @@ func versionsFromFlags() git.Versions {
 		Crucible:        crucibleVersion(),
 		ArgoCDAgent:     agentVersion(),
 		ExternalDNS:     externalDNSVersion(),
+		Gatekeeper:      gatekeeperVersion(),
 		VaultOperator:   vaultOperator,
 		ExternalSecrets: externalSecrets,
 	}
@@ -791,6 +809,17 @@ func init() {
 	runCmd.Flags().Bool("external-dns", false,
 		"install external-dns, which publishes --remote and --argocd-host with --dns-provider "+
 			"[env PIVOT_EXTERNAL_DNS]")
+	runCmd.Flags().Bool("gatekeeper", false,
+		"install OPA Gatekeeper, with baseline Pod policies that only warn [env PIVOT_GATEKEEPER]")
+	runCmd.Flags().String("notify", "",
+		"send word of failed syncs and degraded Applications with Argo CD Notifications: webhook, slack "+
+			"or email [env PIVOT_NOTIFY]")
+	runCmd.Flags().String("notify-to", "",
+		"the Slack channel, or the email address, --notify sends to [env PIVOT_NOTIFY_TO]")
+	runCmd.Flags().String("notify-credentials-file", "",
+		"file of --notify's settings, as KEY=value lines: WEBHOOK_URL (and WEBHOOK_AUTHORIZATION), "+
+			"SLACK_TOKEN, or EMAIL_HOST, EMAIL_PORT, EMAIL_FROM (and EMAIL_USERNAME, EMAIL_PASSWORD) "+
+			"[env PIVOT_NOTIFY_CREDENTIALS_FILE]")
 	for _, f := range []struct{ flag, env string }{
 		{"acme-email", "PIVOT_ACME_EMAIL"},
 		{"acme-server", "PIVOT_ACME_SERVER"},
@@ -801,6 +830,10 @@ func init() {
 		{"dns-credentials-file", "PIVOT_DNS_CREDENTIALS_FILE"},
 		{"external-dns", "PIVOT_EXTERNAL_DNS"},
 		{"secrets", "PIVOT_SECRETS"},
+		{"gatekeeper", "PIVOT_GATEKEEPER"},
+		{"notify", "PIVOT_NOTIFY"},
+		{"notify-to", "PIVOT_NOTIFY_TO"},
+		{"notify-credentials-file", "PIVOT_NOTIFY_CREDENTIALS_FILE"},
 	} {
 		if err := viper.BindPFlag(f.env, runCmd.Flags().Lookup(f.flag)); err != nil {
 			panic(err)
@@ -814,6 +847,7 @@ func init() {
 		{"forge-operator-version", "PIVOT_FORGE_OPERATOR_VERSION", git.DefaultVersions.ForgeOperator},
 		{"crucible-version", "PIVOT_CRUCIBLE_VERSION", git.DefaultVersions.Crucible},
 		{"external-dns-version", "PIVOT_EXTERNAL_DNS_VERSION", git.DefaultVersions.ExternalDNS},
+		{"gatekeeper-version", "PIVOT_GATEKEEPER_VERSION", git.DefaultVersions.Gatekeeper},
 		{"vault-operator-version", "PIVOT_VAULT_OPERATOR_VERSION", git.DefaultVersions.VaultOperator},
 		{"external-secrets-version", "PIVOT_EXTERNAL_SECRETS_VERSION", git.DefaultVersions.ExternalSecrets},
 	} {

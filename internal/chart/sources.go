@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
@@ -37,6 +38,9 @@ const (
 	// ExternalSecrets is External Secrets Operator, which syncs secrets
 	// from OpenBao into Secrets.
 	ExternalSecrets = "external-secrets"
+	// Gatekeeper is OPA Gatekeeper, which checks objects against policy.
+	// pivot installs it only with --gatekeeper.
+	Gatekeeper = "gatekeeper"
 )
 
 // source is a Source before its keys are loaded.
@@ -44,6 +48,10 @@ type source struct {
 	chart, repository, keyFile string
 	fingerprints               []string
 }
+
+// archive is whether s is a chart archive's URL in a classic Helm
+// repository (Source.Archive): an OCI repository has no scheme.
+func (s source) archive() bool { return strings.HasPrefix(s.repository, "https://") }
 
 // The components' charts, by the name pivot calls the component. Each is
 // pushed with helm push, so its .prov is a layer of the OCI artifact.
@@ -53,6 +61,11 @@ type source struct {
 // pinned digest. External Secrets Operator publishes a .prov, but not the
 // key that signs it, so its chart is checked the same way.
 // Check the signature by hand before pinning a new one: see keys/README.md.
+//
+// Gatekeeper publishes its chart only in a classic Helm repository, and
+// doesn't sign it, so pivot downloads the archive and checks it against the
+// pinned digest. Compare it with the chart in Gatekeeper's git tag before
+// pinning a new one: see keys/README.md.
 var sources = map[string]source{
 	ArgoCD: {ArgoCD, "ghcr.io/argoproj/argo-helm/argo-cd",
 		"argo-helm.asc", []string{"2B8F22F57260EFA67BE1C5824B11F800CD9D2252"}},
@@ -71,6 +84,8 @@ var sources = map[string]source{
 	VaultOperator: {chart: VaultOperator, repository: "ghcr.io/bank-vaults/helm-charts/vault-operator"},
 	ExternalSecrets: {chart: ExternalSecrets,
 		repository: "ghcr.io/external-secrets/charts/external-secrets"},
+	Gatekeeper: {chart: Gatekeeper,
+		repository: "https://open-policy-agent.github.io/gatekeeper/charts/gatekeeper-" + VersionPlaceholder + ".tgz"},
 }
 
 // Sources returns the components' charts, by the name pivot calls the
@@ -83,7 +98,7 @@ var loadSources = sync.OnceValues(func() (map[string]Source, error) {
 	out := make(map[string]Source, len(sources))
 	for name, s := range sources {
 		if s.keyFile == "" {
-			out[name] = Source{Chart: s.chart, Repository: s.repository}
+			out[name] = Source{Chart: s.chart, Repository: s.repository, Archive: s.archive()}
 			continue
 		}
 		signers, err := loadSigners(s.keyFile, s.fingerprints...)
@@ -153,6 +168,11 @@ var DefaultPins = map[string]Pin{
 		Version:    "3.0.0",
 		AppVersion: "v3.0.0",
 		Digest:     "sha256:94fd12937d82a2c26b809b1bf4b1d1425f89ee10d9e9ff420d45891f3cbed56a",
+	},
+	Gatekeeper: {
+		Version:    "3.24.0",
+		AppVersion: "v3.24.0",
+		Digest:     "sha256:f27fd9b217c8f6743418acbd9f6d5e9940c8f4d56791370b627e7cc71966c28b",
 	},
 }
 

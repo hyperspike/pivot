@@ -53,6 +53,13 @@ type component struct {
 func (k *K8s) components() []component {
 	r := chart.Releases
 	return []component{
+		// First, so its webhook and policies are gone before the rest.
+		// The constraints' CRDs are Gatekeeper's to make, from the
+		// templates. The ValidatingAdmissionPolicies it generated go with
+		// the templates and constraints that own them.
+		{name: r[chart.Gatekeeper].Name, apps: []string{r[chart.Gatekeeper].Name, GatekeeperPolicies},
+			namespaces: []string{r[chart.Gatekeeper].Namespace},
+			crdGroups:  []string{gatekeeperConstraintsGroup}},
 		// The forge's Application is named after its Forge: forgejo, or
 		// gitea, as pivot v0.6.0 and earlier named every Forge.
 		{name: GITEA, apps: []string{Forgejo.Name(), Gitea.Name(), Workloads}, namespaces: []string{k.namespace}},

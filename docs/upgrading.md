@@ -75,6 +75,7 @@ What it leaves to you:
    | CloudNativePG | `oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg` |
    | valkey-operator | `oci://ghcr.io/hyperspike/charts/valkey-operator` |
    | forge-operator | `oci://ghcr.io/hyperspike/charts/forge-operator` |
+   | Gatekeeper, with `--gatekeeper` | `https://open-policy-agent.github.io/gatekeeper/charts/gatekeeper-<version>.tgz`, unsigned: download it and check it as [`internal/chart/keys`](../internal/chart/keys/README.md) does |
 
    A chart's version isn't its component's: check the chart's `appVersion`.
 2. **Push it to the registry** as a member of the `infra` org's `admin` team. The forge sends clients to its public address (`--remote`) for a token, so push there, trusting the pivot CA:

@@ -28,7 +28,7 @@ Then it deletes them in stages, waiting until each stage's objects, and what the
 1. **Stop Argo CD.** Its controllers are scaled to zero, then its Applications, ApplicationSets and AppProjects are deleted with Argo CD's finalizers removed, so Argo CD deletes nothing of what they deployed. While the ApplicationSet controller runs, it could put a finalizer back on an Application it generated.
 2. **The forge.** Its users, orgs, repos and OAuth apps, then the `Forge`, then the forge's namespace, while forge-operator, valkey-operator and CloudNativePG still run.
 3. **The operators' remaining custom resources**, such as the Valkey and the database.
-4. **Each component**, in the reverse of the order `pivot run` installed them: external-dns and External Secrets Operator if they're there, forge-operator, valkey-operator, CloudNativePG, Argo CD, then OpenBao if it's there. Each one's webhook configurations go first and its namespace last.
+4. **Each component**, in the reverse of the order `pivot run` installed them: Gatekeeper, with its policies and the constraints' CRDs, external-dns and External Secrets Operator if they're there, forge-operator, valkey-operator, CloudNativePG, Argo CD, then OpenBao if it's there. Each one's webhook configurations go first and its namespace last.
 5. **cert-manager's custom resources**, the pivot CA among them, then cert-manager.
 6. **Anything else `pivot run` created**, then **the components' CRDs**.
 

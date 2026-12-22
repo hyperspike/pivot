@@ -22,8 +22,8 @@ import (
 )
 
 // componentVersions are v's releases, by the name the chart package calls
-// each component. crucible, argocd-agent, external-dns, vault-operator and
-// external-secrets are there only if v installs them.
+// each component. crucible, argocd-agent, external-dns, vault-operator,
+// external-secrets and gatekeeper are there only if v installs them.
 func componentVersions(v git.Versions) map[string]string {
 	out := map[string]string{
 		chart.ArgoCD:         v.ArgoCD,
@@ -46,6 +46,9 @@ func componentVersions(v git.Versions) map[string]string {
 	}
 	if v.ExternalSecrets != "" {
 		out[chart.ExternalSecrets] = v.ExternalSecrets
+	}
+	if v.Gatekeeper != "" {
+		out[chart.Gatekeeper] = v.Gatekeeper
 	}
 	return out
 }

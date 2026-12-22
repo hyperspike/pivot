@@ -7,6 +7,7 @@
 | [Security model](security-model.md) | Who can change the cluster, and how Argo CD decides what to sync | [#227](https://github.com/hyperspike/pivot/issues/227), [#243](https://github.com/hyperspike/pivot/issues/243), [#240](https://github.com/hyperspike/pivot/issues/240) |
 | [DNS and TLS](dns-and-tls.md) | What has to resolve and from where, publicly trusted certificates with ACME, and external-dns | [#236](https://github.com/hyperspike/pivot/issues/236), [#225](https://github.com/hyperspike/pivot/issues/225) |
 | [Secrets with OpenBao](secrets.md) | `--secrets openbao`: OpenBao as the pivot CA, and apps' secrets through External Secrets Operator | [#228](https://github.com/hyperspike/pivot/issues/228) |
+| [Guardrails](guardrails.md) | `--gatekeeper`: OPA Gatekeeper with baseline Pod policies; `--notify`: Argo CD Notifications for failed syncs and degraded apps | [#240](https://github.com/hyperspike/pivot/issues/240) |
 | [Day 2](day-2.md) | Making changes, the sync policy, adding apps, and secrets | [#233](https://github.com/hyperspike/pivot/issues/233), [#228](https://github.com/hyperspike/pivot/issues/228) |
 | [Upgrading](upgrading.md) | Upgrading components, and migrating older `infra` repos | [#229](https://github.com/hyperspike/pivot/issues/229), [#235](https://github.com/hyperspike/pivot/issues/235) |
 | [Disaster recovery](disaster-recovery.md) | What's lost with the cluster, and how to rebuild | [#222](https://github.com/hyperspike/pivot/issues/222), [#237](https://github.com/hyperspike/pivot/issues/237) |
@@ -51,6 +52,7 @@ If anything fails, it prints pods, events, logs and the Applications' conditions
 | `KEEP` | `0` | `1` keeps the cluster; the script prints its `KUBECONFIG` |
 | `CLUSTER` | `pivot-e2e` | the kind cluster's name |
 | `KIND_IMAGE` | kind's default | the node image, for another Kubernetes version |
+| `GATEKEEPER` | `0` | `1` runs `pivot run --gatekeeper`, and checks Gatekeeper generated its policies, a privileged Pod gets a warning, and the audit ran |
 | `HEALTH_TIMEOUT` | `1500` | seconds to wait for `pivot check` to pass |
 | `SYNC_TIMEOUT` | `90` | seconds to wait for Argo CD to sync the merge |
 | `ARTIFACTS` | a temporary directory | where diagnostics go |

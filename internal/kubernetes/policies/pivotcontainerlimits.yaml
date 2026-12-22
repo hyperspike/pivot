@@ -1,0 +1,48 @@
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: pivotcontainerlimits
+  annotations:
+    metadata.gatekeeper.sh/title: "Container Limits"
+    description: >-
+      Requires every container and init container to set a limit for each
+      of the resources named in `limits`, memory by default. Unlike the
+      Gatekeeper library's K8sContainerLimits, it doesn't check how high the
+      limits are, and it's written in CEL only, so the API server checks it
+      through the ValidatingAdmissionPolicy Gatekeeper generates.
+spec:
+  crd:
+    spec:
+      names:
+        kind: PivotContainerLimits
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            limits:
+              description: The resources each container must set a limit for.
+              type: array
+              items:
+                type: string
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      code:
+      - engine: K8sNativeValidation
+        source:
+          variables:
+          - name: containers
+            expression: |
+              (has(variables.anyObject.spec.containers) ? variables.anyObject.spec.containers : []) +
+              (has(variables.anyObject.spec.initContainers) ? variables.anyObject.spec.initContainers : [])
+          - name: limits
+            expression: 'has(variables.params.limits) ? variables.params.limits : ["memory"]'
+          - name: missing
+            expression: |
+              variables.containers.filter(c, variables.limits.exists(r,
+                !has(c.resources) || !has(c.resources.limits) || !(r in c.resources.limits)
+              )).map(c, c.name)
+          - name: isUpdate
+            expression: has(request.operation) && request.operation == "UPDATE"
+          validations:
+          - expression: variables.isUpdate || size(variables.missing) == 0
+            messageExpression: '"containers without a " + variables.limits.join(" and ") + " limit: " + variables.missing.join(", ")'

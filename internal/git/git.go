@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -250,13 +251,17 @@ const ValuesFile = "values.yaml"
 // AddComponent adds dir, the directory of a component installed from its
 // chart, and commits it. It holds the chart's values, and a kustomization
 // of the objects pivot adds beside the chart: to start with, the namespace
-// the chart is installed in. Argo CD renders the chart with the values, and
+// the chart is installed in, with labels. Argo CD renders the chart with the values, and
 // applies the kustomization as well.
-func (s *Spool) AddComponent(dir, namespace string, values []byte) error {
+func (s *Spool) AddComponent(dir, namespace string, labels map[string]string, values []byte) error {
+	metadata := map[string]interface{}{"name": namespace}
+	if len(labels) > 0 {
+		metadata["labels"] = labels
+	}
 	ns, err := sigsyaml.Marshal(map[string]interface{}{
 		"apiVersion": "v1",
 		"kind":       "Namespace",
-		"metadata":   map[string]interface{}{"name": namespace},
+		"metadata":   metadata,
 	})
 	if err != nil {
 		return err
@@ -275,6 +280,34 @@ func (s *Spool) AddSharedComponent(dir, namespace string, values []byte, file st
 // commits it: file, which holds objects, and a kustomization of it.
 func (s *Spool) AddDirectory(dir, namespace, file string, objects []byte) error {
 	return s.addDirectory(dir, namespace, file, objects, nil)
+}
+
+// AddManifests adds dir, a directory of plain manifests with no namespace
+// of its own, such as cluster-scoped policies, and commits it: files, by
+// name, and a kustomization of every one of them that ends in .yaml.
+func (s *Spool) AddManifests(dir string, files map[string][]byte) error {
+	resources := make([]string, 0, len(files))
+	for name := range files {
+		if strings.HasSuffix(name, ".yaml") {
+			resources = append(resources, name)
+		}
+	}
+	if len(resources) == 0 {
+		return fmt.Errorf("adding %s: no manifests", dir)
+	}
+	sort.Strings(resources)
+	k, err := sigsyaml.Marshal(&kusttypes.Kustomization{Resources: resources})
+	if err != nil {
+		return err
+	}
+	out := map[string][]byte{filepath.Join(dir, "kustomization.yaml"): k}
+	for name, content := range files {
+		if name == "kustomization.yaml" || filepath.Base(name) != name {
+			return fmt.Errorf("adding %s: bad file name %q", dir, name)
+		}
+		out[filepath.Join(dir, name)] = content
+	}
+	return s.Commit("adding "+dir, out)
 }
 
 // addDirectory is AddDirectory with more files, by name, that the

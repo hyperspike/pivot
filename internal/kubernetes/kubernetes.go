@@ -46,8 +46,10 @@ const (
 	GITEA = "gitea"
 	DATA  = "data"
 	TYPE  = "type"
-	// ANNOTATIONS is an object's metadata.annotations.
+	// ANNOTATIONS is an object's metadata.annotations, and LABELS its
+	// metadata.labels.
 	ANNOTATIONS = "annotations"
+	LABELS      = "labels"
 	// SERVER is an Argo CD destination's server, and the Argo CD chart's
 	// argocd-server values.
 	SERVER = "server"
@@ -549,7 +551,7 @@ func (k *K8s) repoSecret(name, kind, url, readerPassword string) *unstructured.U
 				ANNOTATIONS: map[string]interface{}{
 					"managed-by": "argocd.argoproj.io",
 				},
-				"labels": map[string]interface{}{
+				LABELS: map[string]interface{}{
 					"argocd.argoproj.io/secret-type": "repository",
 				},
 			},
@@ -634,7 +636,7 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, char
 			METADATA: map[string]interface{}{
 				NAME:      INIT,
 				NAMESPACE: ARGOCD,
-				"labels": map[string]interface{}{
+				LABELS: map[string]interface{}{
 					"app.kubernetes.io/managed-by": "argocd.argoproj.io",
 					"app.kubernetes.io/instance":   INIT,
 				},
@@ -674,7 +676,7 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, char
 func appMetadata() map[string]interface{} {
 	return map[string]interface{}{
 		NAME: pathTemplate,
-		"labels": map[string]interface{}{
+		LABELS: map[string]interface{}{
 			"app.kubernetes.io/managed-by": "argocd.argoproj.io",
 			"app.kubernetes.io/instance":   pathTemplate,
 		},
@@ -719,8 +721,8 @@ func applicationSet(name string, elements []interface{}, spec map[string]interfa
 
 // dirApps is the init ApplicationSet: an Application for each of the
 // infra directories that hold plain manifests, init/ (the AppProject and
-// these ApplicationSets), the Forge's (forgejo/ or gitea/) and, on a hub,
-// workloads/.
+// these ApplicationSets), the Forge's (forgejo/ or gitea/), on a hub
+// workloads/, and with Gatekeeper gatekeeper-policies/.
 func (k *K8s) dirApps() *unstructured.Unstructured {
 	elements := []interface{}{
 		map[string]interface{}{PATH: INIT},
@@ -728,6 +730,9 @@ func (k *K8s) dirApps() *unstructured.Unstructured {
 	}
 	if len(k.list[Workloads]) > 0 {
 		elements = append(elements, map[string]interface{}{PATH: Workloads})
+	}
+	if len(k.list[GatekeeperPolicies]) > 0 {
+		elements = append(elements, map[string]interface{}{PATH: GatekeeperPolicies})
 	}
 	return applicationSet(INIT, elements, map[string]interface{}{
 		"destination": map[string]interface{}{
@@ -883,7 +888,7 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 			METADATA: map[string]interface{}{
 				NAME:      k.forge,
 				NAMESPACE: k.namespace,
-				"labels":  map[string]interface{}{ForgeLabel: forgeLabelValue},
+				LABELS:    map[string]interface{}{ForgeLabel: forgeLabelValue},
 			},
 			SPEC: map[string]interface{}{
 				"tls":    true,

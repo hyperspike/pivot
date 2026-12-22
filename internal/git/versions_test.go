@@ -29,6 +29,7 @@ func TestResolveDefaults(t *testing.T) {
 	want.ExternalDNS = ""
 	want.VaultOperator = ""
 	want.ExternalSecrets = ""
+	want.Gatekeeper = ""
 	if got != want {
 		t.Errorf("Resolve() = %+v, want %+v", got, want)
 	}

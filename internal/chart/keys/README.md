@@ -56,6 +56,24 @@ cosign verify ghcr.io/external-secrets/charts/external-secrets:<version> \
 
 Pin the digest of each one's chart layer, as for argocd-agent.
 
+Gatekeeper's chart is signed neither way. It's published only in a classic
+Helm repository, at
+`https://open-policy-agent.github.io/gatekeeper/charts/gatekeeper-<version>.tgz`,
+and pivot downloads that archive and checks it against the digest in
+`DefaultPins`. Before pinning a new one, check the archive against the chart
+in Gatekeeper's git tag, which is what its release workflow packages:
+
+```sh
+curl -sLO https://open-policy-agent.github.io/gatekeeper/charts/gatekeeper-<version>.tgz
+sha256sum gatekeeper-<version>.tgz   # the digest to pin; the repo's index.yaml lists it too
+tar xzf gatekeeper-<version>.tgz
+git clone --depth 1 --branch v<version> https://github.com/open-policy-agent/gatekeeper
+diff -r gatekeeper/charts/gatekeeper gatekeeper   # the clone, then the archive
+```
+
+Only `Chart.yaml` should differ, in the order of its keys, which `helm package`
+rewrites.
+
 Check a file against its fingerprint with:
 
 ```sh

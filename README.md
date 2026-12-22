@@ -71,8 +71,13 @@ Flags:
       --external-secrets-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_SECRETS_VERSION] (default "v3.0.0")
       --forge string                      forge to run: forgejo, or gitea [env PIVOT_FORGE] (default "forgejo")
       --forge-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.10.1")
+      --gatekeeper[=true|false]           install OPA Gatekeeper, with baseline Pod policies that only warn [env PIVOT_GATEKEEPER]
+      --gatekeeper-version string         release tag to install; it must be one pivot pins a chart for [env PIVOT_GATEKEEPER_VERSION] (default "v3.24.0")
   -h, --help[=true|false]                 help for run
   -n, --namespace string                  namespace for the forge and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
+      --notify string                     send word of failed syncs and degraded Applications with Argo CD Notifications: webhook, slack or email [env PIVOT_NOTIFY]
+      --notify-credentials-file string    file of --notify's settings, as KEY=value lines: WEBHOOK_URL (and WEBHOOK_AUTHORIZATION), SLACK_TOKEN, or EMAIL_HOST, EMAIL_PORT, EMAIL_FROM (and EMAIL_USERNAME, EMAIL_PASSWORD) [env PIVOT_NOTIFY_CREDENTIALS_FILE]
+      --notify-to string                  the Slack channel, or the email address, --notify sends to [env PIVOT_NOTIFY_TO]
       --password-file string              file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
   -r, --remote string                     remote repository [env PIVOT_REMOTE] (default "git.local.net")
       --secrets string                    where secrets are kept: openbao runs OpenBao as the pivot CA, and External Secrets Operator to sync apps' secrets from it (the pivot CA's key is in a Secret if not set) [env PIVOT_SECRETS]
@@ -107,6 +112,8 @@ The `Forge` is named after the forge: `forgejo`, or `gitea` with `--forge gitea`
 By default, the Ingresses at `--remote` and `--argocd-host` serve certificates from the pivot CA, which only Argo CD, the forge and pivot trust. `--acme-email` gets them from Let's Encrypt instead (or another ACME server, with `--acme-server`), through an HTTP-01 challenge on the Ingress or, with `--acme-solver dns01`, a DNS-01 challenge with your DNS provider. Everything inside the cluster keeps the pivot CA. `--external-dns` installs [external-dns](https://github.com/kubernetes-sigs/external-dns), which publishes both names with the same provider. Cloudflare, DigitalOcean and Route53 are supported. See [DNS and TLS](docs/dns-and-tls.md).
 
 `--secrets openbao` makes [OpenBao](https://openbao.org/) the pivot CA, so its key never leaves OpenBao instead of sitting in a Secret, and installs [External Secrets Operator](https://external-secrets.io/) to sync apps' secrets from it into their namespaces. See [Secrets with OpenBao](docs/secrets.md).
+
+`--gatekeeper` installs [OPA Gatekeeper](https://open-policy-agent.github.io/gatekeeper/), with baseline Pod policies in `infra/gatekeeper-policies/` that only warn to start with: no privileged containers, privilege escalation, host namespaces or host network, and a memory limit on every container. `--notify webhook`, `slack` or `email` has Argo CD Notifications report Applications whose sync fails or whose health degrades. See [Guardrails](docs/guardrails.md).
 
 ### Crucible hubs
 
@@ -234,8 +241,9 @@ Each pivot release installs fixed, tested versions of its components:
 | [external-dns](https://github.com/kubernetes-sigs/external-dns), with `--external-dns` | `v0.24.0` | `--external-dns-version` |
 | bank-vaults' [vault-operator](https://github.com/bank-vaults/vault-operator), running [OpenBao](https://github.com/openbao/openbao) `2.7.4`, with `--secrets openbao` | `v1.24.1` | `--vault-operator-version` |
 | [External Secrets Operator](https://github.com/external-secrets/external-secrets), with `--secrets openbao` | `v3.0.0` | `--external-secrets-version` |
+| [OPA Gatekeeper](https://github.com/open-policy-agent/gatekeeper), with `--gatekeeper` | `v3.24.0` | `--gatekeeper-version` |
 
-So two runs of the same pivot release produce the same stack. Each component is installed from its Helm chart, and pivot carries the chart version, digest and, except for argocd-agent, external-dns, vault-operator and External Secrets Operator, which pivot checked by their cosign signatures, signing key for each default ([#164](https://github.com/hyperspike/pivot/issues/164)), so a `--*-version` flag accepts only that release: any other, `latest` included, stops `pivot run` before it changes the cluster. Upgrading a component after bootstrap is a pull request that changes its chart's digest; see [Upgrading](docs/upgrading.md#upgrading-a-component).
+So two runs of the same pivot release produce the same stack. Each component is installed from its Helm chart, and pivot carries the chart version, digest and, except for argocd-agent, external-dns, vault-operator and External Secrets Operator, which pivot checked by their cosign signatures, and Gatekeeper, whose chart is unsigned and was checked against its git tag, signing key for each default ([#164](https://github.com/hyperspike/pivot/issues/164)), so a `--*-version` flag accepts only that release: any other, `latest` included, stops `pivot run` before it changes the cluster. Upgrading a component after bootstrap is a pull request that changes its chart's digest; see [Upgrading](docs/upgrading.md#upgrading-a-component).
 
 pivot records the versions it installed in the `infra` repo's `README.md` and in the commit messages that add each component.
 

@@ -65,7 +65,7 @@ func TestAddComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Spool{Repo: repo, Path: dir, log: zap.NewNop().Sugar()}
-	if err := s.AddComponent("cloudnative-pg", "cnpg-system", []byte("a: 1\n")); err != nil {
+	if err := s.AddComponent("cloudnative-pg", "cnpg-system", nil, []byte("a: 1\n")); err != nil {
 		t.Fatal(err)
 	}
 	ca := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ca\n"
@@ -108,7 +108,7 @@ func TestAddComponent(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "cloudnative-pg", ValuesFile)); string(b) != "a: 2\n" {
 		t.Errorf("values.yaml = %q", b)
 	}
-	if err := s.AddComponent("../escape", "x", nil); err == nil {
+	if err := s.AddComponent("../escape", "x", nil, nil); err == nil {
 		t.Error("expected a directory outside the repo to be rejected")
 	}
 }
@@ -138,5 +138,70 @@ func TestTrustCA(t *testing.T) {
 	}
 	if string(s.CABundle) != "PEM" {
 		t.Error("CABundle not set")
+	}
+}
+
+// A component's namespace carries the labels its release needs.
+func TestAddComponentLabels(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := git.PlainInit(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Spool{Repo: repo, Path: dir, log: zap.NewNop().Sugar()}
+	if err := s.AddComponent("gatekeeper", "gatekeeper-system", map[string]string{"a.example/b": "c"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	m, err := krusty.MakeKustomizer(krusty.MakeDefaultOptions()).Run(filesys.MakeFsOnDisk(), filepath.Join(dir, "gatekeeper"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Resources()[0].GetLabels()["a.example/b"]; got != "c" {
+		t.Errorf("the namespace's label is %q, want c", got)
+	}
+}
+
+// AddManifests commits its files, and a kustomization of the YAML among
+// them, with no namespace to put cluster-scoped objects in.
+func TestAddManifests(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := git.PlainInit(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Spool{Repo: repo, Path: dir, log: zap.NewNop().Sugar()}
+	files := map[string][]byte{
+		"b.yaml":    []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: x\n"),
+		"a.yaml":    []byte("# a comment\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: a\n"),
+		"README.md": []byte("# not a manifest\n"),
+	}
+	if err := s.AddManifests("policies", files); err != nil {
+		t.Fatal(err)
+	}
+	m, err := krusty.MakeKustomizer(krusty.MakeDefaultOptions()).Run(filesys.MakeFsOnDisk(), filepath.Join(dir, "policies"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(m.Resources()))
+	for _, r := range m.Resources() {
+		got = append(got, r.GetKind()+"/"+r.GetNamespace()+"/"+r.GetName())
+	}
+	if want := "ClusterRole//a,ConfigMap/x/b"; strings.Join(got, ",") != want {
+		t.Errorf("built %v, want %s", got, want)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "policies", "a.yaml")); !strings.HasPrefix(string(b), "# a comment") {
+		t.Errorf("a.yaml wasn't committed as it is: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "policies", "README.md")); err != nil {
+		t.Errorf("README.md wasn't committed: %v", err)
+	}
+	for _, bad := range []map[string][]byte{
+		{"../x.yaml": nil},
+		{"kustomization.yaml": nil, "a.yaml": nil},
+		{"README.md": nil},
+	} {
+		if err := s.AddManifests("bad", bad); err == nil {
+			t.Errorf("AddManifests(%v) succeeded", bad)
+		}
 	}
 }

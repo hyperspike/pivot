@@ -19,6 +19,8 @@ HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-1500}
 # How long Argo CD may take to sync a merge. Argo CD polls about every 3
 # minutes, so syncing within this shows the forge's webhook works.
 SYNC_TIMEOUT=${SYNC_TIMEOUT:-90}
+# GATEKEEPER=1 runs pivot with --gatekeeper, and checks its policies apply.
+GATEKEEPER=${GATEKEEPER:-0}
 # The kind node image; empty for kind's default.
 KIND_IMAGE=${KIND_IMAGE:-}
 # ingress-nginx is what forge-operator's Ingress defaults to. The kind
@@ -160,9 +162,14 @@ kubectl rollout status -n kube-system deploy/coredns --timeout=120s
 
 cd "$WORK"
 flags=(--forge "$FORGE" --remote "$REMOTE" --argocd-host "$ARGOCD_HOST")
+pre_flags=(--remote "$REMOTE" --argocd-host "$ARGOCD_HOST")
+if [ "$GATEKEEPER" = 1 ]; then
+	flags+=(--gatekeeper)
+	pre_flags+=(--gatekeeper)
+fi
 
 log "pivot check --pre"
-"$PIVOT" check --pre --remote "$REMOTE" --argocd-host "$ARGOCD_HOST"
+"$PIVOT" check --pre "${pre_flags[@]}"
 
 log "pivot run ${flags[*]}"
 "$PIVOT" run "${flags[@]}"
@@ -188,6 +195,36 @@ jq -e 'any(.name | startswith("Forge ")) and any(.name | startswith("OAuthApp ")
 	any(.name == "pivot CA certificate") and any(.name == "Application \($app)")' --arg app "$FORGE_NAME" \
 	"$WORK/check.json" >/dev/null ||
 	fail "pivot check didn't report the CA, the Forge, the OAuthApps and the $FORGE_NAME Application"
+
+if [ "$GATEKEEPER" = 1 ]; then
+	log "checking Gatekeeper's policies"
+	jq -e 'any(.name == "Application gatekeeper") and any(.name == "Application gatekeeper-policies")' \
+		"$WORK/check.json" >/dev/null || fail "pivot check didn't report the gatekeeper and gatekeeper-policies Applications"
+	# Gatekeeper generates a ValidatingAdmissionPolicy for each CEL template,
+	# and a binding for each constraint, which the API server checks itself.
+	deadline=$((SECONDS + 300))
+	until kubectl get validatingadmissionpolicybinding -o name 2>/dev/null | grep -q pivot-privileged-container; do
+		[ "$SECONDS" -lt "$deadline" ] || {
+			kubectl get validatingadmissionpolicies,validatingadmissionpolicybindings >&2 || true
+			kubectl get constrainttemplates -o yaml >"$ARTIFACTS/constrainttemplates.yaml" || true
+			fail "Gatekeeper didn't generate a binding for pivot-privileged-container"
+		}
+		sleep 5
+	done
+	# The constraints only warn: a privileged Pod is admitted, with a warning.
+	out=$(kubectl run gatekeeper-probe -n default --image=registry.k8s.io/pause:3.10 --restart=Never \
+		--privileged --dry-run=server -o name 2>&1) || fail "a privileged Pod was refused, but the constraints only warn: $out"
+	grep -q "Privileged container is not allowed" <<<"$out" ||
+		fail "no warning about a privileged Pod: $out"
+	echo "ok: the API server warns about a privileged Pod" >&2
+	# The audit lists what's already running against the constraints.
+	deadline=$((SECONDS + 180))
+	until [ -n "$(kubectl get pivotcontainerlimits pivot-memory-limits -o jsonpath='{.status.auditTimestamp}' 2>/dev/null)" ]; do
+		[ "$SECONDS" -lt "$deadline" ] || fail "Gatekeeper's audit didn't check pivot-memory-limits"
+		sleep 10
+	done
+	kubectl get constraints >&2
+fi
 
 # Reach the ingress controller from here through a port-forward, with the
 # right Host and SNI, and trust the pivot CA.
@@ -306,4 +343,4 @@ if ! grep -q "Requested app '$FORGE_NAME' refresh" <<<"$server_log"; then
 fi
 echo "ok: the forge's webhook made Argo CD refresh the $FORGE_NAME Application" >&2
 
-log "PASS: pivot run --forge $FORGE"
+log "PASS: pivot run ${flags[*]}"

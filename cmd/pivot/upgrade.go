@@ -118,6 +118,7 @@ var componentRepos = map[string]string{
 	chart.ExternalDNS:     "kubernetes-sigs/external-dns",
 	chart.VaultOperator:   "bank-vaults/vault-operator",
 	chart.ExternalSecrets: "external-secrets/external-secrets",
+	chart.Gatekeeper:      "open-policy-agent/gatekeeper",
 }
 
 // componentByName returns the component a name on the command line names:
@@ -555,8 +556,10 @@ func drifted(r chart.Release, committed []byte) bool {
 	if err := yaml.Unmarshal(committed[len(prefix):], &settings); err != nil {
 		return true
 	}
-	// Every setting pivot can generate: the CA, the keys and Agents are optional.
-	generated, err := kubernetes.ArgoSettings{CA: []byte("-"), Keys: []kubernetes.GPGKey{{}}, Agents: true}.Values()
+	// Every setting pivot can generate: the CA, the keys, Agents and
+	// Notify are optional.
+	generated, err := kubernetes.ArgoSettings{CA: []byte("-"), Keys: []kubernetes.GPGKey{{}}, Agents: true,
+		Notify: &kubernetes.Notify{Service: kubernetes.NotifyWebhook}}.Values()
 	if err != nil || !generatedKeys(settings, generated, "") {
 		return true
 	}
@@ -565,10 +568,13 @@ func drifted(r chart.Release, committed []byte) bool {
 }
 
 // argoKeyedByCluster are the Argo CD settings whose keys come from the
-// cluster, Gitea's hosts and the signing keys' IDs, not from pivot.
+// cluster, Gitea's hosts, the signing keys' IDs and the notifications
+// service, not from pivot.
 var argoKeyedByCluster = map[string]bool{
 	"configs.tls.certificates": true,
 	"configs.gpg.keys":         true,
+	// Named for --notify's service.
+	"notifications.notifiers": true,
 }
 
 // generatedKeys reports whether every key in have, at every depth, is one

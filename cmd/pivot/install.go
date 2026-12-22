@@ -34,7 +34,7 @@ func (in *installer) install(ctx context.Context, name string, values []byte) er
 	if !ok {
 		return fmt.Errorf("%s has no release", name)
 	}
-	if err := in.repo.AddComponent(r.Name, r.Namespace, values); err != nil {
+	if err := in.repo.AddComponent(r.Name, r.Namespace, r.NamespaceLabels, values); err != nil {
 		return fmt.Errorf("adding %s to the repo: %w", r.Name, err)
 	}
 	return in.apply(ctx, name, r, values)
@@ -62,10 +62,18 @@ func (in *installer) apply(ctx context.Context, name string, r chart.Release, va
 	}
 	// The namespace first, as the directory's kustomization has it: the
 	// charts don't create their own.
+	metadata := map[string]interface{}{"name": r.Namespace}
+	if len(r.NamespaceLabels) > 0 {
+		labels := map[string]interface{}{}
+		for k, v := range r.NamespaceLabels {
+			labels[k] = v
+		}
+		metadata["labels"] = labels
+	}
 	ns := []*unstructured.Unstructured{{Object: map[string]interface{}{
 		"apiVersion": "v1",
 		"kind":       "Namespace",
-		"metadata":   map[string]interface{}{"name": r.Namespace},
+		"metadata":   metadata,
 	}}}
 	return in.k8s.ApplyRelease(r.Namespace, ns, m.PreInstall, m.Objects, m.PostInstall)
 }
