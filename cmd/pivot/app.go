@@ -52,6 +52,16 @@ Like pivot upgrade, it commits to a new branch, which you push and merge
 through a pull request. It works from
 main, which must have everything the forge's main has, as of the last fetch.
 
+--sample, in a repo bootstrapped with --actions, makes the app a sample that
+shows the whole loop, from a push to a deploy. It adds the app's source repo,
+infra/<name>, whose workflow builds an image on the forge's Actions runners and
+pushes it to the infra org's registry as a bot, <name>-ci, that may push
+packages and do nothing else. The app's directory gets a Deployment of the
+image and a Service. On the cluster, it gives the namespace a Secret to pull
+the image with, as the read-only argocd-reader. The source is written to
+--source-dir, ready to push once the pull request is merged. See
+docs/actions.md.
+
 --dry-run prints the files it would commit, and commits nothing.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -60,9 +70,14 @@ main, which must have everything the forge's main has, as of the last fetch.
 		branch, _ := cmd.Flags().GetString("branch")
 		namespace, _ := cmd.Flags().GetString("app-namespace")
 		secrets, _ := cmd.Flags().GetBool("secrets")
+		isSample, _ := cmd.Flags().GetBool("sample")
+		sourceDir, _ := cmd.Flags().GetString("source-dir")
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
 		if namespace == "" {
 			namespace = args[0]
+		}
+		if sourceDir == "" {
+			sourceDir = args[0]
 		}
 		if branch == "" {
 			branch = "app-" + args[0]
@@ -70,6 +85,7 @@ main, which must have everything the forge's main has, as of the last fetch.
 		ctx := context.TODO()
 		if err := addApp(ctx, log, cmd.OutOrStdout(), appOptions{
 			dir: dir, branch: branch, secrets: secrets, dryRun: dryRun,
+			sample: isSample, sourceDir: sourceDir,
 			app: git.App{Name: args[0], Namespace: namespace},
 			repoSecret: func(project string) error {
 				k8s, err := kubernetes.NewK8s(ctx, log, viper.GetString("PIVOT_CONTEXT"), kubernetes.DefaultNamespace, false)
@@ -77,6 +93,13 @@ main, which must have everything the forge's main has, as of the last fetch.
 					return err
 				}
 				return k8s.CreateRepoSecretFor(project)
+			},
+			pullSecret: func(namespace, remote string) error {
+				k8s, err := kubernetes.NewK8s(ctx, log, viper.GetString("PIVOT_CONTEXT"), kubernetes.DefaultNamespace, false)
+				if err != nil {
+					return err
+				}
+				return k8s.CreateSamplePullSecret(namespace, remote)
 			},
 		}); err != nil {
 			log.Fatalw("pivot app add failed", "error", err)
@@ -89,9 +112,16 @@ type appOptions struct {
 	app         git.App
 	secrets     bool
 	dryRun      bool
+	// sample makes the app a sample (--sample), whose source is
+	// written to sourceDir.
+	sample    bool
+	sourceDir string
 	// repoSecret gives an AppProject's Applications Argo CD's
 	// credentials for the infra repo, on the cluster.
 	repoSecret func(project string) error
+	// pullSecret gives a sample app's namespace the Secret its image is
+	// pulled from the forge's registry at remote with, on the cluster.
+	pullSecret func(namespace, remote string) error
 }
 
 // addApp commits app's scaffold to a new branch, or, in a dry run, prints it.
@@ -106,7 +136,18 @@ func addApp(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o appOpt
 	if err := readyToBranch(repo, o.dir, o.branch, o.dryRun); err != nil {
 		return err
 	}
-	files, err := appScaffold(repo, o)
+	var s *sample
+	if o.sample {
+		if s, err = sampleScaffold(repo, o); err != nil {
+			return err
+		}
+		if _, err := os.Stat(o.sourceDir); err == nil {
+			return fmt.Errorf("--source-dir %s already exists", o.sourceDir)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	files, err := appScaffold(repo, o, s)
 	if err != nil {
 		return err
 	}
@@ -114,6 +155,12 @@ func addApp(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o appOpt
 		printFiles(out, files)
 		printf(out, "# and, on the cluster, Argo CD's credentials for the infra repo, for the %s AppProject\n",
 			git.AppsProject)
+		if s != nil {
+			printf(out, "# and, on the cluster, the %s namespace and its %s Secret, to pull the image with\n",
+				o.app.Namespace, kubernetes.SamplePullSecret)
+			printf(out, "# and, in %s/, the app's source repo:\n", o.sourceDir)
+			printFiles(out, kubernetes.SampleSource(s.forge, o.app.Name))
+		}
 		return nil
 	}
 	// Argo CD's credentials for the infra repo are scoped to the pivot
@@ -122,13 +169,27 @@ func addApp(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o appOpt
 	if err := o.repoSecret(git.AppsProject); err != nil {
 		return fmt.Errorf("giving the %s AppProject Argo CD's credentials for the infra repo: %w", git.AppsProject, err)
 	}
+	if s != nil {
+		if err := o.pullSecret(o.app.Namespace, s.remote); err != nil {
+			return fmt.Errorf("giving the %s namespace a Secret to pull the image with: %w", o.app.Namespace, err)
+		}
+	}
 	msg := fmt.Sprintf("Add the %s app\n\nIn the apps AppProject, deploying to the %s namespace.",
 		o.app.Name, o.app.Namespace)
 	if o.secrets {
 		msg += "\nWith an eso-reader ServiceAccount and an openbao SecretStore."
 	}
+	if s != nil {
+		msg += fmt.Sprintf("\nA sample: its source repo, infra/%s, builds its image as %s, which may "+
+			"push to the infra org's registry.", o.app.Name, kubernetes.SampleBot(o.app.Name))
+	}
 	if err := onBranch(repo, o.branch, func() error { return repo.Commit(msg, files) }); err != nil {
 		return err
+	}
+	if s != nil {
+		if err := writeSampleSource(repo, o, s); err != nil {
+			return fmt.Errorf("writing the app's source to %s: %w", o.sourceDir, err)
+		}
 	}
 	printf(out, `Committed %s/ to branch %s in %s/. Add the app's manifests to it, list them
 in %s/kustomization.yaml, and commit them to the branch. Then push it and open a
@@ -151,13 +212,16 @@ and read them with ExternalSecrets whose secretStoreRef is the %s SecretStore.
 See "Adding an app's secret" in docs/secrets.md.
 `, o.app.Namespace, o.app.Namespace, kubernetes.SecretStoreName)
 	}
+	if s != nil {
+		printSampleNext(out, o, s)
+	}
 	return nil
 }
 
 // appScaffold returns the files, by their path in the repo, that add
 // o.app: its new directory, init/init.yaml, and with --secrets the Vault
 // resource's file.
-func appScaffold(repo *git.Spool, o appOptions) (map[string][]byte, error) {
+func appScaffold(repo *git.Spool, o appOptions, s *sample) (map[string][]byte, error) {
 	initYAML, err := repo.ReadFile(git.InitFile)
 	if err != nil {
 		return nil, err
@@ -192,6 +256,14 @@ func appScaffold(repo *git.Spool, o appOptions) (map[string][]byte, error) {
 			return nil, err
 		}
 	}
+	if s != nil {
+		for name, content := range s.objects {
+			objects[name] = content
+		}
+		for name, content := range s.files {
+			files[name] = content
+		}
+	}
 	dir, err := git.AppFiles(o.app, objects)
 	if err != nil {
 		return nil, err
@@ -221,5 +293,8 @@ func init() {
 	appAddCmd.Flags().String("branch", "", "branch to commit to; it must not exist (default app-<name>)")
 	appAddCmd.Flags().String("app-namespace", "", "the namespace the app deploys to (default <name>)")
 	appAddCmd.Flags().Bool("secrets", false, "add a SecretStore for the app's secrets in OpenBao")
+	appAddCmd.Flags().Bool("sample", false,
+		"make it a sample: a source repo whose workflow builds its image on the forge's runners (needs pivot run --actions)")
+	appAddCmd.Flags().String("source-dir", "", "where --sample writes the app's source repo (default <name>)")
 	appAddCmd.Flags().BoolP("dry-run", "d", false, "print the files it would commit, and commit nothing")
 }

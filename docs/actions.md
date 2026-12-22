@@ -55,6 +55,45 @@ kubectl get secret -n cert-manager pivot-ca -o jsonpath='{.data.ca\.crt}' | base
 
 On the [local development cluster](README.md#local-development-cluster), `make minikube-registry` does both for every node, once `pivot run` is done. It points `--remote` at the ingress controller in each node's `/etc/hosts`, and puts the pivot CA in CRI-O's `certs.d`. Run it again after the nodes restart.
 
+## A sample app
+
+`pivot app add --sample` scaffolds an app that shows the whole loop: a push builds an image on the runners, pushes it to the forge's registry, and Argo CD runs it.
+
+```bash
+pivot app add hello --sample
+```
+
+It does what `pivot app add` does ([Day 2](day-2.md#adding-an-app)), and on the same branch also commits:
+
+| Where | What |
+|---|---|
+| `hello/` | A Deployment of `<--remote>/infra/hello:main`, pulled with the `registry` Secret, and a Service on port 80. |
+| `<forge>/hello-repo.yaml` | A bot, `hello-ci`, with a `write:package` token, and the app's source repo, `infra/hello`, which has the token as the Actions secret `REGISTRY_TOKEN`, and `REGISTRY`, `REGISTRY_USER` and `IMAGE` as variables. |
+| `<forge>/<forge>.yaml` | `hello-ci` in the `infra` org's `packagers` team, added the first time, which may push packages and do nothing else. |
+
+The source goes to `hello/` in the current directory (`--source-dir` to put it elsewhere), as a git repo with the remote `local`. It has an nginx page, its `Dockerfile`, and a workflow, `.forgejo/workflows/build.yaml` (`.gitea/workflows` on Gitea), that builds the image on every push to `main`. The workflow pushes it tagged `main` and with the commit's ID.
+
+On the cluster, besides the `apps` AppProject's credentials, it makes the app's namespace and gives it the `registry` Secret. That Secret lets the kubelet pull the image as `argocd-reader`, which can read the org's packages and code but not change them. It isn't in git, since it holds the reader's password.
+
+A job's automatic token can't push to the forge's registry, so the workflow pushes as the bot. The bot is a restricted user, so it sees only the `packagers` team, and its token can only write packages. Like any Actions secret, though, the token is there for every workflow in `infra/hello`. Anyone who can push a workflow to that repo can push images to the org's registry, including over the image the app runs.
+
+Once the pull request is merged and Argo CD has synced the forge's directory, the repo exists. Push the source:
+
+```bash
+pivot proxy &
+git -C hello push local main
+```
+
+The run shows up under **Actions** in `https://localhost:3000/infra/hello`. Until it has pushed the image, the app's pod can't pull it. Kubernetes retries, and the pod starts once the image is there, provided the nodes can pull from the registry ([The nodes](#the-nodes)).
+
+The Deployment runs `:main` with `imagePullPolicy: Always`, so a later build runs once the pod restarts:
+
+```bash
+kubectl rollout restart -n hello deployment/hello
+```
+
+To deploy a particular build instead, set the image to its commit's tag in `hello/deployment.yaml`, through a pull request. [#241](https://github.com/hyperspike/pivot/issues/241) will have Argo CD Image Updater make that change itself.
+
 ## Removing them
 
 Delete the `Runner` from `<forge>/<forge>.yaml` in a pull request. forge-operator removes the runners' registrations from the forge before it deletes them. `pivot uninstall` deletes the `Runner` with the forge's other objects.

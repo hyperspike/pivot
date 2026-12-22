@@ -115,6 +115,7 @@ pivot app add shop                        # infra/shop/, deploying to the shop n
 pivot app add blog --app-namespace web    # infra/blog/, deploying to web
 pivot app add shop --secrets              # with a SecretStore for OpenBao; see Secrets
 pivot app add shop --dry-run              # print the files, commit nothing
+pivot app add hello --sample              # a sample built by the forge's runners; see Actions
 ```
 
 It commits these to the branch `app-<name>` (or `--branch`):

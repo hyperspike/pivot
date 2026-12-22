@@ -202,6 +202,24 @@ To have ArgoCD sync commits you sign yourself, for example to push to `main` in 
 
 Once ArgoCD has synced the merge, it syncs commits signed with your key. Commits pushed to `main` unsigned, or signed with a key ArgoCD doesn't trust, aren't synced.
 
+## 4. Your first app
+
+With runners (`pivot run --actions`), `pivot app add --sample` makes an app that goes from a push to a deploy:
+
+```bash
+pivot app add hello --sample
+pivot commit -b app-hello    # pushes the branch, and prints the pull request's URL
+```
+
+Merge the pull request. Once Argo CD has synced it, push the app's source, which `--sample` wrote to `hello/`:
+
+```bash
+pivot proxy &
+git -C hello push local main
+```
+
+The push runs the repo's workflow on the forge's runners. It builds the image and pushes it to the forge's registry, and Argo CD's Deployment of it starts once the image is there. The nodes have to be able to pull from the registry first; on the local development cluster, run `make minikube-registry`. See [Actions](docs/actions.md#a-sample-app) for what it sets up, and for how a change to `hello/index.html` gets deployed.
+
 ## Troubleshooting
 
 *   **View Help**:
