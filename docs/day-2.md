@@ -19,13 +19,28 @@ git push local my-change
 # open a pull request at https://localhost:3000/infra/infra and merge it
 ```
 
+Or let `pivot commit` do the committing, pushing and pull request in one step ([#289](https://github.com/hyperspike/pivot/issues/289)), with no `pivot proxy` or password to fetch:
+
+```bash
+# edit infra/, on main, then
+pivot commit -m "My change"    # commits to branch my-change, pushes it, and opens a pull request
+# edit some more, then
+pivot commit -m "And another"  # on my-change now: adds to the same pull request
+```
+
+It reaches the forge through a port-forward of its own on a free local port, as the admin user, with the password from `--password-file`, `PIVOT_PASSWD` or the cluster, as `pivot upgrade` does, so it works when `--remote` doesn't resolve from your workstation. On `main` it commits every change, untracked files included, to a new branch named after the message's first line (`-b` to name it), and leaves it checked out. On another branch it commits to that one. With nothing to commit, `pivot commit -b app-shop` pushes a branch `pivot app add` or `pivot upgrade` made. It prints the pull request's URL; `--no-pr` only pushes.
+
+`pivot commit` signs the commit as `git commit` would: if `commit.gpgsign` is set, with `gpg.program` (or `gpg.openpgp.program`) and `user.signingkey`, read with `git config`, so includes and `includeIf` apply. `-S` signs regardless, `-S=<key>` with that key, and `--no-gpg-sign` doesn't sign. It runs gpg itself, so your gpg-agent and smartcard keys work, and if signing fails nothing is committed. Only `gpg.format openpgp` is supported. Argo CD doesn't need these commits signed: it checks the merge commit, which the forge signs.
+
 Merge with **Create merge commit** or **Squash**. The forge signs the commit it makes, and Argo CD only syncs signed commits ([#243](https://github.com/hyperspike/pivot/issues/243)). The [tutorial](../TUTORIAL.md#3-post-installation-making-changes) has the same steps in more detail.
 
 After merging, keep your clone current, so it stays a usable copy (see [Disaster recovery](disaster-recovery.md)):
 
 ```bash
-git switch main && git pull --ff-only local main
+pivot pull --main    # fetches from the forge, fast-forwards main and checks it out
 ```
+
+`pivot pull` reaches the forge through a port-forward of its own, as `pivot commit` does. It fetches every branch, fast-forwards `main`, and fast-forwards the branch you're on too if the forge's copy has commits yours doesn't, say from the web editor. `--main` then checks `main` out. It only fast-forwards: a branch with commits the forge's lacks is left alone, and a checked-out branch only moves if the worktree has no changes to tracked files. With `pivot proxy` running, `git switch main && git pull --ff-only local main` does the same.
 
 ## Checking a bootstrap
 

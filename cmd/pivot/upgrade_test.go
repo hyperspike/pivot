@@ -304,7 +304,7 @@ func TestUpgradeRefusesStaleMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = upgrade(context.Background(), zap.NewNop().Sugar(), &bytes.Buffer{}, upgradeOptions{dir: dir, dryRun: true})
-	if !errors.Is(err, git.ErrBehind) || !strings.Contains(err.Error(), "pull local main") {
+	if !errors.Is(err, git.ErrBehind) || !strings.Contains(err.Error(), "pivot pull") {
 		t.Errorf("behind the forge: %v", err)
 	}
 }

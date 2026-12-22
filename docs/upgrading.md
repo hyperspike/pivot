@@ -24,7 +24,7 @@ Read the component's release notes first, and upgrade one component per pull req
 
 ### With `pivot upgrade`
 
-Install the newer pivot. Check out `main` in `infra/` and pull what the forge has merged (`pivot proxy &`, then `git -C infra pull local main`). Then run `pivot upgrade` from the directory that holds `infra/`, with the same `--context`, `-n` and `-u` you bootstrapped with:
+Install the newer pivot. Check out `main` in `infra/` and pull what the forge has merged (`pivot pull --main`). Then run `pivot upgrade` from the directory that holds `infra/`, with the same `--context`, `-n` and `-u` you bootstrapped with:
 
 ```text
 $ pivot upgrade --dry-run
