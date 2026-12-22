@@ -47,10 +47,15 @@ func appRepo(t *testing.T, vault bool) (string, *git.Spool) {
 
 func TestAddApp(t *testing.T) {
 	dir, repo := appRepo(t, true)
-	o := appOptions{dir: dir, branch: "app-shop", secrets: true, app: git.App{Name: shop, Namespace: shop}}
+	var projects []string
+	o := appOptions{dir: dir, branch: "app-shop", secrets: true, app: git.App{Name: shop, Namespace: shop},
+		repoSecret: func(p string) error { projects = append(projects, p); return nil }}
 	var out bytes.Buffer
 	if err := addApp(context.Background(), zap.NewNop().Sugar(), &out, o); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Join(projects, " ") != git.AppsProject {
+		t.Errorf("repo credentials made for %v, want %s", projects, git.AppsProject)
 	}
 	if !strings.Contains(out.String(), "git -C "+dir+" push local app-shop") {
 		t.Errorf("report:\n%s", out.String())
@@ -122,5 +127,20 @@ func TestAddAppRefuses(t *testing.T) {
 	o := appOptions{dir: dir, branch: "app-notes", app: git.App{Name: "notes", Namespace: "notes"}}
 	if err := addApp(context.Background(), log, &bytes.Buffer{}, o); !errors.Is(err, git.ErrNotApp) {
 		t.Errorf("existing directory: %v, want ErrNotApp", err)
+	}
+}
+
+// If the apps AppProject can't be given the repo's credentials, nothing is
+// committed: its Applications couldn't pull the app.
+func TestAddAppNoCredentials(t *testing.T) {
+	dir, repo := appRepo(t, false)
+	o := appOptions{dir: dir, branch: "app-shop", app: git.App{Name: shop, Namespace: shop},
+		repoSecret: func(string) error { return errors.New("no cluster") }}
+	if err := addApp(context.Background(), zap.NewNop().Sugar(), &bytes.Buffer{}, o); err == nil ||
+		!strings.Contains(err.Error(), "no cluster") {
+		t.Errorf("addApp = %v, want the credentials' error", err)
+	}
+	if err := repo.CanBranch("app-shop"); err != nil {
+		t.Errorf("a branch was made: %v", err)
 	}
 }

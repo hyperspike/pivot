@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"go.uber.org/zap"
 
 	"hyperspike.io/pivot/internal/git"
@@ -42,8 +43,13 @@ ExternalSecrets to read secret/<namespace>/* from OpenBao, and adds the
 namespace to the Vault resource's caNamespaces, so the store can check
 OpenBao's certificate.
 
+Argo CD's credentials for the infra repo are scoped to the pivot AppProject, so
+pivot app add also gives the apps AppProject a copy, infra-repo-apps, on the
+cluster of the current (or --context) kubeconfig context. It's the only thing it
+changes on the cluster, and is left alone once it's there.
+
 Like pivot upgrade, it commits to a new branch, which you push and merge
-through a pull request, and it never changes what's running. It works from
+through a pull request. It works from
 main, which must have everything the forge's main has, as of the last fetch.
 
 --dry-run prints the files it would commit, and commits nothing.`,
@@ -61,9 +67,17 @@ main, which must have everything the forge's main has, as of the last fetch.
 		if branch == "" {
 			branch = "app-" + args[0]
 		}
-		if err := addApp(context.TODO(), log, cmd.OutOrStdout(), appOptions{
+		ctx := context.TODO()
+		if err := addApp(ctx, log, cmd.OutOrStdout(), appOptions{
 			dir: dir, branch: branch, secrets: secrets, dryRun: dryRun,
 			app: git.App{Name: args[0], Namespace: namespace},
+			repoSecret: func(project string) error {
+				k8s, err := kubernetes.NewK8s(ctx, log, viper.GetString("PIVOT_CONTEXT"), kubernetes.DefaultNamespace, false)
+				if err != nil {
+					return err
+				}
+				return k8s.CreateRepoSecretFor(project)
+			},
 		}); err != nil {
 			log.Fatalw("pivot app add failed", "error", err)
 		}
@@ -75,6 +89,9 @@ type appOptions struct {
 	app         git.App
 	secrets     bool
 	dryRun      bool
+	// repoSecret gives an AppProject's Applications Argo CD's
+	// credentials for the infra repo, on the cluster.
+	repoSecret func(project string) error
 }
 
 // addApp commits app's scaffold to a new branch, or, in a dry run, prints it.
@@ -95,7 +112,15 @@ func addApp(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o appOpt
 	}
 	if o.dryRun {
 		printFiles(out, files)
+		printf(out, "# and, on the cluster, Argo CD's credentials for the infra repo, for the %s AppProject\n",
+			git.AppsProject)
 		return nil
+	}
+	// Argo CD's credentials for the infra repo are scoped to the pivot
+	// AppProject, so the apps one needs its own. They aren't in git, so
+	// they're made on the cluster, before anything is committed.
+	if err := o.repoSecret(git.AppsProject); err != nil {
+		return fmt.Errorf("giving the %s AppProject Argo CD's credentials for the infra repo: %w", git.AppsProject, err)
 	}
 	msg := fmt.Sprintf("Add the %s app\n\nIn the apps AppProject, deploying to the %s namespace.",
 		o.app.Name, o.app.Namespace)

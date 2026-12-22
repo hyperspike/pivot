@@ -1,9 +1,13 @@
 package kubernetes
 
 import (
+	"context"
+	"encoding/base64"
+	"reflect"
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -330,5 +334,36 @@ func TestApplicationProgressing(t *testing.T) {
 	app.Object[STATUS].(map[string]interface{})["health"] = map[string]interface{}{STATUS: "Degraded"}
 	if c := application(app); c.Outcome != Fail || !strings.Contains(c.Detail, "last sync Failed") {
 		t.Errorf("failed sync: %s %q, want fail naming the sync", c.Outcome, c.Detail)
+	}
+}
+
+// The apps AppProject gets its own copy of the infra repo's credentials,
+// scoped to it, and the pivot one's are left as they were.
+func TestCreateRepoSecretFor(t *testing.T) {
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	src := obj("v1", "Secret", ARGOCD, infraRepoSecret, map[string]interface{}{DATA: map[string]interface{}{
+		"url": b64("https://git.example.com/infra/infra"), "password": b64("reader-pass"),
+		"username": b64(ArgoReader), "project": b64(Project), TYPE: b64("git"),
+	}})
+	k, client := checkK8s(t, src)
+	if err := k.CreateRepoSecretFor("apps"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.Resource(secretsGVR).Namespace(ARGOCD).Get(context.Background(), "infra-repo-apps", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _, _ := unstructured.NestedStringMap(got.Object, "stringData")
+	want := map[string]string{NAME: "infra-repo-apps", "url": "https://git.example.com/infra/infra",
+		"password": "reader-pass", "username": ArgoReader, "project": "apps", TYPE: "git"}
+	if !reflect.DeepEqual(data, want) {
+		t.Errorf("stringData = %v, want %v", data, want)
+	}
+	if l := got.GetLabels()["argocd.argoproj.io/secret-type"]; l != "repository" {
+		t.Errorf("secret-type = %q", l)
+	}
+	// Again: it's there, and left alone.
+	if err := k.CreateRepoSecretFor("apps"); err != nil {
+		t.Error(err)
 	}
 }

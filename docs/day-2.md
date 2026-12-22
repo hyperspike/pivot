@@ -109,6 +109,8 @@ It commits these to the branch `app-<name>` (or `--branch`):
 
 The `apps` AppProject is narrower than the `pivot` one the platform is in. It syncs only from the infra repo, not the charts' registries. It deploys only to the namespaces `pivot app add` added, and it allows no cluster-scoped kind but `Namespace`. So an app's directory can't deploy into `argocd` or `openbao`, or bind a ClusterRole. It copies the `pivot` AppProject's `sourceIntegrity`, so Argo CD syncs only signed commits. `pivot app add` refuses a namespace the `pivot` AppProject deploys to, Kubernetes' own namespaces, and a name that's already an Application or a directory.
 
+Argo CD's credentials for the infra repo, the `infra-repo` Secret in `argocd`, are scoped to the `pivot` AppProject, and an Application in another project can't pull with them. So `pivot app add` also gives the `apps` AppProject a copy, `infra-repo-apps`, on the cluster of the current kubeconfig context (or `--context`). It's the only thing it changes on the cluster, and it's left alone once it's there. It isn't in git, since it holds the reader's password. `--dry-run` doesn't make it.
+
 Like `pivot upgrade`, it starts from `main`, which must be clean and have everything the forge's `main` has, and it checks `main` out again when it's done. Commit the app's manifests to the branch, then push it and merge it through a pull request:
 
 ```bash
@@ -120,6 +122,8 @@ git -C infra push local app-shop
 ```
 
 Merge it with a merge commit or a squash, which the forge signs. Argo CD syncs `init` first, which adds the app to the `apps` ApplicationSet, and then the app.
+
+Add apps one at a time: merge one app's branch and pull `main` before running `pivot app add` for the next. Each one edits `init/init.yaml`, and the first adds the `apps` AppProject and ApplicationSet, so two branches made from the same `main` conflict.
 
 An app that needs more, such as a CRD, a ClusterRole or another source repo, is a platform component rather than an app. Add it to the `pivot` AppProject by hand:
 
