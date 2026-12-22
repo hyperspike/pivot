@@ -42,7 +42,7 @@ The logos in the diagrams are credited in [Logo credits](workflow.md#logo-credit
 2. runs `pivot check --pre`, then `pivot run`;
 3. waits for every `pivot check` check to pass;
 4. checks SSO: `https://argocd.pivot.test/auth/login` must redirect to the forge's `/login/oauth/authorize`. argocd-server only gets there if it can discover the forge's OIDC provider;
-5. checks the GitOps loop: through the forge's API, it adds a ConfigMap to `gitea/gitea.yaml` on a branch, opens a pull request and merges it. Argo CD must sync the merge commit, and create the ConfigMap, within 90 seconds, and argocd-server must log that the forge's webhook asked it to refresh the `gitea` Application. Argo CD only syncs a merge the forge signed, so this also shows the forge's signing key works.
+5. checks the GitOps loop: through the forge's API, it adds a ConfigMap to `gitea/gitea.yaml` on a branch, opens a pull request and, once Argo CD's repo server has imported every key in `argocd-gpg-keys-cm`, merges it. The kubelet refreshes the ConfigMap's volume only every minute or two, so a merge before that is checked against a keyring without the forge's key. Argo CD must sync the merge commit, and create the ConfigMap, within 90 seconds, and argocd-server must log that the forge's webhook asked it to refresh the `gitea` Application. Argo CD only syncs a merge the forge signed, so this also shows the forge's signing key works.
 
 If anything fails, it prints pods, events, logs and the Applications' conditions, and saves more in `$ARTIFACTS`. Then it deletes the cluster.
 
@@ -55,6 +55,7 @@ If anything fails, it prints pods, events, logs and the Applications' conditions
 | `GATEKEEPER` | `0` | `1` runs `pivot run --gatekeeper`, and checks Gatekeeper generated its policies, a privileged Pod gets a warning, and the audit ran |
 | `HEALTH_TIMEOUT` | `1500` | seconds to wait for `pivot check` to pass |
 | `SYNC_TIMEOUT` | `90` | seconds to wait for Argo CD to sync the merge |
+| `KEYRING_TIMEOUT` | `300` | seconds to wait for the repo server to import the trusted keys before merging |
 | `ARTIFACTS` | a temporary directory | where diagnostics go |
 
 CI runs it on every pull request that changes code, once for each forge (`.github/workflows/e2e.yaml`). A failed job uploads the diagnostics as an artifact.
