@@ -4,11 +4,12 @@
 |---|---|---|
 | [Prerequisites](prerequisites.md) | What the cluster and your workstation need, and what `--dry-run` does | [#225](https://github.com/hyperspike/pivot/issues/225), [#234](https://github.com/hyperspike/pivot/issues/234) |
 | [Workflow](workflow.md) | What `pivot run` does, step by step | [#209](https://github.com/hyperspike/pivot/issues/209), [#243](https://github.com/hyperspike/pivot/issues/243) |
-| [Security model](security-model.md) | Who can change the cluster, and how Argo CD decides what to sync | [#227](https://github.com/hyperspike/pivot/issues/227), [#243](https://github.com/hyperspike/pivot/issues/243), [#240](https://github.com/hyperspike/pivot/issues/240) |
+| [Security model](security-model.md) | Who can change the cluster, and how Argo CD decides what to sync | [#227](https://github.com/hyperspike/pivot/issues/227), [#243](https://github.com/hyperspike/pivot/issues/243), [#240](https://github.com/hyperspike/pivot/issues/240), [#241](https://github.com/hyperspike/pivot/issues/241) |
 | [DNS and TLS](dns-and-tls.md) | What has to resolve and from where, publicly trusted certificates with ACME, and external-dns | [#236](https://github.com/hyperspike/pivot/issues/236), [#225](https://github.com/hyperspike/pivot/issues/225) |
 | [Secrets with OpenBao](secrets.md) | `--secrets openbao`: OpenBao as the pivot CA, and apps' secrets through External Secrets Operator | [#228](https://github.com/hyperspike/pivot/issues/228) |
 | [Guardrails](guardrails.md) | `--gatekeeper`: OPA Gatekeeper with baseline Pod policies; `--notify`: Argo CD Notifications for failed syncs and degraded apps | [#240](https://github.com/hyperspike/pivot/issues/240) |
 | [Actions](actions.md) | `--actions`: Actions runners for the `infra` org, in user namespaces, and what nodes need to pull the images they push | [#239](https://github.com/hyperspike/pivot/issues/239) |
+| [Image Updater](image-updater.md) | `--image-updater`: Argo CD Image Updater, committing new image tags from the forge's registry as a bot with a narrow push rule and a signing key of its own | [#241](https://github.com/hyperspike/pivot/issues/241) |
 | [Day 2](day-2.md) | Making changes, the sync policy, adding apps, and secrets | [#233](https://github.com/hyperspike/pivot/issues/233), [#228](https://github.com/hyperspike/pivot/issues/228) |
 | [Upgrading](upgrading.md) | Upgrading components, and migrating older `infra` repos | [#229](https://github.com/hyperspike/pivot/issues/229), [#235](https://github.com/hyperspike/pivot/issues/235) |
 | [Disaster recovery](disaster-recovery.md) | What's lost with the cluster, and how to rebuild | [#222](https://github.com/hyperspike/pivot/issues/222), [#237](https://github.com/hyperspike/pivot/issues/237) |
@@ -54,6 +55,7 @@ If anything fails, it prints pods, events, logs and the Applications' conditions
 | `CLUSTER` | `pivot-e2e` | the kind cluster's name |
 | `KIND_IMAGE` | kind's default | the node image, for another Kubernetes version |
 | `GATEKEEPER` | `0` | `1` runs `pivot run --gatekeeper`, and checks Gatekeeper generated its policies, a privileged Pod gets a warning, and the audit ran |
+| `IMAGE_UPDATER` | `0` | `1` runs `pivot run --image-updater`, and checks the forge refuses the bot's pushes to `main` except of apps' write-back files, and that Argo CD syncs a commit signed with the bot's key. Needs git and gpg. |
 | `HEALTH_TIMEOUT` | `1500` | seconds to wait for `pivot check` to pass |
 | `SYNC_TIMEOUT` | `90` | seconds to wait for Argo CD to sync the merge |
 | `KEYRING_TIMEOUT` | `300` | seconds to wait for the repo server to import the trusted keys before merging |

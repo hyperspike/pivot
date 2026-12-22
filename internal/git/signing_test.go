@@ -212,3 +212,44 @@ func TestSignerIDsSkipsKeysThatCantSign(t *testing.T) {
 		t.Errorf("signers with a certify-only primary key = %v, want %v", got, want)
 	}
 }
+
+// A bot's key signs with its primary key, unencrypted, so gpg can use it
+// with no passphrase, and its public half names the key that signs.
+func TestNewBotKey(t *testing.T) {
+	private, public, err := NewBotKey("image-updater", "image-updater@noreply.invalid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(public, []byte("PRIVATE")) {
+		t.Fatal("the public key holds the private one")
+	}
+	id, signers, err := KeyIDs(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(signers, id) {
+		t.Errorf("signers %v don't include the primary key %s", signers, id)
+	}
+	keys, err := openpgp.ReadArmoredKeyRing(bytes.NewReader(private))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 1 || keys[0].PrivateKey == nil || keys[0].PrivateKey.Encrypted {
+		t.Fatalf("want one unencrypted private key, got %d", len(keys))
+	}
+	var sig bytes.Buffer
+	if err := openpgp.ArmoredDetachSign(&sig, keys[0], strings.NewReader("commit"), nil); err != nil {
+		t.Fatal(err)
+	}
+	ring, err := openpgp.ReadArmoredKeyRing(bytes.NewReader(public))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := openpgp.CheckArmoredDetachedSignature(ring, strings.NewReader("commit"), &sig, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hexKeyID(signer.PrimaryKey.KeyId); got != id {
+		t.Errorf("signed by %s, want %s", got, id)
+	}
+}

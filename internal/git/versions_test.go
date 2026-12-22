@@ -30,6 +30,7 @@ func TestResolveDefaults(t *testing.T) {
 	want.VaultOperator = ""
 	want.ExternalSecrets = ""
 	want.Gatekeeper = ""
+	want.ImageUpdater = ""
 	if got != want {
 		t.Errorf("Resolve() = %+v, want %+v", got, want)
 	}

@@ -50,7 +50,10 @@ var Releases = map[string]Release{
 	Crucible: {Name: Crucible, Namespace: "crucible-system"},
 	// The principal works on Argo CD's objects, in Argo CD's namespace.
 	ArgoCDAgent: {Name: ArgoCDAgent, Namespace: "argocd"},
-	ExternalDNS: {Name: ExternalDNS, Namespace: ExternalDNS},
+	// Image Updater reads the Applications, and the Secrets its
+	// ImageUpdaters name, in its own namespace: Argo CD's.
+	ImageUpdater: {Name: ImageUpdater, Namespace: "argocd"},
+	ExternalDNS:  {Name: ExternalDNS, Namespace: ExternalDNS},
 	// vault-operator runs OpenBao in its own namespace, and the directory,
 	// Application and namespace are named for what it runs.
 	VaultOperator:   {Name: "openbao", Namespace: "openbao"},

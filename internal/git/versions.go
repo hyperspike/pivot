@@ -40,6 +40,9 @@ type Versions struct {
 	// Gatekeeper is OPA Gatekeeper's release. It's optional, like
 	// Crucible.
 	Gatekeeper string
+	// ImageUpdater is Argo CD Image Updater's release. It's optional, like
+	// Crucible.
+	ImageUpdater string
 }
 
 // DefaultVersions are the releases this version of pivot installs and was
@@ -57,6 +60,7 @@ var DefaultVersions = Versions{
 	VaultOperator:   "v1.24.1",
 	ExternalSecrets: "v3.0.0",
 	Gatekeeper:      "v3.24.0",
+	ImageUpdater:    "v1.5.1",
 }
 
 // component is one entry of Versions, with the GitHub repo it is released
@@ -81,6 +85,7 @@ func (v *Versions) components() []component {
 		{"vault-operator", "bank-vaults/vault-operator", &v.VaultOperator, true},
 		{"external-secrets", "external-secrets/external-secrets", &v.ExternalSecrets, true},
 		{"gatekeeper", "open-policy-agent/gatekeeper", &v.Gatekeeper, true},
+		{"argocd-image-updater", "argoproj-labs/argocd-image-updater", &v.ImageUpdater, true},
 	}
 }
 

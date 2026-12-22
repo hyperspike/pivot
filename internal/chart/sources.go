@@ -41,6 +41,10 @@ const (
 	// Gatekeeper is OPA Gatekeeper, which checks objects against policy.
 	// pivot installs it only with --gatekeeper.
 	Gatekeeper = "gatekeeper"
+	// ImageUpdater is Argo CD Image Updater, which commits new image tags
+	// from the forge's registry to the infra repo. pivot installs it only
+	// with --image-updater.
+	ImageUpdater = "argocd-image-updater"
 )
 
 // source is a Source before its keys are loaded.
@@ -79,6 +83,8 @@ var sources = map[string]source{
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
 	Crucible: {Crucible, "ghcr.io/hyperspike/charts/crucible",
 		"hyperspike.asc", []string{"55BFF4B5AB35D4F36BE2AB6A5B950B7F0061721A"}},
+	ImageUpdater: {ImageUpdater, "ghcr.io/argoproj/argo-helm/argocd-image-updater",
+		"argo-helm.asc", []string{"2B8F22F57260EFA67BE1C5824B11F800CD9D2252"}},
 	ArgoCDAgent:   {chart: ArgoCDAgent, repository: "ghcr.io/argoproj-labs/argocd-agent/argocd-agent-principal"},
 	ExternalDNS:   {chart: ExternalDNS, repository: "registry.k8s.io/external-dns/charts/external-dns"},
 	VaultOperator: {chart: VaultOperator, repository: "ghcr.io/bank-vaults/helm-charts/vault-operator"},
@@ -168,6 +174,11 @@ var DefaultPins = map[string]Pin{
 		Version:    "3.0.0",
 		AppVersion: "v3.0.0",
 		Digest:     "sha256:94fd12937d82a2c26b809b1bf4b1d1425f89ee10d9e9ff420d45891f3cbed56a",
+	},
+	ImageUpdater: {
+		Version:    "1.5.4",
+		AppVersion: "v1.5.1",
+		Digest:     "sha256:9bfbe0975975798ee9e78ceb19c9e8f0682acf2c5c69b7e7e4eca1d53cd40fe0",
 	},
 	Gatekeeper: {
 		Version:    "3.24.0",

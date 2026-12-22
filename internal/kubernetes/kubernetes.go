@@ -118,6 +118,9 @@ type K8s struct {
 	acme *ACME
 	// profile sizes the Forge; see UseProfile.
 	profile Profile
+	// imageUpdater is whether CreateGitea gives Argo CD Image Updater its
+	// bot; see UseImageUpdater.
+	imageUpdater bool
 	// clusterKinds and namespaces record what pivot applies, so the
 	// AppProject only allows those.
 	clusterKinds map[schema.GroupKind]struct{}
@@ -1029,6 +1032,15 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 			},
 		},
 	}
+	if k.imageUpdater {
+		spec := org.Object[SPEC].(map[string]interface{})
+		spec["teams"] = append(spec["teams"].([]map[string]interface{}), imageUpdaterTeam())
+		bot := k.imageUpdaterUser(forge)
+		k.list[GITEA] = append(k.list[GITEA], bot)
+		if err := k.createForge("users", bot); err != nil {
+			return err
+		}
+	}
 	k.list[GITEA] = append(k.list[GITEA], org)
 	if err := k.createForge("orgs", org); err != nil {
 		return err
@@ -1046,6 +1058,9 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
 	spec := protectedRepo(pushers)
 	spec["org"] = map[string]interface{}{NAME: infraOrg}
+	if k.imageUpdater {
+		allowImageUpdater(spec)
+	}
 	// Tells Argo CD about each push, so it needn't wait for its next poll
 	// (#230).
 	spec["webhooks"] = []interface{}{argoWebhook()}

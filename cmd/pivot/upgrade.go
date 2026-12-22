@@ -119,6 +119,7 @@ var componentRepos = map[string]string{
 	chart.VaultOperator:   "bank-vaults/vault-operator",
 	chart.ExternalSecrets: "external-secrets/external-secrets",
 	chart.Gatekeeper:      "open-policy-agent/gatekeeper",
+	chart.ImageUpdater:    "argoproj-labs/argocd-image-updater",
 }
 
 // componentByName returns the component a name on the command line names:

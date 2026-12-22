@@ -1,0 +1,87 @@
+# Values for the Argo CD Image Updater chart, installed with pivot run
+# --image-updater as release "argocd-image-updater", in Argo CD's namespace.
+# It watches the ImageUpdaters in the argocd-image-updater directory, and
+# commits the new tags it finds in the forge's registry to the infra repo's
+# main branch, as the image-updater bot, signed with the bot's own key. See
+# docs/image-updater.md.
+#
+# Its config, with the registry and the key's ID, is pivot's: it's at the
+# end of this file.
+
+image:
+  pullPolicy: IfNotPresent
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+# The bot's commits have to be signed, or Argo CD stops syncing main
+# (sourceIntegrity). Image Updater signs with git and gpg, which need the
+# key in a keyring they can write to, so an init container imports it from
+# its Secret, which pivot run creates and doesn't commit, into an emptyDir.
+# The controller's gpg finds it there through GNUPGHOME: Image Updater sets
+# HOME to /dev/null for git, but passes the rest of its environment on.
+initContainers:
+  - name: import-signing-key
+    image: quay.io/argoprojlabs/argocd-image-updater:v1.5.1
+    command:
+      - sh
+      - -c
+      - gpg --batch --import /app/signing-key/private.asc && gpgconf --kill gpg-agent
+    env:
+      - name: GNUPGHOME
+        value: /app/gnupg
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      seccompProfile:
+        type: RuntimeDefault
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        memory: 64Mi
+    volumeMounts:
+      - name: gnupg
+        mountPath: /app/gnupg
+      - name: signing-key
+        mountPath: /app/signing-key
+        readOnly: true
+
+extraEnv:
+  - name: GNUPGHOME
+    value: /app/gnupg
+  # git verifies the forge's certificate against the CA Argo CD trusts for
+  # its host, from argocd-tls-certs-cm, which the chart doesn't mount: it
+  # has its own webhook certificate where Image Updater looks by default.
+  # The write-back Secret turns verification on (insecure: "false").
+  - name: ARGOCD_TLS_DATA_PATH
+    value: /app/git-tls
+
+volumes:
+  - name: gnupg
+    emptyDir:
+      medium: Memory
+      sizeLimit: 1Mi
+  - name: signing-key
+    secret:
+      secretName: argocd-image-updater-signing-key
+  - name: git-tls
+    configMap:
+      name: argocd-tls-certs-cm
+      optional: true
+
+volumeMounts:
+  - name: gnupg
+    mountPath: /app/gnupg
+  - name: git-tls
+    mountPath: /app/git-tls
+    readOnly: true

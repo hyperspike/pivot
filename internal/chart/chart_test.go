@@ -443,6 +443,7 @@ func TestDefaultPins(t *testing.T) {
 		VaultOperator:     v.VaultOperator,
 		ExternalSecrets:   v.ExternalSecrets,
 		Gatekeeper:        v.Gatekeeper,
+		ImageUpdater:      v.ImageUpdater,
 	}
 	sources, err := Sources()
 	if err != nil {

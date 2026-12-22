@@ -198,7 +198,7 @@ pivot's own components are in the other ApplicationSet, `charts`, which installs
 
 If you add an AppProject of your own, copy the `sourceIntegrity` block from the `pivot` one, as the `apps` one does. Without it, Argo CD syncs that project's apps from unsigned commits.
 
-For building and deploying your own images from the in-cluster forge, see [#239](https://github.com/hyperspike/pivot/issues/239) (the forge's Actions, and a sample app) and [#241](https://github.com/hyperspike/pivot/issues/241) (argocd-image-updater).
+For building and deploying your own images from the in-cluster forge, see [#239](https://github.com/hyperspike/pivot/issues/239) (the forge's Actions, and a sample app) and [Image Updater](image-updater.md) (`--image-updater`, [#241](https://github.com/hyperspike/pivot/issues/241)).
 
 ## Secrets
 
