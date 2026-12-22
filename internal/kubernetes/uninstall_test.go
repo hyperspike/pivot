@@ -583,3 +583,33 @@ func TestPlanUninstallBareObjects(t *testing.T) {
 		t.Errorf("stages:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// Argo CD's CRDs, as its chart leaves them on a live cluster, have no
+// tracking annotation and no Helm release label. They're still Argo CD's,
+// so its Applications go in the first stage, with Argo CD stopped, before
+// the forge is deleted. Another argoproj.io CRD, Argo Rollouts', isn't.
+func TestPlanUninstallArgoCRDsByName(t *testing.T) {
+	k := dryK8s(t)
+	rolloutRes := res(argoGroup, "v1alpha1", "rollouts", "Rollout", true)
+	objs := []listed{
+		crd(appRes, byPivot),
+		crd(rolloutRes),
+		item(appRes, "argocd", "init", byPivot, finalizers("resources-finalizer.argocd.argoproj.io")),
+		item(rolloutRes, "shop", "web"),
+		item(deployRes, "argocd", "argocd-server", tracked("argocd")),
+		item(forgeRes, DefaultNamespace, "forgejo", tracked("forgejo")),
+		crd(forgeRes),
+	}
+	got := stages(k.plan(objs, nil))
+	if len(got) == 0 || !strings.HasPrefix(got[0], "Stop Argo CD") ||
+		!strings.Contains(got[0], "Application.argoproj.io argocd/init") {
+		t.Fatalf("stages:\n%s\nwant Argo CD stopped, and its Applications deleted, first", strings.Join(got, "\n"))
+	}
+	all := strings.Join(got, "\n")
+	if strings.Contains(all, "rollouts.argoproj.io") || strings.Contains(all, "shop/web") {
+		t.Errorf("Argo Rollouts' CRD or a Rollout is in the plan:\n%s", all)
+	}
+	if !strings.Contains(got[len(got)-1], "applications.argoproj.io") {
+		t.Errorf("Argo CD's CRD isn't deleted last:\n%s", all)
+	}
+}

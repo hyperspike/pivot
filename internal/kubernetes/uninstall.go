@@ -43,6 +43,9 @@ type component struct {
 	// crdGroups are the API groups of CRDs the component's operator
 	// installs when it starts, which no Application tracks.
 	crdGroups []string
+	// crds are CRDs, by name, that are the component's whoever applied
+	// them, and whatever their labels say.
+	crds []string
 }
 
 // components are what pivot installs, in the order pivot uninstall
@@ -73,8 +76,12 @@ func (k *K8s) components() []component {
 			crdGroups:  []string{"acid.zalan.do"}},
 		// argocd-agent's principal is stopped with Argo CD's controllers:
 		// while it runs, it puts an agent's Applications back.
+		// Its CRDs carry neither a tracking annotation nor a Helm
+		// release label. They're named, not found by their group, which
+		// Argo Rollouts and Workflows share.
 		{name: r[chart.ArgoCD].Name, apps: []string{r[chart.ArgoCD].Name, INIT, r[chart.ArgoCDAgent].Name},
-			namespaces: []string{r[chart.ArgoCD].Namespace}},
+			namespaces: []string{r[chart.ArgoCD].Namespace},
+			crds:       []string{"applications." + argoGroup, "applicationsets." + argoGroup, "appprojects." + argoGroup}},
 		// With OpenBao, deleting its namespace deletes the pivot CA's
 		// key, its unseal keys and apps' secrets in it, for good.
 		{name: r[chart.VaultOperator].Name, apps: []string{r[chart.VaultOperator].Name},
@@ -223,6 +230,7 @@ type classifier struct {
 	byApp       map[string]string
 	byNamespace map[string]string
 	byCRDGroup  map[string]string
+	byCRD       map[string]string
 	kept        componentIndex
 }
 
@@ -231,16 +239,21 @@ type componentIndex struct {
 	byApp       map[string]string
 	byNamespace map[string]string
 	byCRDGroup  map[string]string
+	byCRD       map[string]string
 }
 
 func newComponentIndex(comps []component) componentIndex {
-	c := componentIndex{byApp: map[string]string{}, byNamespace: map[string]string{}, byCRDGroup: map[string]string{}}
+	c := componentIndex{byApp: map[string]string{}, byNamespace: map[string]string{},
+		byCRDGroup: map[string]string{}, byCRD: map[string]string{}}
 	for _, comp := range comps {
 		for _, a := range comp.apps {
 			c.byApp[a] = comp.name
 		}
 		for _, ns := range comp.namespaces {
 			c.byNamespace[ns] = comp.name
+		}
+		for _, n := range comp.crds {
+			c.byCRD[n] = comp.name
 		}
 		for _, g := range comp.crdGroups {
 			if _, ok := c.byCRDGroup[g]; !ok {
@@ -253,7 +266,7 @@ func newComponentIndex(comps []component) componentIndex {
 
 func (k *K8s) classifier() classifier {
 	c := newComponentIndex(k.components())
-	return classifier{byApp: c.byApp, byNamespace: c.byNamespace, byCRDGroup: c.byCRDGroup,
+	return classifier{byApp: c.byApp, byNamespace: c.byNamespace, byCRDGroup: c.byCRDGroup, byCRD: c.byCRD,
 		kept: newComponentIndex(keptComponents())}
 }
 
@@ -298,7 +311,8 @@ func (c classifier) keptBy(o *unstructured.Unstructured) string {
 // component returns the component o belongs to, otherObjects for one pivot
 // created that belongs to none, or "" for one that isn't pivot's. An object
 // an Application tracks is that Application's component's, or nobody's if
-// the Application isn't pivot's. Otherwise it's pivot's if pivot applied
+// the Application isn't pivot's. A CRD a component names is that
+// component's. Otherwise it's pivot's if pivot applied
 // or created it, and its namespace, or its Helm release, says whose.
 func (c classifier) component(o *unstructured.Unstructured) string {
 	if c.keptBy(o) != "" {
@@ -306,6 +320,10 @@ func (c classifier) component(o *unstructured.Unstructured) string {
 	}
 	if app, _, ok := strings.Cut(o.GetAnnotations()[trackingAnnotation], ":"); ok && app != "" {
 		return c.byApp[app]
+	}
+	// Argo CD's CRDs are its own, so its Applications go with it, first.
+	if comp, ok := c.byCRD[o.GetName()]; ok && isCRD(o) {
+		return comp
 	}
 	if !managedByPivot(o) {
 		if isCRD(o) {
