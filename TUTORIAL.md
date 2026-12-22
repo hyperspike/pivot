@@ -228,7 +228,7 @@ The push runs the repo's workflow on the forge's runners. It builds the image an
     pivot --help
     pivot run --help
     ```
-*   **Check the bootstrap**: `pivot check` reports the pivot CA, the Forge, the OAuthApps, and each Argo CD Application's sync and health status, with Argo CD's reason when an Application isn't synced. See [Checking a bootstrap](docs/day-2.md#checking-a-bootstrap).
+*   **Check the bootstrap**: `pivot check` reports the pivot CA, the Forge, the OAuthApps, whether Argo CD's repo server has imported the keys it trusts, and each Argo CD Application's sync and health status, with Argo CD's reason when an Application isn't synced. See [Checking a bootstrap](docs/day-2.md#checking-a-bootstrap).
     ```bash
     pivot check
     ```

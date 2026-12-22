@@ -51,6 +51,7 @@ pivot pull --main    # fetches from the forge, fast-forwards main and checks it 
 - the `Forge` is ready, and its `SigningReady` condition is true. If it isn't, the forge doesn't sign merge commits and Argo CD won't sync them.
 - Argo CD's two `OAuthApp`s are ready
 - the `pivot` AppProject and the `init` and `charts` ApplicationSets exist. A repo bootstrapped before [#164](https://github.com/hyperspike/pivot/issues/164) has no `charts` ApplicationSet, so that's only a warning.
+- every running Argo CD repo server pod has imported every key in `argocd-gpg-keys-cm`. pivot runs `gpg --list-keys` in each pod, the way `kubectl exec` would. The repo server reads the ConfigMap from a volume, which the kubelet refreshes only every minute or two. So for a minute or two after `pivot run` trusts the forge's key, the check fails, and Argo CD refuses the forge's signed commits. Without `pods/exec` permission it only warns.
 - every Application in the `pivot` AppProject is `Synced` and `Healthy`. Otherwise the check gives Argo CD's reason: a `ComparisonError` such as an untrusted signature, a failed sync, or the health message. `Progressing`, or `OutOfSync` but `Healthy`, with no error is only a warning, since it's normal right after a merge.
 - `infra/` in the working directory has no commits on its branch that the forge lacks, in either `local/main` or the branch's own copy on `local`. This uses what the last push or fetch knows. Commits that exist only on your workstation are lost with it.
 

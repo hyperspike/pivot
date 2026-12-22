@@ -198,8 +198,9 @@ func (k *K8s) checkNoNamespace(ns string) Check {
 }
 
 // Health checks what pivot run set up: the pivot CA, the Forge, the ACME
-// issuer if there is one, Argo CD's OAuthApps, the pivot AppProject and its ApplicationSets, and that every
-// Application in it is synced and healthy.
+// issuer if there is one, Argo CD's OAuthApps, the pivot AppProject and its
+// ApplicationSets, that the repo server has imported the keys Argo CD
+// trusts, and that every Application in it is synced and healthy.
 func (k *K8s) Health() []Check {
 	out := []Check{
 		k.checkCurrent("pivot CA certificate", certificatesGVR, CertManagerNamespace, CAName),
@@ -214,6 +215,7 @@ func (k *K8s) Health() []Check {
 	out = append(out, k.checkExists("ApplicationSet "+INIT, appSetsGVR, ARGOCD, INIT, ""))
 	out = append(out, k.checkExists("ApplicationSet "+ChartsAppSet, appSetsGVR, ARGOCD, ChartsAppSet,
 		"repos bootstrapped before charts (#164) have none"))
+	out = append(out, k.checkRepoServerKeys())
 	return append(out, k.checkApplications()...)
 }
 
