@@ -90,6 +90,16 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 					"check --workload-git-host and --workload-allow-from", "error", err)
 			}
 		}
+		actions := viper.GetBool("PIVOT_ACTIONS")
+		if actions {
+			kubeVersion, _, err := k8s.Server()
+			if err != nil {
+				log.Fatalw("failed to read the API server's version", "error", err)
+			}
+			if err := kubernetes.CheckUserNamespaces(kubeVersion); err != nil {
+				log.Fatalw("check --actions", "error", err)
+			}
+		}
 		pass, err := readPassword(cmd.Flag("password-file").Value.String())
 		if err != nil {
 			log.Fatalw("failed to read password", "error", err)
@@ -283,6 +293,11 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		valkey := viper.GetBool("PIVOT_VALKEY")
 		if err := k8s.CreateGitea(forge, user, pass, readerPass, remote, valkey); err != nil {
 			log.Fatalw("failed to create "+forge.Title(), "error", err)
+		}
+		if actions {
+			if err := k8s.CreateRunner(); err != nil {
+				log.Fatalw("failed to create the Actions runners", "error", err)
+			}
 		}
 		if r.Versions.Crucible != "" {
 			if err := k8s.CreateWorkloadGit(hubGit, user, readerPass, ca); err != nil {
@@ -811,6 +826,9 @@ func init() {
 			"[env PIVOT_EXTERNAL_DNS]")
 	runCmd.Flags().Bool("gatekeeper", false,
 		"install OPA Gatekeeper, with baseline Pod policies that only warn [env PIVOT_GATEKEEPER]")
+	runCmd.Flags().Bool("actions", false,
+		"run Actions runners for the infra org's repos, in user namespaces; needs Kubernetes 1.33+ "+
+			"and nodes that support them (see docs/actions.md) [env PIVOT_ACTIONS]")
 	runCmd.Flags().String("notify", "",
 		"send word of failed syncs and degraded Applications with Argo CD Notifications: webhook, slack "+
 			"or email [env PIVOT_NOTIFY]")
@@ -831,6 +849,7 @@ func init() {
 		{"external-dns", "PIVOT_EXTERNAL_DNS"},
 		{"secrets", "PIVOT_SECRETS"},
 		{"gatekeeper", "PIVOT_GATEKEEPER"},
+		{"actions", "PIVOT_ACTIONS"},
 		{"notify", "PIVOT_NOTIFY"},
 		{"notify-to", "PIVOT_NOTIFY_TO"},
 		{"notify-credentials-file", "PIVOT_NOTIFY_CREDENTIALS_FILE"},

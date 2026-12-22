@@ -55,6 +55,7 @@ Flags:
       --acme-email string                 get publicly trusted certificates for --remote and --argocd-host with ACME, with this account email (from the pivot CA if not set) [env PIVOT_ACME_EMAIL]
       --acme-server string                ACME directory URL; Let's Encrypt staging is https://acme-staging-v02.api.letsencrypt.org/directory [env PIVOT_ACME_SERVER] (default "https://acme-v02.api.letsencrypt.org/directory")
       --acme-solver string                how the ACME server checks the hosts: http01 (through the Ingress, on port 80), or dns01 (with --dns-provider) [env PIVOT_ACME_SOLVER] (default "http01")
+      --actions[=true|false]              run Actions runners for the infra org's repos, in user namespaces; needs Kubernetes 1.33+ and nodes that support them (see docs/actions.md) [env PIVOT_ACTIONS]
       --agent-host string                 with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at [env PIVOT_AGENT_HOST] (default "argocd-agent.local.net")
       --argocd-host string                host Argo CD is served at, for SSO through the forge [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
       --argocd-version string             release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
@@ -114,6 +115,8 @@ By default, the Ingresses at `--remote` and `--argocd-host` serve certificates f
 `--secrets openbao` makes [OpenBao](https://openbao.org/) the pivot CA, so its key never leaves OpenBao instead of sitting in a Secret, and installs [External Secrets Operator](https://external-secrets.io/) to sync apps' secrets from it into their namespaces. See [Secrets with OpenBao](docs/secrets.md).
 
 `--gatekeeper` installs [OPA Gatekeeper](https://open-policy-agent.github.io/gatekeeper/), with baseline Pod policies in `infra/gatekeeper-policies/` that only warn to start with: no privileged containers, privilege escalation, host namespaces or host network, and a memory limit on every container. `--notify webhook`, `slack` or `email` has Argo CD Notifications report Applications whose sync fails or whose health degrades. See [Guardrails](docs/guardrails.md).
+
+`--actions` runs Actions runners for the `infra` org's repositories, in a user namespace of their own rather than a privileged pod, so a push can build and test a repo and push an image to the forge's registry. It needs Kubernetes 1.33 or later, and nodes whose kernel and container runtime support user namespaces. See [Actions](docs/actions.md).
 
 ### Crucible hubs
 
