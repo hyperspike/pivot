@@ -352,3 +352,49 @@ func TestPartition(t *testing.T) {
 		t.Errorf("last = %s, want %s", got, want)
 	}
 }
+
+// A bare object, such as a Namespace or ServiceAccount with only a name,
+// is applied with pivot's mark, since the API server keeps no field
+// manager entry for it. The object passed in, which pivot also commits,
+// is left alone, and one with fields of its own isn't marked.
+func TestApplyMarksBareObjects(t *testing.T) {
+	k, s := applyK8s(t, 0)
+	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: bare}\n"
+	in := objs(t, namespaceYAML, cm, deploymentYAML)
+	if err := k.ApplyRelease("demo", in); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]bool{
+		"/api/v1/namespaces/demo":                       true,
+		"/api/v1/namespaces/demo/configmaps/bare":       true,
+		"/apis/apps/v1/namespaces/demo/deployments/web": false,
+	} {
+		obj, ok := s.objs[p]
+		if !ok {
+			t.Fatalf("%s not applied: %v", p, s.applies)
+		}
+		got, _, _ := unstructured.NestedString(obj, METADATA, "annotations", managedAnnotation)
+		if (got == fieldManager) != want {
+			t.Errorf("%s: %s = %q, want marked %v", p, managedAnnotation, got, want)
+		}
+	}
+	for _, o := range in {
+		if _, ok := o.GetAnnotations()[managedAnnotation]; ok {
+			t.Errorf("the %s passed in was marked", o.GetKind())
+		}
+	}
+}
+
+func TestBare(t *testing.T) {
+	for doc, want := range map[string]bool{
+		namespaceYAML: true,
+		"apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: a, namespace: b}\n":                        true,
+		"apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: a, labels: {x: y}}\n":                      false,
+		"apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: a}\nautomountServiceAccountToken: false\n": false,
+		deploymentYAML: false,
+	} {
+		if got := bare(objs(t, doc)[0]); got != want {
+			t.Errorf("bare(%q) = %v, want %v", doc, got, want)
+		}
+	}
+}

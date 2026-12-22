@@ -237,7 +237,7 @@ func (k *K8s) createObject(gvr schema.GroupVersionResource, obj *unstructured.Un
 	if namespace != "" {
 		res = k.client.Resource(gvr).Namespace(namespace)
 	}
-	_, err := res.Create(k.ctx, obj, metav1.CreateOptions{})
+	_, err := res.Create(k.ctx, marked(obj), metav1.CreateOptions{FieldManager: fieldManager})
 	if apierrors.IsAlreadyExists(err) {
 		if !keepExisting {
 			existing, gerr := res.Get(k.ctx, name, metav1.GetOptions{})

@@ -15,6 +15,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
+
+	"hyperspike.io/pivot/internal/chart"
 )
 
 // res is an apiResource for tests.
@@ -550,5 +552,64 @@ func TestPlanUninstallKeepsCrucible(t *testing.T) {
 		if !strings.Contains(all, s) {
 			t.Errorf("plan doesn't delete %s:\n%s", s, all)
 		}
+	}
+}
+
+// byPivotBare is an object pivot applied or created with nothing but its name:
+// the API server keeps no field manager entry for it, only pivot's mark.
+func byPivotBare(o *unstructured.Unstructured) {
+	o.SetAnnotations(map[string]string{managedAnnotation: fieldManager})
+}
+
+// A --secrets openbao run that failed before Argo CD took over leaves
+// OpenBao's namespace, with its unseal keys, and its ServiceAccount, both
+// bare. They're pivot's by its mark; a bare namespace without it isn't.
+func TestPlanUninstallBareObjects(t *testing.T) {
+	k := dryK8s(t)
+	saRes := res("", "v1", "serviceaccounts", "ServiceAccount", true)
+	bao := chart.Releases[chart.VaultOperator]
+	objs := []listed{
+		item(nsRes, "", bao.Namespace, byPivotBare),
+		item(saRes, bao.Namespace, "openbao", byPivotBare),
+		item(secretRes, bao.Namespace, "openbao-unseal-keys", byPivot),
+		item(nsRes, "", "someone-elses"),
+		item(saRes, "someone-elses", "default"),
+	}
+	want := []string{bao.Name + ": " +
+		"Secret " + bao.Namespace + "/openbao-unseal-keys, " +
+		"ServiceAccount " + bao.Namespace + "/openbao, " +
+		"Namespace " + bao.Namespace}
+	if got := stages(k.plan(objs, nil)); !reflect.DeepEqual(got, want) {
+		t.Errorf("stages:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Argo CD's CRDs, as its chart leaves them on a live cluster, have no
+// tracking annotation and no Helm release label. They're still Argo CD's,
+// so its Applications go in the first stage, with Argo CD stopped, before
+// the forge is deleted. Another argoproj.io CRD, Argo Rollouts', isn't.
+func TestPlanUninstallArgoCRDsByName(t *testing.T) {
+	k := dryK8s(t)
+	rolloutRes := res(argoGroup, "v1alpha1", "rollouts", "Rollout", true)
+	objs := []listed{
+		crd(appRes, byPivot),
+		crd(rolloutRes),
+		item(appRes, "argocd", "init", byPivot, finalizers("resources-finalizer.argocd.argoproj.io")),
+		item(rolloutRes, "shop", "web"),
+		item(deployRes, "argocd", "argocd-server", tracked("argocd")),
+		item(forgeRes, DefaultNamespace, "forgejo", tracked("forgejo")),
+		crd(forgeRes),
+	}
+	got := stages(k.plan(objs, nil))
+	if len(got) == 0 || !strings.HasPrefix(got[0], "Stop Argo CD") ||
+		!strings.Contains(got[0], "Application.argoproj.io argocd/init") {
+		t.Fatalf("stages:\n%s\nwant Argo CD stopped, and its Applications deleted, first", strings.Join(got, "\n"))
+	}
+	all := strings.Join(got, "\n")
+	if strings.Contains(all, "rollouts.argoproj.io") || strings.Contains(all, "shop/web") {
+		t.Errorf("Argo Rollouts' CRD or a Rollout is in the plan:\n%s", all)
+	}
+	if !strings.Contains(got[len(got)-1], "applications.argoproj.io") {
+		t.Errorf("Argo CD's CRD isn't deleted last:\n%s", all)
 	}
 }
