@@ -62,7 +62,7 @@ Flags:
       --cert-manager-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
       --cnpg-version string               release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.31.0")
       --crucible[=true|false]             make this cluster a crucible hub: install crucible-operator and argocd-agent's principal [env PIVOT_CRUCIBLE]
-      --crucible-version string           release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.2.0")
+      --crucible-version string           release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.3.0")
       --dns-credentials-file string       file of the DNS provider's credentials, as KEY=value lines: CF_API_TOKEN, DO_TOKEN, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY [env PIVOT_DNS_CREDENTIALS_FILE]
       --dns-provider string               DNS provider for --acme-solver dns01 and --external-dns: cloudflare, digitalocean or route53 [env PIVOT_DNS_PROVIDER]
       --dns-zone string                   DNS zone --remote and --argocd-host are in, such as example.com; only it is used [env PIVOT_DNS_ZONE]
@@ -239,7 +239,7 @@ Each pivot release installs fixed, tested versions of its components:
 | [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.5.1` | `--valkey-operator-version` |
 | [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.31.0` | `--cnpg-version` |
 | [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.10.4` | `--forge-operator-version` |
-| [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.2.0` | `--crucible-version` |
+| [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.3.0` | `--crucible-version` |
 | [argocd-agent](https://github.com/argoproj-labs/argocd-agent)'s principal, with `--crucible` | `v0.11.1` | none: it has to be the version crucible installs on workload clusters |
 | [external-dns](https://github.com/kubernetes-sigs/external-dns), with `--external-dns` | `v0.24.0` | `--external-dns-version` |
 | bank-vaults' [vault-operator](https://github.com/bank-vaults/vault-operator), running [OpenBao](https://github.com/openbao/openbao) `2.7.4`, with `--secrets openbao` | `v1.24.1` | `--vault-operator-version` |

@@ -142,9 +142,9 @@ var DefaultPins = map[string]Pin{
 		Digest:     "sha256:37449dacfcf4cc6a268429ca8d66283465df49cb31f2837e91ec0b4c08c7dc5b",
 	},
 	Crucible: {
-		Version:    "0.2.0",
-		AppVersion: "v0.2.0",
-		Digest:     "sha256:f2a1aaa158b176ecb2cb116b619bfeb67a97efad2ac22ee02ae9a8b811d9b320",
+		Version:    "0.3.0",
+		AppVersion: "v0.3.0",
+		Digest:     "sha256:fce721d3ddd796cb53ac4d87f95f7338dab40c360746761f522e10c4d2dde29f",
 	},
 	// Release is the version crucible's workload clusters run: bump it, and
 	// image.tag in values/argocd-agent-principal.yaml, with crucible.

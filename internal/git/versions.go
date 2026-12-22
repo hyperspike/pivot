@@ -51,7 +51,7 @@ var DefaultVersions = Versions{
 	ValkeyOperator:  "v0.5.1",
 	CNPG:            "v1.31.0",
 	ForgeOperator:   "v0.10.4",
-	Crucible:        "v0.2.0",
+	Crucible:        "v0.3.0",
 	ArgoCDAgent:     "v0.11.1",
 	ExternalDNS:     "v0.24.0",
 	VaultOperator:   "v1.24.1",
