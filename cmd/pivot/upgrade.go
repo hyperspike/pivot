@@ -557,10 +557,19 @@ func drifted(r chart.Release, committed []byte) bool {
 		return true
 	}
 	// Every setting pivot can generate: the CA, the keys, Agents and
-	// Notify are optional.
-	generated, err := kubernetes.ArgoSettings{CA: []byte("-"), Keys: []kubernetes.GPGKey{{}}, Agents: true,
-		Notify: &kubernetes.Notify{Service: kubernetes.NotifyWebhook}}.Values()
-	if err != nil || !generatedKeys(settings, generated, "") {
+	// Notify are optional, and each profile sets keys of its own.
+	generated := map[string]interface{}{}
+	for _, p := range kubernetes.Profiles {
+		for _, notify := range []*kubernetes.Notify{nil, {Service: kubernetes.NotifyWebhook}} {
+			v, err := kubernetes.ArgoSettings{CA: []byte("-"), Keys: []kubernetes.GPGKey{{}}, Agents: true,
+				Notify: notify, Profile: p}.Values()
+			if err != nil {
+				return true
+			}
+			mergeKeys(generated, v)
+		}
+	}
+	if !generatedKeys(settings, generated, "") {
 		return true
 	}
 	regenerated, err := r.ValuesWith(settings)
@@ -575,6 +584,24 @@ var argoKeyedByCluster = map[string]bool{
 	"configs.gpg.keys":         true,
 	// Named for --notify's service.
 	"notifications.notifiers": true,
+}
+
+// mergeKeys adds to dst the keys of src that it lacks, at every depth.
+func mergeKeys(dst, src map[string]interface{}) {
+	for k, v := range src {
+		sm, srcMap := v.(map[string]interface{})
+		dm, dstMap := dst[k].(map[string]interface{})
+		switch {
+		case srcMap && dstMap:
+			mergeKeys(dm, sm)
+		case srcMap && dst[k] == nil:
+			dm = map[string]interface{}{}
+			mergeKeys(dm, sm)
+			dst[k] = dm
+		case dst[k] == nil:
+			dst[k] = v
+		}
+	}
 }
 
 // generatedKeys reports whether every key in have, at every depth, is one

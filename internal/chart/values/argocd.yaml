@@ -1,14 +1,20 @@
 # Values for the Argo CD chart (argo-cd), installed as release "argocd".
 #
 # pivot run adds the settings it generates for this cluster (the public URL,
-# SSO, RBAC, the pivot CA, the commit signing keys, and argocd-server's
-# Ingress) at the end, under global, configs and server, so none may be set
-# above them.
+# SSO, RBAC, the pivot CA, the commit signing keys, argocd-server's Ingress,
+# and what --profile sizes) at the end, under global, configs, server and
+# the components --profile sets, so none may be set above them.
 
 crds:
   install: true
 
-# A pre-install Job generates the Redis password. Argo CD runs it as a
-# PreSync hook. It keeps a password that already exists.
+# Argo CD's cache is the Valkey argocd-redis, which valkey-operator runs and
+# pivot commits beside these values, not the chart's Redis. Its password is
+# in the Secret argocd-redis, which pivot makes and doesn't commit.
+redis:
+  enabled: false
 redisSecretInit:
-  enabled: true
+  enabled: false
+externalRedis:
+  host: argocd-redis
+  existingSecret: argocd-redis

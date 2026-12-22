@@ -297,6 +297,27 @@ pr=$(api POST /repos/infra/infra/pulls "$(jq -n --arg head "$BRANCH" \
 	'{head: $head, base: "main", title: "e2e: add a ConfigMap"}')" | jq -r .number)
 echo "opened pull request #$pr" >&2
 
+# The forge signs the merge with its own key, which pivot run adds to
+# argocd-gpg-keys-cm last. The repo server reads that ConfigMap from a volume,
+# which the kubelet refreshes only every minute or two, so a merge right after
+# pivot check passes can reach Argo CD before the key does. Wait for every key
+# in the ConfigMap to be in the repo server's keyring: that's how long a user
+# would wait for Argo CD to sync the forge's first signed commit.
+KEYRING_TIMEOUT=${KEYRING_TIMEOUT:-300}
+keys=$(kubectl get configmap argocd-gpg-keys-cm -n "$ARGOCD" -o json | jq -r '.data // {} | keys[]')
+[ -n "$keys" ] || fail "argocd-gpg-keys-cm trusts no keys"
+deadline=$((SECONDS + KEYRING_TIMEOUT))
+start=$SECONDS
+for key in $keys; do
+	until kubectl exec -n "$ARGOCD" deploy/argocd-repo-server -c repo-server -- \
+		gpg --homedir /app/config/gpg/keys --list-keys "$key" >/dev/null 2>&1; do
+		[ "$SECONDS" -lt "$deadline" ] ||
+			fail "the repo server hadn't imported key $key from argocd-gpg-keys-cm within ${KEYRING_TIMEOUT}s"
+		sleep 5
+	done
+done
+echo "the repo server trusts $(wc -w <<<"$keys") keys, after $((SECONDS - start))s" >&2
+
 MERGED_AFTER=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # The forge works out whether a new pull request can merge in the
 # background, and refuses to merge it until it has.

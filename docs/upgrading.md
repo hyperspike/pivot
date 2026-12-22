@@ -280,6 +280,22 @@ Moving an existing Forge to CloudNativePG means moving its data, and forge-opera
 
 **This path hasn't been tried yet.** Back up first: `gitea dump`, or a `pg_dump` of the Zalando database. Until it's documented and tested, staying on Zalando is the safe choice for an existing install.
 
+## From the chart's Redis to Argo CD's Valkey
+
+New bootstraps run Argo CD's cache as a standalone Valkey from valkey-operator, `argocd-redis` in the `argocd` namespace, instead of the Argo CD chart's Redis (see [Valkey](../README.md#valkey)). They also take `--profile` ([Profiles](../README.md#profiles)). An `infra` repo bootstrapped before that keeps working unchanged. Its `argocd/values.yaml` still runs the chart's Redis, with the password the chart's `redis-secret-init` Job generated, in the `auth` key of the Secret `argocd-redis`. `pivot upgrade` leaves those values alone, and reports that they differ from this pivot's defaults.
+
+Moving it means replacing a Deployment and Service named `argocd-redis` with a Valkey whose Service has the same name, so it can't be done in a single sync. Argo CD only loses its cache, which it rebuilds. A migration would have to:
+
+1. Add a `redis-password` key to the Secret `argocd-redis`, with the same value as its `auth` key.
+2. On a crucible hub, set `redisPasswordKey: redis-password` in `argocd-agent-principal/values.yaml`.
+3. In `argocd/values.yaml`, replace `redisSecretInit` with the `redis`, `redisSecretInit` and `externalRedis` settings in `internal/chart/values/argocd.yaml` of this pivot's source. Merge that, and wait for Argo CD to prune the chart's `argocd-redis` Deployment and Service.
+4. Add `argocd/argocd-redis.yaml` as a new bootstrap generates it (`ArgoRedisValkey` in `internal/kubernetes/argo_redis.go`), list it in `argocd/kustomization.yaml`, and merge that.
+5. On a hub, delete the `argocd-agent-principal-redis` NetworkPolicy from `argocd-agent-principal/principal.yaml`: it selects the chart's Redis pods, which are gone. The Valkey's own policy lets the principal in.
+
+Between steps 3 and 4, Argo CD has no cache, and its components log connection errors.
+
+**This path hasn't been tried yet.** Until it's documented and tested, staying on the chart's Redis is the safe choice for an existing install.
+
 ## Syncing with server-side apply
 
 New bootstraps sync every Application with `ServerSideApply=true`. Without it, Argo CD applies client-side, which stores a copy of each object in its `kubectl.kubernetes.io/last-applied-configuration` annotation. Annotations are capped at 256 KiB, and some CRDs are bigger than that: Argo CD's own `applicationsets.argoproj.io`, and CloudNativePG's `poolers` and `clusters`. A sync that changes them fails with `metadata.annotations: Too long`. `pivot run` applies everything server-side, so a bootstrap never hits this. The first upgrade through git does.

@@ -65,6 +65,11 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := k8s.UseForge(forge.Name()); err != nil {
 			log.Fatalw("check --forge", "error", err)
 		}
+		profile, err := kubernetes.ParseProfile(viper.GetString("PIVOT_PROFILE"))
+		if err != nil {
+			log.Fatalw("check --profile", "error", err)
+		}
+		k8s.UseProfile(profile)
 		public, err := publicTLSFromFlags(cmd)
 		if err != nil {
 			log.Fatalw("check the --acme-* and --dns-* flags", "error", err)
@@ -217,6 +222,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			Keys:          signingKeys,
 			Agents:        r.Versions.ArgoCDAgent != "",
 			Notify:        notify,
+			Profile:       profile,
 		}
 		if public.ACME != nil {
 			argo.PublicRoots = public.ACME.Roots
@@ -228,8 +234,28 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err != nil {
 			log.Fatalw("failed to build Argo CD's values", "error", err)
 		}
+		// Argo CD's cache is a Valkey, so valkey-operator goes first,
+		// then the Valkey and the Secret with its password, which Argo
+		// CD's pods wait for.
+		if err := installRelease(ctx, in, chart.ValkeyOperator); err != nil {
+			log.Fatalw("failed to install "+chart.ValkeyOperator, "error", err)
+		}
+		redisPass, err := randString(32)
+		if err != nil {
+			log.Fatalw("failed to generate password", "error", err)
+		}
+		if err := k8s.CreateArgoRedis(redisPass); err != nil {
+			log.Fatalw("failed to create Argo CD's Valkey", "error", err)
+		}
 		if err := in.install(ctx, chart.ArgoCD, values); err != nil {
 			log.Fatalw("failed to install Argo CD", "error", err)
+		}
+		argoRedis, err := k8s.ArgoRedisYAML()
+		if err != nil {
+			log.Fatalw("failed to marshal Argo CD's Valkey", "error", err)
+		}
+		if err := r.AddToKustomization("argocd", kubernetes.ArgoRedisFile, "resources", argoRedis); err != nil {
+			log.Fatalw("failed to add Argo CD's Valkey to the repo", "error", err)
 		}
 		// The chart doesn't make it, so its credentials aren't committed.
 		if notify != nil {
@@ -237,12 +263,8 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to store Argo CD Notifications' credentials", "error", err)
 			}
 		}
-		for _, name := range []string{chart.CloudNativePG, chart.ValkeyOperator, chart.ForgeOperator} {
-			values, err := chart.Releases[name].Values()
-			if err != nil {
-				log.Fatalw("failed to read the values of "+name, "error", err)
-			}
-			if err := in.install(ctx, name, values); err != nil {
+		for _, name := range []string{chart.CloudNativePG, chart.ForgeOperator} {
+			if err := installRelease(ctx, in, name); err != nil {
 				log.Fatalw("failed to install "+name, "error", err)
 			}
 		}
@@ -772,7 +794,15 @@ func init() {
 	if err := viper.BindPFlag("PIVOT_FORGE", runCmd.Flags().Lookup("forge")); err != nil {
 		panic(err)
 	}
-	runCmd.Flags().BoolP("valkey", "k", false, "enable valkey support")
+	runCmd.Flags().String("profile", string(kubernetes.ProfileStandard),
+		"how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD "+
+			"server, repo server and ApplicationSet controller, Argo CD's cache with Sentinel, and a Valkey "+
+			"for the forge) [env PIVOT_PROFILE]")
+	if err := viper.BindPFlag("PIVOT_PROFILE", runCmd.Flags().Lookup("profile")); err != nil {
+		panic(err)
+	}
+	runCmd.Flags().BoolP("valkey", "k", false,
+		"run a Valkey for the forge's cache, sessions and queue; --profile ha always does [env PIVOT_VALKEY]")
 	if err := viper.BindPFlag("PIVOT_VALKEY", runCmd.Flags().Lookup("valkey")); err != nil {
 		panic(err)
 	}

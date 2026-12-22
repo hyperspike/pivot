@@ -81,6 +81,9 @@ var testCluster = Cluster{KubeVersion: "v1.38.0"}
 
 var demoRelease = Release{Name: "rel", Namespace: "ns"}
 
+// kindDeployment is the kind of the charts' Deployments.
+const kindDeployment = "Deployment"
+
 func TestRender(t *testing.T) {
 	m, err := renderable(t, nil).Render(context.Background(), demoRelease,
 		Cluster{KubeVersion: "v1.38.0-gke.100", APIVersions: []string{"monitoring.coreos.com/v1"}},
@@ -376,7 +379,7 @@ func checkGatekeeper(t *testing.T, m *Manifests) {
 			if v, _, _ := unstructured.NestedFieldNoCopy(o.Object, "spec", "minAvailable"); v != int64(0) {
 				t.Errorf("PodDisruptionBudget %s has minAvailable %v, which would block drains of its only replica", o.GetName(), v)
 			}
-		case "Deployment":
+		case kindDeployment:
 			containers, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
 			for _, c := range containers {
 				args, _, _ := unstructured.NestedStringSlice(c.(map[string]interface{}), "args")
@@ -405,7 +408,7 @@ func checkExternalDNS(t *testing.T, m *Manifests) {
 		if ns := o.GetNamespace(); ns != "" && ns != Releases[ExternalDNS].Namespace {
 			t.Errorf("%s %s is in namespace %s", o.GetKind(), o.GetName(), ns)
 		}
-		if o.GetKind() != "Deployment" {
+		if o.GetKind() != kindDeployment {
 			continue
 		}
 		containers, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
@@ -510,23 +513,62 @@ func compareToRelease(t *testing.T, r Release, m *Manifests, released []*unstruc
 			t.Errorf("%s %s is in namespace %s, not the release's", o.GetKind(), o.GetName(), ns)
 		}
 		// kstatus and the dynamic client need int64, not float64.
-		if o.GetKind() == "Deployment" {
+		if o.GetKind() == kindDeployment {
 			if _, ok, err := unstructured.NestedInt64(o.Object, "spec", "replicas"); ok && err != nil {
 				t.Errorf("Deployment %s: %v", o.GetName(), err)
 			}
 		}
 	}
 
-	// Hooks become Argo CD hooks, which run on every sync.
-	var hooks []string
-	if r.Name == "argocd" {
-		hooks = []string{"Job/argocd-redis-secret-init", "Role/argocd-redis-secret-init",
-			"RoleBinding/argocd-redis-secret-init", "ServiceAccount/argocd-redis-secret-init"}
+	// Hooks become Argo CD hooks, which run on every sync. Argo CD's
+	// chart had one, the Job that generated its Redis's password, which
+	// pivot makes now.
+	if hooks := ids(append(append([]*unstructured.Unstructured{}, m.PreInstall...), m.PostInstall...)); len(hooks) > 0 {
+		t.Errorf("hooks = %v, want none", hooks)
 	}
-	gotHooks := ids(append(append([]*unstructured.Unstructured{}, m.PreInstall...), m.PostInstall...))
-	sort.Strings(gotHooks)
-	if len(gotHooks) != len(hooks) || (len(hooks) > 0 && !reflect.DeepEqual(gotHooks, hooks)) {
-		t.Errorf("hooks = %v, want %v", gotHooks, hooks)
+	if r.Name == "argocd" {
+		checkArgoRedis(t, m)
+	}
+}
+
+// checkArgoRedis checks Argo CD uses the Valkey argocd-redis, with the
+// password in the Secret argocd-redis, and runs no Redis of the chart's.
+func checkArgoRedis(t *testing.T, m *Manifests) {
+	t.Helper()
+	passwords := 0
+	for _, o := range m.Objects {
+		switch o.GetKind() {
+		case "ConfigMap":
+			if o.GetName() == "argocd-cmd-params-cm" {
+				if got, _, _ := unstructured.NestedString(o.Object, "data", "redis.server"); got != "argocd-redis:6379" {
+					t.Errorf("redis.server = %q, want argocd-redis:6379", got)
+				}
+			}
+		case kindDeployment, "StatefulSet":
+			if strings.Contains(o.GetName(), "redis") {
+				t.Errorf("the chart runs a Redis, %s %s", o.GetKind(), o.GetName())
+			}
+			containers, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
+			for _, c := range containers {
+				env, _, _ := unstructured.NestedSlice(c.(map[string]interface{}), "env")
+				for _, e := range env {
+					e := e.(map[string]interface{})
+					if e["name"] != "REDIS_PASSWORD" {
+						continue
+					}
+					passwords++
+					name, _, _ := unstructured.NestedString(e, "valueFrom", "secretKeyRef", "name")
+					key, _, _ := unstructured.NestedString(e, "valueFrom", "secretKeyRef", "key")
+					if name != "argocd-redis" || key != "redis-password" {
+						t.Errorf("%s takes REDIS_PASSWORD from %s/%s, want argocd-redis/redis-password",
+							o.GetName(), name, key)
+					}
+				}
+			}
+		}
+	}
+	if passwords == 0 {
+		t.Error("no component reads REDIS_PASSWORD")
 	}
 }
 
@@ -535,7 +577,7 @@ func compareToRelease(t *testing.T, r Release, m *Manifests, released []*unstruc
 func images(objs []*unstructured.Unstructured) []string {
 	seen := map[string]bool{}
 	for _, o := range objs {
-		if o.GetKind() != "Deployment" && o.GetKind() != "StatefulSet" {
+		if o.GetKind() != kindDeployment && o.GetKind() != "StatefulSet" {
 			continue
 		}
 		for _, field := range []string{"containers", "initContainers"} {

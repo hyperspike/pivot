@@ -91,6 +91,7 @@ Once installed, you can start the bootstrapping process.
     *   `-u, --user string`: Remote user the `infra` repository is pushed as (default "pivot"). `pivot password` takes the same flag.
     *   `-r, --remote string`: Set the remote repository domain (default "git.local.net").
     *   `--argocd-host string`: Host Argo CD is served at, for SSO through the forge (default "argocd.local.net").
+    *   `--profile string`: How much to run: `cutdown` for a small cluster such as single-node k3s, `standard` (default), or `ha`. See [Profiles](README.md#profiles).
     *   `-c, --context string`: Use an explicit Kubernetes context (env `PIVOT_CONTEXT`) instead of the current one. A global flag: `pivot proxy` and `pivot password` honor it too.
     *   `-d, --dry-run`: Generate `infra/` locally without touching the cluster. It still pulls the charts and commits. Delete `infra/` before the real run. See [What `--dry-run` does](docs/prerequisites.md#what---dry-run-does).
     *   `--argocd-version`, `--cert-manager-version`, `--valkey-operator-version`, `--cnpg-version`, `--forge-operator-version`: The release of each component to install. pivot installs components from Helm charts it pins, so only the release this pivot pins is accepted; anything else stops the run. See [Component versions](README.md#component-versions).

@@ -8,6 +8,10 @@
 image:
   tag: v0.11.1
 
+# Argo CD's Valkey, argocd-redis, takes its password from the key the Argo CD
+# chart reads it from; the principal's default is the chart's own Redis's.
+redisPasswordKey: redis-password
+
 # Agents connect from other clusters. The host they use is pivot run's
 # --agent-host, which the principal's certificate is for: point its DNS record
 # at this Service.

@@ -392,7 +392,7 @@ func ACMEIssuerObject(a *ACME) *unstructured.Unstructured {
 // the DNSCredentials Secret.
 func dns01(d *DNS) map[string]interface{} {
 	ref := func(key string) map[string]interface{} {
-		return map[string]interface{}{NAME: DNSCredentials, "key": key}
+		return map[string]interface{}{NAME: DNSCredentials, secretKeyKey: key}
 	}
 	switch d.Provider {
 	case Cloudflare:
