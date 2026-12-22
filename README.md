@@ -55,13 +55,14 @@ Flags:
       --acme-email string                 get publicly trusted certificates for --remote and --argocd-host with ACME, with this account email (from the pivot CA if not set) [env PIVOT_ACME_EMAIL]
       --acme-server string                ACME directory URL; Let's Encrypt staging is https://acme-staging-v02.api.letsencrypt.org/directory [env PIVOT_ACME_SERVER] (default "https://acme-v02.api.letsencrypt.org/directory")
       --acme-solver string                how the ACME server checks the hosts: http01 (through the Ingress, on port 80), or dns01 (with --dns-provider) [env PIVOT_ACME_SOLVER] (default "http01")
+      --actions[=true|false]              run Actions runners for the infra org's repos, in user namespaces; needs Kubernetes 1.33+ and nodes that support them (see docs/actions.md) [env PIVOT_ACTIONS]
       --agent-host string                 with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at [env PIVOT_AGENT_HOST] (default "argocd-agent.local.net")
       --argocd-host string                host Argo CD is served at, for SSO through the forge [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
       --argocd-version string             release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
       --cert-manager-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
       --cnpg-version string               release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.31.0")
       --crucible[=true|false]             make this cluster a crucible hub: install crucible-operator and argocd-agent's principal [env PIVOT_CRUCIBLE]
-      --crucible-version string           release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.2.0")
+      --crucible-version string           release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.3.0")
       --dns-credentials-file string       file of the DNS provider's credentials, as KEY=value lines: CF_API_TOKEN, DO_TOKEN, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY [env PIVOT_DNS_CREDENTIALS_FILE]
       --dns-provider string               DNS provider for --acme-solver dns01 and --external-dns: cloudflare, digitalocean or route53 [env PIVOT_DNS_PROVIDER]
       --dns-zone string                   DNS zone --remote and --argocd-host are in, such as example.com; only it is used [env PIVOT_DNS_ZONE]
@@ -70,7 +71,7 @@ Flags:
       --external-dns-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_DNS_VERSION] (default "v0.24.0")
       --external-secrets-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_SECRETS_VERSION] (default "v3.0.0")
       --forge string                      forge to run: forgejo, or gitea [env PIVOT_FORGE] (default "forgejo")
-      --forge-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.10.1")
+      --forge-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.10.4")
       --gatekeeper[=true|false]           install OPA Gatekeeper, with baseline Pod policies that only warn [env PIVOT_GATEKEEPER]
       --gatekeeper-version string         release tag to install; it must be one pivot pins a chart for [env PIVOT_GATEKEEPER_VERSION] (default "v3.24.0")
   -h, --help[=true|false]                 help for run
@@ -97,7 +98,7 @@ The forge's database runs on [CloudNativePG](https://cloudnative-pg.io/): pivot 
 
 ### Forgejo or Gitea
 
-pivot runs [Forgejo](https://forgejo.org) by default, pinned to `codeberg.org/forgejo/forgejo:17.0.4`, the release the pinned forge-operator is tested with. `--forge gitea` runs Gitea instead, as pivot did before: the `Forge` has no `spec.image`, so it runs the Gitea release forge-operator ships with (28.5.0 for v0.10.1), and upgrading forge-operator upgrades Gitea.
+pivot runs [Forgejo](https://forgejo.org) by default, pinned to `codeberg.org/forgejo/forgejo:17.0.4`, the release the pinned forge-operator is tested with. `--forge gitea` runs Gitea instead, as pivot did before: the `Forge` has no `spec.image`, so it runs the Gitea release forge-operator ships with (28.5.0 for v0.10.4), and upgrading forge-operator upgrades Gitea.
 
 The choice is made once, by `pivot run`. forge-operator can't switch a running forge from one to the other, since their databases have diverged, and `pivot upgrade` never changes it, so a cluster bootstrapped with Gitea stays on Gitea. `pivot upgrade` moves a Forgejo `Forge` on the official image to the release a newer pivot pins; see [Upgrading Forgejo](docs/upgrading.md#upgrading-forgejo). To move it yourself, change `spec.image` on the `Forge` in `forgejo/forgejo.yaml` through a pull request; forge-operator refuses a downgrade or an upgrade path Forgejo doesn't support.
 
@@ -114,6 +115,8 @@ By default, the Ingresses at `--remote` and `--argocd-host` serve certificates f
 `--secrets openbao` makes [OpenBao](https://openbao.org/) the pivot CA, so its key never leaves OpenBao instead of sitting in a Secret, and installs [External Secrets Operator](https://external-secrets.io/) to sync apps' secrets from it into their namespaces. See [Secrets with OpenBao](docs/secrets.md).
 
 `--gatekeeper` installs [OPA Gatekeeper](https://open-policy-agent.github.io/gatekeeper/), with baseline Pod policies in `infra/gatekeeper-policies/` that only warn to start with: no privileged containers, privilege escalation, host namespaces or host network, and a memory limit on every container. `--notify webhook`, `slack` or `email` has Argo CD Notifications report Applications whose sync fails or whose health degrades. See [Guardrails](docs/guardrails.md).
+
+`--actions` runs Actions runners for the `infra` org's repositories, in a user namespace of their own rather than a privileged pod, so a push can build and test a repo and push an image to the forge's registry. It needs Kubernetes 1.33 or later, and nodes whose kernel and container runtime support user namespaces. See [Actions](docs/actions.md).
 
 ### Crucible hubs
 
@@ -235,8 +238,8 @@ Each pivot release installs fixed, tested versions of its components:
 | [cert-manager](https://github.com/cert-manager/cert-manager) | `v1.21.3` | `--cert-manager-version` |
 | [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.5.1` | `--valkey-operator-version` |
 | [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.31.0` | `--cnpg-version` |
-| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.10.1` | `--forge-operator-version` |
-| [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.2.0` | `--crucible-version` |
+| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.10.4` | `--forge-operator-version` |
+| [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.3.0` | `--crucible-version` |
 | [argocd-agent](https://github.com/argoproj-labs/argocd-agent)'s principal, with `--crucible` | `v0.11.1` | none: it has to be the version crucible installs on workload clusters |
 | [external-dns](https://github.com/kubernetes-sigs/external-dns), with `--external-dns` | `v0.24.0` | `--external-dns-version` |
 | bank-vaults' [vault-operator](https://github.com/bank-vaults/vault-operator), running [OpenBao](https://github.com/openbao/openbao) `2.7.4`, with `--secrets openbao` | `v1.24.1` | `--vault-operator-version` |

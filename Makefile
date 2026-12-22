@@ -58,7 +58,7 @@ test:
 e2e: pivot
 	$QPIVOT=./pivot hack/e2e/e2e.sh
 
-.PHONY: minikube minikube-destroy tunnel registry-proxy
+.PHONY: minikube minikube-destroy minikube-registry tunnel registry-proxy
 # minikube starts a 3-node minikube cluster, profile north, for development:
 # kvm2 with Cilium on Linux, the registry and ingress addons, and every PVC
 # writable by rootless pods, and --remote and --argocd-host (REMOTE=,
@@ -70,6 +70,12 @@ minikube: ## Spool up a local minikube cluster for development
 	  $(if $(filter command line environment,$(origin REMOTE)),REMOTE=$(REMOTE)) \
 	  $(if $(filter command line environment,$(origin ARGOCD_HOST)),ARGOCD_HOST=$(ARGOCD_HOST)) \
 		hack/minikube.sh
+
+# minikube-registry lets north's nodes pull images from the forge's
+# registry once pivot run is done: each resolves --remote (REMOTE=) to the
+# ingress controller, and CRI-O trusts the pivot CA for it.
+minikube-registry: ## Let the minikube nodes pull from the forge's registry
+	$Q$(if $(filter command line environment,$(origin REMOTE)),REMOTE=$(REMOTE)) hack/minikube-registry.sh
 
 minikube-destroy: ## Destroy the local minikube cluster
 	$Q$(MINIKUBE) delete -p north
