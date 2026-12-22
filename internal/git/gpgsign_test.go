@@ -98,7 +98,7 @@ func TestSignerFollowsConfig(t *testing.T) {
 			if err != nil || signer == nil {
 				t.Fatalf("commit.gpgsign: %v, %v; want a signer", signer, err)
 			}
-			write(t, s, "README.md", "signed\n")
+			write(t, s, readmeFile, "signed\n")
 			if _, err := s.CommitAll("Signed", signer); err != nil {
 				t.Fatal(err)
 			}
@@ -114,7 +114,7 @@ func TestSignerFollowsConfig(t *testing.T) {
 			if _, err := s.Signer(SignOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			write(t, s, "README.md", "again\n")
+			write(t, s, readmeFile, "again\n")
 			signer, _ = s.Signer(SignOptions{Key: "EEEE"})
 			if _, err := s.CommitAll("Signed with -S's key", signer); err != nil {
 				t.Fatal(err)
@@ -149,7 +149,7 @@ func TestSignerRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, s, "README.md", "unsigned\n")
+	write(t, s, readmeFile, "unsigned\n")
 	_, err = s.CommitAll("Can't sign", signer)
 	if err == nil || !strings.Contains(err.Error(), `No secret key`) || strings.Contains(err.Error(), "[GNUPG:]") {
 		t.Errorf("failed signing: %v", err)
@@ -193,7 +193,7 @@ func TestSignerWithGPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, s, "README.md", "really signed\n")
+	write(t, s, readmeFile, "really signed\n")
 	if _, err := s.CommitAll("Really signed", signer); err != nil {
 		t.Fatal(err)
 	}

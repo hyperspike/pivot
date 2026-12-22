@@ -171,9 +171,9 @@ func TestAddManifests(t *testing.T) {
 	}
 	s := &Spool{Repo: repo, Path: dir, log: zap.NewNop().Sugar()}
 	files := map[string][]byte{
-		"b.yaml":    []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: x\n"),
-		"a.yaml":    []byte("# a comment\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: a\n"),
-		"README.md": []byte("# not a manifest\n"),
+		"b.yaml":   []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  namespace: x\n"),
+		"a.yaml":   []byte("# a comment\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: a\n"),
+		readmeFile: []byte("# not a manifest\n"),
 	}
 	if err := s.AddManifests("policies", files); err != nil {
 		t.Fatal(err)
@@ -192,13 +192,13 @@ func TestAddManifests(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "policies", "a.yaml")); !strings.HasPrefix(string(b), "# a comment") {
 		t.Errorf("a.yaml wasn't committed as it is: %q", b)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "policies", "README.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "policies", readmeFile)); err != nil {
 		t.Errorf("README.md wasn't committed: %v", err)
 	}
 	for _, bad := range []map[string][]byte{
 		{"../x.yaml": nil},
 		{"kustomization.yaml": nil, "a.yaml": nil},
-		{"README.md": nil},
+		{readmeFile: nil},
 	} {
 		if err := s.AddManifests("bad", bad); err == nil {
 			t.Errorf("AddManifests(%v) succeeded", bad)

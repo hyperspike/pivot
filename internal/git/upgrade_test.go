@@ -166,7 +166,7 @@ func TestAllowInProject(t *testing.T) {
 }
 
 func TestSetReadmeVersion(t *testing.T) {
-	in := readTestdata(t, "README.md")
+	in := readTestdata(t, readmeFile)
 	out, ok := SetReadmeVersion(in, "argoproj/argo-cd", "v3.7.0")
 	if !ok {
 		t.Fatal("no Argo CD row")
@@ -210,13 +210,13 @@ func TestOpenRepoBranchCommit(t *testing.T) {
 	if err := s.CanBranch("bad..name"); err == nil {
 		t.Error("CanBranch should refuse an invalid name")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("edited"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, readmeFile), []byte("edited"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Clean(); err == nil || !strings.Contains(err.Error(), "README.md") {
+	if err := s.Clean(); err == nil || !strings.Contains(err.Error(), readmeFile) {
 		t.Errorf("edited README: %v", err)
 	}
-	if err := s.Commit("edit", map[string][]byte{"README.md": []byte("edited"), "init/init.yaml": []byte("x")}); err != nil {
+	if err := s.Commit("edit", map[string][]byte{readmeFile: []byte("edited"), "init/init.yaml": []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.NewBranch("pivot-upgrade"); err != nil {
@@ -251,7 +251,7 @@ func TestInRepo(t *testing.T) {
 		root, f string
 		want    bool
 	}{
-		{".", "README.md", true},
+		{".", readmeFile, true},
 		{".", "init/init.yaml", true},
 		{".", "../escape", false},
 		{".", ".", false},
@@ -285,7 +285,7 @@ func TestCheckoutMainKeepsUntracked(t *testing.T) {
 	if err := os.WriteFile(notes, []byte("keep me"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	readme, err := s.ReadFile("README.md")
+	readme, err := s.ReadFile(readmeFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestCheckoutMainKeepsUntracked(t *testing.T) {
 	if _, err := w.Add(InitFile); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("half done"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, readmeFile), []byte("half done"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CheckoutMain(); err != nil {
@@ -315,7 +315,7 @@ func TestCheckoutMainKeepsUntracked(t *testing.T) {
 	if b, err := os.ReadFile(notes); err != nil || string(b) != "keep me" {
 		t.Errorf("untracked file: %q, %v", b, err)
 	}
-	if b, err := s.ReadFile("README.md"); err != nil || string(b) != string(readme) {
+	if b, err := s.ReadFile(readmeFile); err != nil || string(b) != string(readme) {
 		t.Errorf("README.md not restored: %q, %v", b, err)
 	}
 	if _, err := s.ReadFile(InitFile); !os.IsNotExist(err) {

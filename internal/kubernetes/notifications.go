@@ -26,7 +26,7 @@ const (
 // NotificationsSecret is the Secret, in Argo CD's namespace, Argo CD
 // Notifications reads the $references in its services' settings from.
 // pivot creates it, and it isn't committed.
-const NotificationsSecret = "argocd-notifications-secret"
+const NotificationsSecret = "argocd-notifications-secret" // #nosec G101 -- a Secret name, not a credential
 
 // webhookName names the webhook service, which Argo CD Notifications needs:
 // a subscription's recipient for it is just its name.

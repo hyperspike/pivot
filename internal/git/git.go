@@ -96,17 +96,20 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 }
 
 // Add a README.md file to the repository
+// readmeFile is the README pivot writes at the repo's root.
+const readmeFile = "README.md"
+
 func (s *Spool) readme(v Versions) error {
 	w, err := s.Repo.Worktree()
 	if err != nil {
 		return err
 	}
-	f := filepath.Join(s.Path, "README.md")
+	f := filepath.Join(s.Path, readmeFile)
 	if err = os.WriteFile(f, []byte("# Pivot GitOps\n\nBootstrapped by pivot with:\n\n"+v.Markdown()), 0600); err != nil {
 		s.log.Errorw("failed to write README.md", "error", err)
 		return err
 	}
-	if _, err = w.Add("README.md"); err != nil {
+	if _, err = w.Add(readmeFile); err != nil {
 		s.log.Errorw("failed to add README.md", "error", err)
 		return err
 	}
