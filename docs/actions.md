@@ -40,6 +40,19 @@ kubectl describe pod -n pivot runner-0
 
 The runner pod needs unconfined seccomp and AppArmor profiles, and an unmasked `/proc`, inside its user namespace. pivot doesn't label its namespace with a Pod Security level, so that's allowed. With [`--gatekeeper`](guardrails.md), expect the runner on the audit's lists, since its policies only warn.
 
+## The registry's Ingress
+
+ingress-nginx refuses a request body over 1 MB by default, and most image layers are bigger, so `pivot run` lifts the limit on the forge's Ingress with `nginx.ingress.kubernetes.io/proxy-body-size: "0"`. The forge limits packages' sizes itself. An `infra` repo bootstrapped before this needs the same annotation on the `Forge` in `<forge>/<forge>.yaml`, through a pull request:
+
+```yaml
+spec:
+  ingress:
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: "0"
+```
+
+Without it, `docker push` fails on the first large layer with `unexpected status from PUT request ... 413`. Other ingress controllers ignore the annotation and have limits of their own.
+
 ## The nodes
 
 A job can push an image to the forge's registry as `<--remote>/infra/<image>`, which names it the way a cluster pulls it. But the kubelets pull images, not pods, so each node needs to:
@@ -73,7 +86,7 @@ It does what `pivot app add` does ([Day 2](day-2.md#adding-an-app)), and on the 
 
 The source goes to `hello/` in the current directory (`--source-dir` to put it elsewhere), as a git repo with the remote `local`. It has an nginx page, its `Dockerfile`, and a workflow, `.forgejo/workflows/build.yaml` (`.gitea/workflows` on Gitea), that builds the image on every push to `main`. The workflow pushes it tagged `main` and with the commit's ID.
 
-On the cluster, besides the `apps` AppProject's credentials, it makes the app's namespace and gives it the `registry` Secret. That Secret lets the kubelet pull the image as `argocd-reader`, which can read the org's packages and code but not change them. It isn't in git, since it holds the reader's password.
+On the cluster, besides the `apps` AppProject's credentials, it makes the app's namespace and gives it the `registry` Secret. That Secret lets the kubelet pull the image as `argocd`, the read-only user Argo CD pulls `infra` as, which can read the org's packages and code but not change them. It isn't in git, since it holds the reader's password.
 
 A job's automatic token can't push to the forge's registry, so the workflow pushes as the bot. The bot is a restricted user, so it sees only the `packagers` team, and its token can only write packages. Like any Actions secret, though, the token is there for every workflow in `infra/hello`. Anyone who can push a workflow to that repo can push images to the org's registry, including over the image the app runs.
 

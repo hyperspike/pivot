@@ -41,7 +41,7 @@ spec:
     permission: read
     includeAllRepos: true
     members:
-    - argocd-reader
+    - argocd
 `
 	if runner {
 		s += "---\napiVersion: hyperspike.io/v1\nkind: Runner\nmetadata:\n  name: runner\nspec:\n  org:\n    name: infra\n"

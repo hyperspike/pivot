@@ -70,3 +70,8 @@ func CheckUserNamespaces(version string) error {
 	}
 	return nil
 }
+
+// IngressBodySizeAnnotation is ingress-nginx's limit on the size of a
+// request's body, which pivot lifts on the forge's Ingress: "0" is no
+// limit. Other ingress controllers ignore it.
+const IngressBodySizeAnnotation = "nginx.ingress.kubernetes.io/proxy-body-size"

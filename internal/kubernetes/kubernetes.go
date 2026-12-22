@@ -903,6 +903,13 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 				"trustCertIssuer": true,
 				"ingress": map[string]interface{}{
 					"host": domain,
+					// ingress-nginx refuses a request body over
+					// 1 MB by default, which an image layer pushed
+					// to the registry, or a large git push, is.
+					// The forge limits packages' sizes itself.
+					"annotations": map[string]interface{}{
+						IngressBodySizeAnnotation: "0",
+					},
 					// The Ingress's own certificate, from the pivot CA,
 					// or with ACME (UseACME) from ACMEIssuer.
 					// forge-operator issues none without this, and the

@@ -52,3 +52,16 @@ func TestCheckUserNamespaces(t *testing.T) {
 		}
 	}
 }
+
+// The forge's Ingress takes request bodies of any size, so an image's
+// layers can be pushed to the registry at --remote.
+func TestForgeIngressBodySize(t *testing.T) {
+	k := dryK8s(t)
+	if err := k.CreateGitea(Forgejo, "pivot", "p", "r", "git.local.net", false); err != nil {
+		t.Fatal(err)
+	}
+	v, _, _ := unstructured.NestedString(k.list[GITEA][0].Object, SPEC, "ingress", "annotations", IngressBodySizeAnnotation)
+	if v != "0" {
+		t.Errorf("spec.ingress.annotations[%s] = %q, want \"0\"", IngressBodySizeAnnotation, v)
+	}
+}

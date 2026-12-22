@@ -58,7 +58,7 @@ infra/<name>, whose workflow builds an image on the forge's Actions runners and
 pushes it to the infra org's registry as a bot, <name>-ci, that may push
 packages and do nothing else. The app's directory gets a Deployment of the
 image and a Service. On the cluster, it gives the namespace a Secret to pull
-the image with, as the read-only argocd-reader. The source is written to
+the image with, as the read-only argocd user. The source is written to
 --source-dir, ready to push once the pull request is merged. See
 docs/actions.md.
 
