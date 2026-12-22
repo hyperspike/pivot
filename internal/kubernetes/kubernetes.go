@@ -97,6 +97,10 @@ var (
 type K8s struct {
 	// Kubernetes client
 	client dynamic.Interface
+	// config is the client's; nil in a dry run.
+	config *rest.Config
+	// exec runs a command in a pod's container; see execInPod.
+	exec execFunc
 	// mapper maps kinds to API resources from discovery. It is nil in a
 	// dry run.
 	mapper *restMapper
@@ -167,6 +171,8 @@ func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace 
 		return nil, errors.Wrap(err, "")
 	}
 	k.client = client
+	k.config = config
+	k.exec = k.execInPod
 	if k.mapper, err = newRESTMapper(config); err != nil {
 		k.log.Errorw("failed to create discovery client", "error", err)
 		return nil, err

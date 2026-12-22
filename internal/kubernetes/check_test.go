@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -23,12 +24,45 @@ func checkK8s(t *testing.T, objs ...runtime.Object) (*K8s, *dynamicfake.FakeDyna
 		ingressClassesGVR: "IngressClassList",
 		applicationsGVR:   "ApplicationList",
 		forgesGVR:         "ForgeList",
+		podsGVR:           "PodList",
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, objs...)
 	k := dryK8s(t)
 	k.dryRun = false
 	k.client = client
+	k.exec = keyringHas(testPivotKeyID, testForgeKeyID)
 	return k, client
+}
+
+// The keys healthy's argocd-gpg-keys-cm trusts.
+const (
+	testPivotKeyID = "120794A6C80F7712"
+	testForgeKeyID = "84BA32F0C14213CD"
+)
+
+// keyringHas is an exec that answers gpg --list-keys --with-colons with
+// keys, as primary keys, each with a subkey.
+func keyringHas(keys ...string) execFunc {
+	return func(_, _, container string, command []string) (string, error) {
+		if container != repoServerContainer || command[0] != "gpg" {
+			return "", fmt.Errorf("unexpected exec %s %v", container, command)
+		}
+		var out strings.Builder
+		for i, id := range keys {
+			fmt.Fprintf(&out, "pub:u:3072:1:%s:1797968804:::u:::scESC::::::23::0:\n", id)
+			fmt.Fprintf(&out, "fpr:::::::::0000000000000000000000%s:\n", id)
+			fmt.Fprintf(&out, "uid:u::::1797968804::%d::key %d::::::::::0:\n", i, i)
+			fmt.Fprintf(&out, "sub:u:3072:1:%016X:1797968804::::::e::::::23:\n", i+1)
+		}
+		return out.String(), nil
+	}
+}
+
+// repoServerPod is a repo server pod in phase.
+func repoServerPod(name, phase string) *unstructured.Unstructured {
+	pod := obj("v1", "Pod", ARGOCD, name, map[string]interface{}{STATUS: map[string]interface{}{"phase": phase}})
+	pod.SetLabels(map[string]string{"app.kubernetes.io/name": "argocd-repo-server"})
+	return pod
 }
 
 func obj(apiVersion, kind, namespace, name string, fields map[string]interface{}) *unstructured.Unstructured {
@@ -162,6 +196,10 @@ func healthy() []runtime.Object {
 		obj("argoproj.io/v1alpha1", "ApplicationSet", ARGOCD, INIT, nil),
 		obj("argoproj.io/v1alpha1", "ApplicationSet", ARGOCD, ChartsAppSet, nil),
 		app(INIT), app(GITEA), app("argocd"),
+		obj("v1", "ConfigMap", ARGOCD, argoGPGKeysCM, map[string]interface{}{"data": map[string]interface{}{
+			testPivotKeyID: "pivot's", testForgeKeyID: "the forge's",
+		}}),
+		repoServerPod("argocd-repo-server-0", "Running"),
 		// Not pivot's, so not checked.
 		obj("argoproj.io/v1alpha1", "Application", ARGOCD, "other", map[string]interface{}{
 			SPEC: map[string]interface{}{"project": "default"},
