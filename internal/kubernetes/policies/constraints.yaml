@@ -1,0 +1,96 @@
+# pivot's baseline constraints, one for each template in this directory.
+#
+# Each only warns: a Pod that breaks it is admitted, with a warning to
+# whoever created it, and Gatekeeper's audit lists it in the constraint's
+# status.violations. Set enforcementAction to deny to refuse such Pods.
+#
+# Each matches only Pods, a namespaced kind. Gatekeeper's generated
+# ValidatingAdmissionPolicies ignore spec.match.scope
+# (open-policy-agent/gatekeeper#4960), so a constraint that should only
+# see namespaced objects must not list a cluster-scoped kind.
+#
+# Kubernetes' own namespaces are left out. Gatekeeper's is exempt anyway.
+#
+# Gatekeeper makes each constraint's kind from its template, so Argo CD
+# applies the constraints after the templates (sync-wave 1), and doesn't
+# dry-run them while their kind doesn't exist yet.
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sPSPPrivilegedContainer
+metadata:
+  name: pivot-privileged-container
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: warn
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system", "kube-public", "kube-node-lease"]
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sPSPAllowPrivilegeEscalationContainer
+metadata:
+  name: pivot-privilege-escalation
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: warn
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system", "kube-public", "kube-node-lease"]
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sPSPHostNamespace
+metadata:
+  name: pivot-host-namespace
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: warn
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system", "kube-public", "kube-node-lease"]
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sPSPHostNetworkingPorts
+metadata:
+  name: pivot-host-network
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: warn
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system", "kube-public", "kube-node-lease"]
+  parameters:
+    hostNetwork: false
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: PivotContainerLimits
+metadata:
+  name: pivot-memory-limits
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: warn
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system", "kube-public", "kube-node-lease"]
+  # Not cpu: a CPU limit throttles a container even when the node is idle,
+  # and requests already share CPU fairly. Add it here if you want it.
+  parameters:
+    limits: ["memory"]

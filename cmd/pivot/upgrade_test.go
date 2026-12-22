@@ -468,6 +468,26 @@ func TestDrifted(t *testing.T) {
 	if drifted(argo, generated) {
 		t.Error("Argo CD's values with every setting pivot generates drifted")
 	}
+	// Each --notify service's notifications, whose service is named for
+	// it.
+	for _, n := range []*kubernetes.Notify{
+		{Service: kubernetes.NotifyWebhook, Credentials: map[string]string{"WEBHOOK_URL": "https://h"}},
+		{Service: kubernetes.NotifySlack, To: testChannel, Credentials: map[string]string{"SLACK_TOKEN": "t"}},
+		{Service: kubernetes.NotifyEmail, To: "ops@example.com", Credentials: map[string]string{
+			"EMAIL_HOST": "smtp.example.com", "EMAIL_PORT": "25", "EMAIL_FROM": "a@example.com"}},
+	} {
+		v, err := kubernetes.ArgoSettings{ArgoHost: "argocd.example.com", Notify: n}.Values()
+		if err != nil {
+			t.Fatal(err)
+		}
+		notified, err := argo.ValuesWith(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if drifted(argo, notified) {
+			t.Errorf("Argo CD's values with --notify %s drifted", n.Service)
+		}
+	}
 	full["configs"].(map[string]interface{})["params"] = map[string]interface{}{"server.insecure": true}
 	nested, err := argo.ValuesWith(full)
 	if err != nil {

@@ -76,6 +76,9 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 			if dns, _ := cmd.Flags().GetBool("external-dns"); dns && versions.ExternalDNS == "" {
 				versions.ExternalDNS = git.DefaultVersions.ExternalDNS
 			}
+			if gk, _ := cmd.Flags().GetBool("gatekeeper"); gk && versions.Gatekeeper == "" {
+				versions.Gatekeeper = git.DefaultVersions.Gatekeeper
+			}
 			if s, _ := cmd.Flags().GetString("secrets"); s == kubernetes.SecretsOpenBao && versions.VaultOperator == "" {
 				versions.VaultOperator = git.DefaultVersions.VaultOperator
 				versions.ExternalSecrets = git.DefaultVersions.ExternalSecrets
@@ -411,6 +414,8 @@ func init() {
 		"--crucible passed to pivot run: check crucible's and argocd-agent's charts too [env PIVOT_CRUCIBLE]")
 	checkCmd.Flags().Bool("external-dns", false,
 		"--external-dns passed to pivot run: check external-dns's chart too [env PIVOT_EXTERNAL_DNS]")
+	checkCmd.Flags().Bool("gatekeeper", false,
+		"--gatekeeper passed to pivot run: check Gatekeeper's chart too [env PIVOT_GATEKEEPER]")
 	checkCmd.Flags().String("secrets", "",
 		"--secrets passed to pivot run: check vault-operator's and External Secrets Operator's charts too "+
 			"[env PIVOT_SECRETS]")

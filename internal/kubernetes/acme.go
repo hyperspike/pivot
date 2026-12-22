@@ -177,6 +177,27 @@ func (p DNSProvider) NeedsCredentials() bool {
 // one p reads, and every key p needs must be there.
 func ParseDNSCredentials(p DNSProvider, raw []byte) (map[string]string, error) {
 	required, optional := p.credentialKeys()
+	creds, err := parseKeyValues(string(p), raw, required, optional)
+	if err != nil {
+		return nil, err
+	}
+	if p == Route53 {
+		_, id := creds[awsAccessKeyID]
+		_, secret := creds[awsSecretAccessKey]
+		if id != secret {
+			return nil, fmt.Errorf("%s needs both %s and %s, or neither to use an IAM role",
+				p, awsAccessKeyID, awsSecretAccessKey)
+		}
+	}
+	return creds, nil
+}
+
+// parseKeyValues reads raw, a file of KEY=value lines, for what, which
+// reads the keys required and optional; blank lines and lines starting
+// with # are skipped. Each key must be one of those, and set once, to a
+// value that isn't empty, and every required key must be there. A line's
+// text is never in an error: it may be a secret.
+func parseKeyValues(what string, raw []byte, required, optional []string) (map[string]string, error) {
 	allowed := map[string]bool{}
 	for _, k := range append(append([]string{}, required...), optional...) {
 		allowed[k] = true
@@ -191,12 +212,11 @@ func ParseDNSCredentials(p DNSProvider, raw []byte) (map[string]string, error) {
 		key, value, ok := strings.Cut(line, "=")
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
 		if !ok || key == "" {
-			// Not the line itself: it may be a credential.
 			return nil, fmt.Errorf("line %d isn't KEY=value", n)
 		}
 		if !allowed[key] {
 			return nil, fmt.Errorf("line %d: %s doesn't use %s; it reads %s",
-				n, p, key, strings.Join(sortedKeys(allowed), ", "))
+				n, what, key, strings.Join(sortedKeys(allowed), ", "))
 		}
 		if value == "" {
 			return nil, fmt.Errorf("line %d: %s is empty", n, key)
@@ -207,19 +227,11 @@ func ParseDNSCredentials(p DNSProvider, raw []byte) (map[string]string, error) {
 		creds[key] = value
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, errors.Wrap(err, "reading DNS credentials")
+		return nil, errors.Wrap(err, "reading credentials")
 	}
 	for _, k := range required {
 		if _, ok := creds[k]; !ok {
-			return nil, fmt.Errorf("%s needs %s", p, k)
-		}
-	}
-	if p == Route53 {
-		_, id := creds[awsAccessKeyID]
-		_, secret := creds[awsSecretAccessKey]
-		if id != secret {
-			return nil, fmt.Errorf("%s needs both %s and %s, or neither to use an IAM role",
-				p, awsAccessKeyID, awsSecretAccessKey)
+			return nil, fmt.Errorf("%s needs %s", what, k)
 		}
 	}
 	return creds, nil

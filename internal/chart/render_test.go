@@ -165,7 +165,7 @@ func TestRenderErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := tc.release
-			if r == (Release{}) {
+			if r.Name == "" && r.Namespace == "" {
 				r = demoRelease
 			}
 			cluster := tc.cluster
@@ -304,6 +304,10 @@ func TestRenderUpstream(t *testing.T) {
 			case VaultOperator, ExternalSecrets:
 				// Nor do they.
 				checkOwnNamespace(t, name, m)
+			case Gatekeeper:
+				// Its gatekeeper.yaml is generated from the chart with
+				// other values, so it's checked against pivot's.
+				checkGatekeeper(t, m)
 			default:
 				compareToRelease(t, r, m, download(t, releaseManifests[name]))
 			}
@@ -342,6 +346,50 @@ func checkOwnNamespace(t *testing.T, name string, m *Manifests) {
 		if o.GetKind() == "PodDisruptionBudget" {
 			t.Errorf("PodDisruptionBudget %s would block drains of its only replica", o.GetName())
 		}
+	}
+}
+
+// checkGatekeeper checks Gatekeeper's chart runs only the release pivot
+// pins, with none of the hook Jobs pivot's values turn off, no mutation
+// webhook, and a PodDisruptionBudget that doesn't block drains.
+func checkGatekeeper(t *testing.T, m *Manifests) {
+	t.Helper()
+	img := "openpolicyagent/gatekeeper:" + git.DefaultVersions.Gatekeeper
+	if got, want := images(m.Objects), []string{img}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the chart runs %v, want %v", got, want)
+	}
+	if hooks := len(m.PreInstall) + len(m.PostInstall) + len(m.UpgradeOnly); hooks != 0 {
+		t.Errorf("the chart has %d hooks, which Argo CD would run on every sync", hooks)
+	}
+	ns := Releases[Gatekeeper].Namespace
+	webhooks := 0
+	for _, o := range m.Objects {
+		if n := o.GetNamespace(); n != "" && n != ns {
+			t.Errorf("%s %s is in namespace %s", o.GetKind(), o.GetName(), n)
+		}
+		switch o.GetKind() {
+		case "MutatingWebhookConfiguration":
+			t.Errorf("mutation is on: %s", o.GetName())
+		case "ValidatingWebhookConfiguration":
+			webhooks++
+		case "PodDisruptionBudget":
+			if v, _, _ := unstructured.NestedFieldNoCopy(o.Object, "spec", "minAvailable"); v != int64(0) {
+				t.Errorf("PodDisruptionBudget %s has minAvailable %v, which would block drains of its only replica", o.GetName(), v)
+			}
+		case "Deployment":
+			containers, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
+			for _, c := range containers {
+				args, _, _ := unstructured.NestedStringSlice(c.(map[string]interface{}), "args")
+				for _, a := range args {
+					if a == "--enable-external-data=true" {
+						t.Errorf("%s runs with external data", o.GetName())
+					}
+				}
+			}
+		}
+	}
+	if webhooks != 1 {
+		t.Errorf("%d validating webhook configurations, want 1", webhooks)
 	}
 }
 

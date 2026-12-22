@@ -423,7 +423,9 @@ func TestUnsignedIsDistinguishable(t *testing.T) {
 
 // cosignOnly are the charts pivot checks only against their pinned
 // digest, having no key to check a .prov with.
-var cosignOnly = map[string]bool{ArgoCDAgent: true, ExternalDNS: true, VaultOperator: true, ExternalSecrets: true}
+// Gatekeeper's is checked against its git tag instead.
+var cosignOnly = map[string]bool{ArgoCDAgent: true, ExternalDNS: true, VaultOperator: true, ExternalSecrets: true,
+	Gatekeeper: true}
 
 // Every component has a source and a pin, and the pins are for the
 // releases pivot installs by default.
@@ -440,6 +442,7 @@ func TestDefaultPins(t *testing.T) {
 		ExternalDNS:       v.ExternalDNS,
 		VaultOperator:     v.VaultOperator,
 		ExternalSecrets:   v.ExternalSecrets,
+		Gatekeeper:        v.Gatekeeper,
 	}
 	sources, err := Sources()
 	if err != nil {

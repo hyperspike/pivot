@@ -140,7 +140,8 @@ func (k *K8s) applyAndWait(namespace string, objs []*unstructured.Unstructured) 
 func (k *K8s) apply(namespace string, obj *unstructured.Unstructured) (*applied, error) {
 	if k.dryRun {
 		// No discovery to ask, so the kind decides.
-		if obj.GetNamespace() == "" && !clusterScoped[obj.GroupVersionKind().GroupKind()] {
+		gk := obj.GroupVersionKind().GroupKind()
+		if obj.GetNamespace() == "" && !clusterScoped[gk] && !gatekeeperClusterScoped(gk) {
 			obj.SetNamespace(namespace)
 		}
 		k.record(obj)

@@ -1,0 +1,40 @@
+# Values for the OPA Gatekeeper chart, installed with pivot run --gatekeeper.
+# The policies pivot starts it with are in the gatekeeper-policies
+# directory, not here.
+
+# One controller. Gatekeeper's webhook fails open (failurePolicy Ignore),
+# and the policies pivot commits are CEL ones, which the API server checks
+# itself through the ValidatingAdmissionPolicies Gatekeeper generates, so a
+# controller that's down stops no one. More replicas cost 512Mi each.
+replicas: 1
+
+# The chart always makes a PodDisruptionBudget for the controller. Its
+# default, minAvailable: 1, would block draining the node the one replica
+# is on.
+pdb:
+  controllerManager:
+    minAvailable: 0
+
+# pivot's policies only validate. Turning mutation off leaves out its
+# webhook, which would otherwise see every create and update.
+disableMutation: true
+
+# No policy pivot commits reads external data, which lets a Rego policy
+# call out to a provider.
+enableExternalData: false
+
+# Hook Jobs, which Argo CD would run again on every sync, and which pull
+# images pivot doesn't otherwise run:
+# - upgradeCRDs applies the CRDs. Argo CD applies them from the chart's
+#   crds/, as pivot run does.
+# - postInstall.labelNamespace labels gatekeeper-system so its webhook
+#   leaves it alone. pivot commits the Namespace with those labels.
+# - postInstall.probeWebhook waits for the webhook to answer. pivot run
+#   waits for the controller to be ready.
+upgradeCRDs:
+  enabled: false
+postInstall:
+  labelNamespace:
+    enabled: false
+  probeWebhook:
+    enabled: false

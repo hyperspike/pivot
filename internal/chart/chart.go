@@ -51,8 +51,15 @@ type Source struct {
 	// Chart is the chart's name, as in its Chart.yaml.
 	Chart string
 	// Repository is the OCI repository the chart is pushed to, without a
-	// scheme or tag, e.g. "ghcr.io/argoproj/argo-helm/argo-cd".
+	// scheme or tag, e.g. "ghcr.io/argoproj/argo-helm/argo-cd". For a
+	// chart in a classic Helm repository, it's the archive's URL, with
+	// VersionPlaceholder where the version goes, and Archive is set.
 	Repository string
+	// Archive is whether Repository is the URL of the chart's archive in a
+	// classic Helm repository, served over HTTPS, and not an OCI
+	// repository. Such a chart has no OCI manifest, and is checked only
+	// against its pinned digest.
+	Archive bool
 	// Signers are the keys a chart's .prov may be signed with. When there
 	// are any, a chart without a valid signature by one of them is refused.
 	Signers openpgp.EntityList
@@ -117,6 +124,9 @@ func upstream(src Source) (*remote.Repository, error) {
 // it: against want, if it isn't empty, and against src.Signers, if there
 // are any. One of the two is required.
 func Pull(ctx context.Context, src Source, version string, want digest.Digest) (*Chart, error) {
+	if src.Archive {
+		return pullArchive(ctx, http.DefaultClient, src, version, want)
+	}
 	repo, err := upstream(src)
 	if err != nil {
 		return nil, err
@@ -126,6 +136,13 @@ func Pull(ctx context.Context, src Source, version string, want digest.Digest) (
 
 // PullPinned pulls the chart p pins and checks it against p.
 func PullPinned(ctx context.Context, src Source, p Pin) (*Chart, error) {
+	if src.Archive {
+		c, err := pullArchive(ctx, http.DefaultClient, src, p.Version, p.Digest)
+		if err != nil {
+			return nil, err
+		}
+		return checkAppVersion(c, p)
+	}
 	repo, err := upstream(src)
 	if err != nil {
 		return nil, err
@@ -138,6 +155,11 @@ func pullPinned(ctx context.Context, target oras.ReadOnlyTarget, src Source, p P
 	if err != nil {
 		return nil, err
 	}
+	return checkAppVersion(c, p)
+}
+
+// checkAppVersion returns c if its appVersion is the one p pins.
+func checkAppVersion(c *Chart, p Pin) (*Chart, error) {
 	if p.AppVersion != "" && c.AppVersion != p.AppVersion {
 		return nil, fmt.Errorf("chart %s %s: appVersion is %q, pinned %q", c.Name, c.Version, c.AppVersion, p.AppVersion)
 	}

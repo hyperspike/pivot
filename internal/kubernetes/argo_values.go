@@ -36,6 +36,9 @@ type ArgoSettings struct {
 	// and ArgoHost chain to: the ACME server's (ACME.Roots). They're nil
 	// when those certificates are from the pivot CA.
 	PublicRoots []byte
+	// Notify, if set, is where Argo CD Notifications sends word of failed
+	// syncs and degraded Applications.
+	Notify *Notify
 }
 
 // ingressTLS sets the tls of argocd-server's Ingress: argocd-server-tls,
@@ -95,6 +98,10 @@ func joinPEM(bundles ...[]byte) []byte {
 //     in-cluster host with both: Argo CD checks the registry's token
 //     endpoint, at GiteaHost, with the in-cluster host's CAs.
 //   - argocd-gpg-keys-cm, holding Keys
+//   - with Notify, the notifications controller's service, triggers,
+//     templates and subscription (Notify.NotificationSettings). Its
+//     credentials are references to NotificationsSecret, which pivot
+//     makes, so the chart doesn't.
 //   - on a hub with Agents, argocd-server's --application-namespaces, so it
 //     shows the Applications of every agent. It's a flag and not the
 //     application.namespaces setting, which the application controller reads
@@ -155,6 +162,13 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 		"global":  map[string]interface{}{"domain": s.ArgoHost},
 		"configs": configs,
 		SERVER:    server,
+	}
+	if s.Notify != nil {
+		n, err := s.Notify.NotificationSettings()
+		if err != nil {
+			return nil, err
+		}
+		values["notifications"] = n
 	}
 	return values, nil
 }

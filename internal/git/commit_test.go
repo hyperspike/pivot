@@ -28,7 +28,7 @@ func commitRepo(t *testing.T) *Spool {
 		t.Fatal(err)
 	}
 	if err := s.Commit("first", map[string][]byte{
-		"README.md": []byte("hi\n"), "gone.yaml": []byte("x: 1\n"), ".gitignore": []byte("*.swp\n"),
+		readmeFile: []byte("hi\n"), "gone.yaml": []byte("x: 1\n"), ".gitignore": []byte("*.swp\n"),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestCommitAll(t *testing.T) {
 	if _, err := s.CommitAll("nothing", nil); !errors.Is(err, ErrNothingToCommit) {
 		t.Fatalf("clean worktree: %v, want ErrNothingToCommit", err)
 	}
-	write(t, s, "README.md", "hello\n")
+	write(t, s, readmeFile, "hello\n")
 	write(t, s, "shop/deploy.yaml", "kind: Deployment\n")
 	write(t, s, "README.md.swp", "ignored")
 	if err := os.Remove(filepath.Join(s.Path, "gone.yaml")); err != nil {

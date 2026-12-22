@@ -31,6 +31,9 @@ type Release struct {
 	Name string
 	// Namespace is the namespace the chart is installed in.
 	Namespace string
+	// NamespaceLabels are labels the namespace needs, which pivot sets on
+	// the Namespace it commits in the component's directory.
+	NamespaceLabels map[string]string
 }
 
 // Releases are the components' releases, by the name pivot calls the
@@ -52,6 +55,15 @@ var Releases = map[string]Release{
 	// Application and namespace are named for what it runs.
 	VaultOperator:   {Name: "openbao", Namespace: "openbao"},
 	ExternalSecrets: {Name: ExternalSecrets, Namespace: ExternalSecrets},
+	// Gatekeeper's own namespace has to be exempt from its webhook, which
+	// --exempt-namespace allows only for the namespace it's installed in.
+	Gatekeeper: {Name: Gatekeeper, Namespace: "gatekeeper-system", NamespaceLabels: map[string]string{
+		"admission.gatekeeper.sh/ignore": "no-self-managing",
+		// What the chart's post-install hook would label it with.
+		"pod-security.kubernetes.io/enforce": "restricted",
+		"pod-security.kubernetes.io/warn":    "restricted",
+		"pod-security.kubernetes.io/audit":   "restricted",
+	}},
 }
 
 //go:embed values/*.yaml
