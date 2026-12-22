@@ -17,13 +17,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
-	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"sigs.k8s.io/yaml"
 
 	"hyperspike.io/pivot/internal/chart"
 	"hyperspike.io/pivot/internal/git"
 	"hyperspike.io/pivot/internal/kubernetes"
-	"hyperspike.io/pivot/internal/proxy"
 )
 
 var upgradeCmd = &cobra.Command{
@@ -393,7 +391,7 @@ func readyToBranch(repo *git.Spool, dir, branch string, dryRun bool) error {
 	case errors.Is(err, git.ErrNotOnMain):
 		return fmt.Errorf("%w; check out main first, then pull it from the forge", err)
 	case errors.Is(err, git.ErrBehind):
-		return fmt.Errorf("%w; pull it first, with pivot proxy running: git -C %s pull local main", err, dir)
+		return fmt.Errorf("%w; pull it first: pivot pull --dir %s", err, dir)
 	case err != nil:
 		return err
 	}
@@ -604,56 +602,15 @@ func pushUpgrades(ctx context.Context, log *zap.SugaredLogger, k8s *kubernetes.K
 	if err != nil {
 		return err
 	}
-	ca, err := k8s.CA()
+	conn, stop, err := forwardForge(ctx, log, k8s, o.kubeContext)
 	if err != nil {
-		return fmt.Errorf("reading the pivot CA: %w", err)
+		return fmt.Errorf("pushing the charts: %w", err)
 	}
-	client, err := caClient(ca)
-	if err != nil {
-		return err
-	}
-	if _, err := k8s.FindForge(); err != nil {
-		return fmt.Errorf("finding the forge to push the charts to: %w", err)
-	}
-	// ForwardPorts waits minutes for a pod that isn't Running; this
-	// bounds that wait, and only that: the forward stops with the stop
-	// channel.
-	readyCtx, cancel := context.WithTimeout(ctx, forwardReadyTimeout)
-	defer cancel()
-	forwarder, err := proxy.NewForwarder(readyCtx, log, o.kubeContext)
-	if err != nil {
-		return err
-	}
-	// Not client-go's "Forwarding from" and "Handling connection" lines,
-	// which would land in the report.
-	forwarder.IOStreams = &genericiooptions.IOStreams{Out: io.Discard, ErrOut: os.Stderr}
-	forwardErr := make(chan error, 1)
-	// Local port 0, which the forward picks itself, not 3000, which pivot
-	// proxy may be holding.
-	go func() { forwardErr <- forwarder.ForwardPorts(k8s.ForgePod(), k8s.Namespace(), ":3000") }()
-	defer close(forwarder.StopChannel)
-	select {
-	case err := <-forwardErr:
-		if err == nil {
-			err = errors.New("it ended before it was ready")
-		}
-		return fmt.Errorf("forwarding a port to Gitea: %w", err)
-	case <-forwarder.ReadyChannel:
-	case <-readyCtx.Done():
-		return fmt.Errorf("forwarding a port to Gitea: %w", readyCtx.Err())
-	}
-	port, err := forwarder.LocalPort()
-	if err != nil {
-		return fmt.Errorf("forwarding a port to Gitea: %w", err)
-	}
-	host := fmt.Sprintf("localhost:%d", port)
-	if err := waitHealthy(client, "https://"+host+"/api/healthz"); err != nil {
-		return fmt.Errorf("gitea isn't healthy: %w", err)
-	}
+	defer stop()
 	forge := chart.Forge{
-		Host:     host,
+		Host:     conn.host,
 		Owner:    kubernetes.ChartsOwner,
-		Client:   client,
+		Client:   conn.client,
 		Username: o.user,
 		Password: pass,
 	}
