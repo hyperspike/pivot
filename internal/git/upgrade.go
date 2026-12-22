@@ -537,7 +537,7 @@ func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
 		if err != nil {
 			return added, err
 		}
-		if err := kinds.PipeE(kyaml.Append(el.YNode())); err != nil {
+		if err := appendBlock(kinds, el); err != nil {
 			return added, err
 		}
 		added.Kinds = append(added.Kinds, gk)
@@ -573,12 +573,20 @@ func allow(rn *kyaml.RNode, want Allowed) (Allowed, error) {
 		if err != nil {
 			return added, err
 		}
-		if err := dests.PipeE(kyaml.Append(el.YNode())); err != nil {
+		if err := appendBlock(dests, el); err != nil {
 			return added, err
 		}
 		added.Namespaces = append(added.Namespaces, ns)
 	}
 	return added, nil
+}
+
+// appendBlock appends el to the sequence list, in block style: a list
+// that was empty is parsed as "[]", in flow style, which would put what's
+// appended on one line.
+func appendBlock(list, el *kyaml.RNode) error {
+	list.YNode().Style = 0
+	return list.PipeE(kyaml.Append(el.YNode()))
 }
 
 // globMatch reports whether s matches the AppProject glob pattern; a

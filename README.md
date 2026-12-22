@@ -247,6 +247,8 @@ After installing a newer pivot, `pivot upgrade` moves an existing `infra` repo t
 
 ## Uninstalling
 
+`pivot app add <name>` scaffolds an app in `infra`: a directory with a Namespace and a kustomization, and an Application for it in the `apps` AppProject, which is narrower than the platform's. With `--secrets`, it also adds a SecretStore for the app's secrets in OpenBao. It commits to a branch, which you merge through a pull request. See [Adding an app](docs/day-2.md#adding-an-app).
+
 `pivot uninstall` removes what `pivot run` installed, in an order that lets each operator finalize its objects first. It prints what it will delete and asks you to type the context's name; `pivot uninstall --dry-run` only prints it. It stops if Argo CD manages apps that aren't pivot's, and keeps `infra/` unless you pass `--remove-repo`. See [Teardown](docs/teardown.md).
 
 ## Installation

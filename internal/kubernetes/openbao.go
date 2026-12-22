@@ -80,9 +80,12 @@ const (
 	dnsNamesKey = "dnsNames"
 	// secretKeyKey is a secret reference's key.
 	secretKeyKey = "key"
-	sizeKey      = "size"
-	algorithmKey = "algorithm"
-	ecdsa        = "ECDSA"
+	// kubernetesAuth is OpenBao's Kubernetes auth method: its type, its
+	// mount, and its key in cert-manager's and ESO's auth.
+	kubernetesAuth = "kubernetes"
+	sizeKey        = "size"
+	algorithmKey   = "algorithm"
+	ecdsa          = "ECDSA"
 )
 
 // issuerAudience is the audience of the tokens cert-manager signs in to
@@ -167,7 +170,7 @@ func vaultResource() *unstructured.Unstructured {
 				NAME: "openbao-raft", "mountPath": "/openbao/file",
 			}},
 			"unsealConfig": map[string]interface{}{
-				"kubernetes": map[string]interface{}{"secretNamespace": OpenBaoNamespace},
+				kubernetesAuth: map[string]interface{}{"secretNamespace": OpenBaoNamespace},
 			},
 			"config": map[string]interface{}{
 				"disable_mlock": true,
@@ -214,7 +217,7 @@ func openBaoConfig() map[string]interface{} {
 			}, "\n")},
 		},
 		"auth": []interface{}{map[string]interface{}{
-			TYPE: "kubernetes",
+			TYPE: kubernetesAuth,
 			"roles": []interface{}{
 				map[string]interface{}{
 					NAME:                               certManagerRole,
@@ -304,7 +307,7 @@ func openBaoCAObjects() []*unstructured.Unstructured {
 				"caBundleSecretRef": map[string]interface{}{
 					NAME: openBaoTLS, secretKeyKey: "ca.crt",
 				},
-				"auth": map[string]interface{}{"kubernetes": map[string]interface{}{
+				"auth": map[string]interface{}{kubernetesAuth: map[string]interface{}{
 					"role":      certManagerRole,
 					"mountPath": "/v1/auth/kubernetes",
 					"serviceAccountRef": map[string]interface{}{
@@ -419,4 +422,38 @@ func (k *K8s) applyEach(namespace string, objs []*unstructured.Unstructured) err
 		}
 	}
 	return nil
+}
+
+// SecretStoreName is the SecretStore pivot app add gives an app's
+// namespace, for its ExternalSecrets to read OpenBao through.
+const SecretStoreName = "openbao"
+
+// AppSecretsYAML is what pivot app add commits for an app's secrets, in
+// namespace: its eso-reader ServiceAccount, which the eso role accepts and
+// whose policy lets it read secret/<namespace>/*, and a SecretStore that
+// signs in to OpenBao as it. The store checks OpenBao's certificate with
+// the ca.crt of OpenBao's TLS Secret, which vault-operator copies to each
+// of the Vault resource's caNamespaces: the namespace must be one.
+func AppSecretsYAML(namespace string) ([]byte, error) {
+	return marshalAll([]*unstructured.Unstructured{
+		serviceAccount(ESOReader, namespace),
+		{Object: map[string]interface{}{
+			APIVERSION: "external-secrets.io/v1",
+			KIND:       "SecretStore",
+			METADATA:   map[string]interface{}{NAME: SecretStoreName, NAMESPACE: namespace},
+			SPEC: map[string]interface{}{"provider": map[string]interface{}{"vault": map[string]interface{}{
+				SERVER:    OpenBaoAddr,
+				PATH:      "secret",
+				"version": "v2",
+				"caProvider": map[string]interface{}{
+					TYPE: kindSecret, NAME: openBaoTLS, secretKeyKey: "ca.crt",
+				},
+				"auth": map[string]interface{}{kubernetesAuth: map[string]interface{}{
+					"mountPath":         kubernetesAuth,
+					"role":              esoRole,
+					"serviceAccountRef": map[string]interface{}{NAME: ESOReader},
+				}},
+			}}},
+		}},
+	})
 }

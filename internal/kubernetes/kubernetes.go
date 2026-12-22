@@ -566,6 +566,37 @@ func (k *K8s) repoSecret(name, kind, url, readerPassword string) *unstructured.U
 	}
 }
 
+// infraRepoSecret is the Secret that gives the pivot AppProject's
+// Applications the reader's credentials for the infra repo.
+const infraRepoSecret = "infra-repo"
+
+// CreateRepoSecretFor gives the AppProject project's Applications the
+// infra repo's credentials, as a copy of infraRepoSecret scoped to project:
+// a repository Secret is scoped to one project, and an Application in
+// another can't pull with it. One that's there already is left alone.
+func (k *K8s) CreateRepoSecretFor(project string) error {
+	if k.dryRun {
+		return nil
+	}
+	src, err := k.client.Resource(secretsGVR).Namespace(ARGOCD).Get(k.ctx, infraRepoSecret, metav1.GetOptions{})
+	if err != nil {
+		return errors.Wrapf(err, "reading Argo CD's %s credentials", infraRepoSecret)
+	}
+	url, err := secretValue(src, "url")
+	if err != nil {
+		return err
+	}
+	password, err := secretValue(src, "password")
+	if err != nil {
+		return err
+	}
+	s := k.repoSecret(infraRepoSecret+"-"+project, "git", string(url), string(password))
+	if err := unstructured.SetNestedField(s.Object, project, "stringData", "project"); err != nil {
+		return errors.Wrap(err, "")
+	}
+	return k.create(secretsGVR, s)
+}
+
 // CreateArgoInit registers the infra repo and the charts' repositories with
 // Argo CD using the read-only reader's credentials, and creates the pivot
 // AppProject and the Applications that sync the repo: init and gitea from
@@ -581,7 +612,7 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, char
 	if err != nil {
 		return err
 	}
-	secrets := []*unstructured.Unstructured{k.repoSecret("infra-repo", "git", k.RepoURL(), readerPassword)}
+	secrets := []*unstructured.Unstructured{k.repoSecret(infraRepoSecret, "git", k.RepoURL(), readerPassword)}
 	for _, c := range charts {
 		secrets = append(secrets, k.repoSecret("chart-"+c.Chart, "oci", k.ChartURL(c.Chart), readerPassword))
 	}

@@ -31,7 +31,7 @@ The same applies to anything that can act as one of those:
 
 1. argocd-repo-server pulls `https://<--remote>/infra/infra` as the `argocd` user. That user is only in the `readers` team, which can read code and packages and nothing else. TLS is verified against the pivot CA (`configs.tls` in `argocd/values.yaml`).
 2. The `pivot` AppProject's `sourceIntegrity` policy (`init/init.yaml`) uses `mode: head`. The commit at the target revision must be signed by a key in `argocd-gpg-keys-cm` (`configs.gpg` in `argocd/values.yaml`) whose ID the policy lists. Only the head commit is checked, not its ancestors, because a pull request's own commits are unsigned and only the merge commit is signed.
-3. If the check passes, Argo CD applies the commit, but only to the namespaces and cluster-scoped kinds that `pivot run` applied, since those are all the `pivot` AppProject allows. A change that needs a new namespace or kind has to widen the AppProject first. See [Adding an app](day-2.md#adding-an-app).
+3. If the check passes, Argo CD applies the commit, but only to the namespaces and cluster-scoped kinds that `pivot run` applied, since those are all the `pivot` AppProject allows. A change that needs a new namespace or kind has to widen the AppProject first. Apps added with `pivot app add` are in a narrower AppProject, `apps`, with the same `sourceIntegrity`: it syncs only from the infra repo, only to the apps' namespaces, and allows no cluster-scoped kind but `Namespace`. See [Adding an app](day-2.md#adding-an-app).
 4. If the check fails, the Application shows a `ComparisonError` and nothing is synced. See [Troubleshooting](../TUTORIAL.md#troubleshooting).
 
 ### Charts
