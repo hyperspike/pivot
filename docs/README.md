@@ -10,6 +10,7 @@
 | [Guardrails](guardrails.md) | `--gatekeeper`: OPA Gatekeeper with baseline Pod policies; `--notify`: Argo CD Notifications for failed syncs and degraded apps | [#240](https://github.com/hyperspike/pivot/issues/240) |
 | [Actions](actions.md) | `--actions`: Actions runners for the `infra` org, in user namespaces, and what nodes need to pull the images they push | [#239](https://github.com/hyperspike/pivot/issues/239) |
 | [Image Updater](image-updater.md) | `--image-updater`: Argo CD Image Updater, committing new image tags from the forge's registry as a bot with a narrow push rule and a signing key of its own | [#241](https://github.com/hyperspike/pivot/issues/241) |
+| [Renovate](renovate.md) | `--renovate`: Renovate on the forge's runners, opening pull requests for apps' dependencies as a bot that can't push to `main`, and a reminder of new pivot releases | [#229](https://github.com/hyperspike/pivot/issues/229) |
 | [Day 2](day-2.md) | Making changes, the sync policy, adding apps, and secrets | [#233](https://github.com/hyperspike/pivot/issues/233), [#228](https://github.com/hyperspike/pivot/issues/228) |
 | [Upgrading](upgrading.md) | Upgrading components, and migrating older `infra` repos | [#229](https://github.com/hyperspike/pivot/issues/229), [#235](https://github.com/hyperspike/pivot/issues/235) |
 | [Disaster recovery](disaster-recovery.md) | What's lost with the cluster, and how to rebuild | [#222](https://github.com/hyperspike/pivot/issues/222), [#237](https://github.com/hyperspike/pivot/issues/237) |

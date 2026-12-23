@@ -667,3 +667,25 @@ func SetReadmeVersion(readme []byte, repo, tag string) ([]byte, bool) {
 	row := "${1}[" + tag + "](https://github.com/" + repo + "/releases/tag/" + tag + ")${3}"
 	return re.ReplaceAll(readme, []byte(row)), true
 }
+
+// readmeTableHeader starts the version table of the infra repo's README.
+const readmeTableHeader = "| Component | Version |\n|---|---|\n"
+
+// SetPivotRelease records tag, a pivot release, as the one the infra repo
+// was last bootstrapped or upgraded with: it sets the README's pivot row, or
+// adds it at the top of the version table if a repo from an earlier pivot,
+// or from a build that wasn't a release, has none. It reports whether the
+// README has a version table to put it in.
+func SetPivotRelease(readme []byte, tag string) ([]byte, bool) {
+	if out, ok := SetReadmeVersion(readme, PivotRepo, tag); ok {
+		return out, true
+	}
+	i := bytes.Index(readme, []byte(readmeTableHeader))
+	if i < 0 {
+		return readme, false
+	}
+	end := i + len(readmeTableHeader)
+	out := append([]byte{}, readme[:end]...)
+	out = append(out, PivotRow(tag)...)
+	return append(out, readme[end:]...), true
+}

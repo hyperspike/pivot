@@ -217,7 +217,7 @@ An optional component that pivot installs and commits like the operators is prop
 
 ## Other day-2 tasks
 
-- [Upgrading components](upgrading.md#upgrading-a-component) ([#229](https://github.com/hyperspike/pivot/issues/229))
+- [Upgrading components](upgrading.md#upgrading-a-component) ([#229](https://github.com/hyperspike/pivot/issues/229)), and [Renovate](renovate.md) for the apps' dependencies
 - [Disaster recovery](disaster-recovery.md) ([#222](https://github.com/hyperspike/pivot/issues/222))
 - [Teardown](teardown.md) ([#231](https://github.com/hyperspike/pivot/issues/231))
 - Trusting a new forge signing key: [If the forge's signing key changes](../TUTORIAL.md#if-the-forges-signing-key-changes)

@@ -26,7 +26,7 @@ These issues ask for documentation. Each now has a page, and the issue stays ope
 | [#227](https://github.com/hyperspike/pivot/issues/227) Push access is cluster-admin | [Security model](security-model.md#who-can-change-the-cluster) | — |
 | [#233](https://github.com/hyperspike/pivot/issues/233) Adding apps | [Day 2](day-2.md#adding-an-app) | `pivot app add`; a separate AppProject for workloads |
 | [#228](https://github.com/hyperspike/pivot/issues/228) Secrets | [Day 2](day-2.md#secrets) | An optional secrets component |
-| [#229](https://github.com/hyperspike/pivot/issues/229) Upgrading components | [Upgrading](upgrading.md#upgrading-a-component) | Renovate |
+| [#229](https://github.com/hyperspike/pivot/issues/229) Upgrading components | [Upgrading](upgrading.md#upgrading-a-component), [Renovate](renovate.md) | — |
 | [#222](https://github.com/hyperspike/pivot/issues/222) Disaster recovery | [Disaster recovery](disaster-recovery.md) | `pivot run --recover`; database backups |
 | [#231](https://github.com/hyperspike/pivot/issues/231) Teardown | [Teardown](teardown.md) | Running `pivot uninstall` against a live cluster end to end |
 

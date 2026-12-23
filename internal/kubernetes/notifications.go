@@ -284,9 +284,9 @@ func (n *Notify) NotificationSettings() (map[string]interface{}, error) {
 			"app.status.health.status == 'Degraded'", "app-health-degraded"},
 	} {
 		y, err := goyaml.Marshal([]interface{}{map[string]interface{}{
-			"description": t.description,
-			"when":        t.when,
-			"send":        []string{t.send},
+			descriptionKey: t.description,
+			"when":         t.when,
+			"send":         []string{t.send},
 		}})
 		if err != nil {
 			return nil, errors.Wrap(err, "")

@@ -259,7 +259,7 @@ func NewWorkload(name string) (Workload, error) {
 func (w Workload) YAML(forge, giteaNamespace, host string) ([]byte, error) {
 	user := &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: forgeAPIVersion,
-		KIND:       "User",
+		KIND:       kindUser,
 		METADATA:   map[string]interface{}{NAME: w.User, NAMESPACE: Workloads},
 		SPEC: map[string]interface{}{
 			// A bot can't sign in, and sees only what it's given.

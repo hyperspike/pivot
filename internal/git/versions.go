@@ -43,6 +43,22 @@ type Versions struct {
 	// ImageUpdater is Argo CD Image Updater's release. It's optional, like
 	// Crucible.
 	ImageUpdater string
+	// Pivot is the release of pivot itself that ran, which the README
+	// lists if it's a release (see PivotRelease), so Renovate can say when
+	// there's a newer one. It isn't a component: Resolve leaves it alone.
+	Pivot string
+}
+
+// PivotRepo is the GitHub repo pivot is released from.
+const PivotRepo = "hyperspike/pivot"
+
+// releaseTag matches a release tag, such as v0.8.0, and not a build from a
+// commit, which is named for its short ID.
+var releaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+
+// PivotRelease reports whether version, pivot's own, is a release's.
+func PivotRelease(version string) bool {
+	return releaseTag.MatchString(version)
 }
 
 // DefaultVersions are the releases this version of pivot installs and was
@@ -129,6 +145,9 @@ func validTag(tag string) bool {
 func (v Versions) Markdown() string {
 	var b strings.Builder
 	b.WriteString("| Component | Version |\n|---|---|\n")
+	if PivotRelease(v.Pivot) {
+		b.WriteString(PivotRow(v.Pivot))
+	}
 	for _, c := range v.components() {
 		if *c.version == "" {
 			continue
@@ -137,6 +156,14 @@ func (v Versions) Markdown() string {
 			c.name, c.repo, *c.version, c.repo, *c.version)
 	}
 	return b.String()
+}
+
+// PivotRow is the README's row for pivot itself at release tag, which
+// ReadmeVersion and SetReadmeVersion read and write as they do a
+// component's.
+func PivotRow(tag string) string {
+	return fmt.Sprintf("| [pivot](https://github.com/%s) | [%s](https://github.com/%s/releases/tag/%s) |\n",
+		PivotRepo, tag, PivotRepo, tag)
 }
 
 type githubRelease struct {

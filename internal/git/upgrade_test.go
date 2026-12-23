@@ -418,3 +418,29 @@ func TestMoveWebhookHost(t *testing.T) {
 		t.Error("no error for a file without a Forge")
 	}
 }
+
+// pivot upgrade records its release in the README, in the row pivot run
+// writes, adding it to a README from before pivot listed itself.
+func TestSetPivotRelease(t *testing.T) {
+	const argo = "v3.6.4"
+	old := []byte("# Pivot GitOps\n\nBootstrapped by pivot with:\n\n" + Versions{ArgoCD: argo}.Markdown())
+	withRow := []byte("# Pivot GitOps\n\nBootstrapped by pivot with:\n\n" + Versions{ArgoCD: argo, Pivot: "v0.8.0"}.Markdown())
+	for name, readme := range map[string][]byte{"no row": old, "row": withRow} {
+		out, ok := SetPivotRelease(readme, "v0.9.0")
+		if !ok {
+			t.Fatalf("%s: no table", name)
+		}
+		if v, _ := ReadmeVersion(out, PivotRepo); v != "v0.9.0" {
+			t.Errorf("%s: pivot is %q", name, v)
+		}
+		if v, _ := ReadmeVersion(out, "argoproj/argo-cd"); v != argo {
+			t.Errorf("%s: Argo CD is %q", name, v)
+		}
+		if n := bytes.Count(out, []byte("hyperspike/pivot)")); n != 1 {
+			t.Errorf("%s: %d pivot rows", name, n)
+		}
+	}
+	if _, ok := SetPivotRelease([]byte("# hand-written\n"), "v0.9.0"); ok {
+		t.Error("added a row to a README with no version table")
+	}
+}

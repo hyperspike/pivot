@@ -62,7 +62,7 @@ func SampleForgeYAML(forge, remote, app string) ([]byte, error) {
 	bot := SampleBot(app)
 	user := map[string]interface{}{
 		APIVERSION: forgeAPIVersion,
-		KIND:       "User",
+		KIND:       kindUser,
 		METADATA:   map[string]interface{}{NAME: bot},
 		SPEC: map[string]interface{}{
 			// Nobody signs in as it: the operator mints its token
@@ -86,10 +86,10 @@ func SampleForgeYAML(forge, remote, app string) ([]byte, error) {
 		METADATA:   map[string]interface{}{NAME: app},
 		SPEC: map[string]interface{}{
 			descriptionKey: "Sample app: its workflow builds an image and pushes it to the infra org's registry",
-			"private":      true,
+			privateKey:     true,
 			"org":          map[string]interface{}{NAME: infraOrg},
 			"actions": map[string]interface{}{
-				"secrets": []interface{}{map[string]interface{}{
+				secretsKey: []interface{}{map[string]interface{}{
 					NAME: "REGISTRY_TOKEN",
 					"secretKeyRef": map[string]interface{}{
 						NAME:         SampleTokenSecret(app),

@@ -83,6 +83,7 @@ Flags:
       --password-file string              file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
       --profile string                    how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD server, repo server and ApplicationSet controller, Argo CD's cache with Sentinel, and a Valkey for the forge) [env PIVOT_PROFILE] (default "standard")
   -r, --remote string                     remote repository [env PIVOT_REMOTE] (default "git.local.net")
+      --renovate[=true|false]             run Renovate on the forge's Actions runners, as a bot that opens pull requests for the apps' dependencies and says when pivot has a new release; needs --actions (see docs/renovate.md) [env PIVOT_RENOVATE]
       --secrets string                    where secrets are kept: openbao runs OpenBao as the pivot CA, and External Secrets Operator to sync apps' secrets from it (the pivot CA's key is in a Secret if not set) [env PIVOT_SECRETS]
   -u, --user string                       remote user [env PIVOT_USER] (default "pivot")
   -k, --valkey[=true|false]               run a Valkey for the forge's cache, sessions and queue; --profile ha always does [env PIVOT_VALKEY]
@@ -144,6 +145,8 @@ By default, the Ingresses at `--remote` and `--argocd-host` serve certificates f
 `--actions` runs Actions runners for the `infra` org's repositories, in a user namespace of their own rather than a privileged pod, so a push can build and test a repo and push an image to the forge's registry. It needs Kubernetes 1.33 or later, and nodes whose kernel and container runtime support user namespaces. See [Actions](docs/actions.md).
 
 `--image-updater` installs [Argo CD Image Updater](https://argocd-image-updater.readthedocs.io/en/stable/), which watches the forge's registry and commits new image tags to `main` of `infra`, so a pushed image deploys without a pull request. It commits as a bot that may change only Image Updater's `.argocd-source-*.yaml` files on `main`, signed with a key of its own that Argo CD trusts. See [Image Updater](docs/image-updater.md).
+
+`--renovate`, with `--actions`, runs [Renovate](https://docs.renovatebot.com/) every six hours on the forge's runners, from a workflow in a repo of its own, `infra/renovate`. It opens pull requests against `infra` for the images and charts of your apps, as a bot that can push branches but not to `main`, and leaves pivot's own directories to `pivot upgrade` and the forge registry's images to Image Updater. Its Dependency Dashboard issue also lists a newer pivot release, as a reminder to run `pivot upgrade`. See [Renovate](docs/renovate.md).
 
 ### Crucible hubs
 

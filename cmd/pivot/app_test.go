@@ -114,6 +114,7 @@ func TestAddAppRefuses(t *testing.T) {
 		"pivot's namespace":       {app: git.App{Name: shop, Namespace: "argocd"}},
 		"an Application already":  {app: git.App{Name: "gitea", Namespace: "gitea-2"}},
 		"a bad name":              {app: git.App{Name: "Shop", Namespace: shop}},
+		"a component's directory": {app: git.App{Name: "gatekeeper", Namespace: "gk-app"}},
 	} {
 		o.dir, o.branch = dir, "app-"+strings.ToLower(o.app.Name)
 		if err := addApp(context.Background(), log, &bytes.Buffer{}, o); err == nil {

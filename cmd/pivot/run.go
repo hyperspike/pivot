@@ -105,6 +105,10 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("check --actions", "error", err)
 			}
 		}
+		renovate := viper.GetBool("PIVOT_RENOVATE")
+		if renovate && !actions {
+			log.Fatal("--renovate runs Renovate on the forge's Actions runners, so it needs --actions")
+		}
 		pass, err := readPassword(cmd.Flag("password-file").Value.String())
 		if err != nil {
 			log.Fatalw("failed to read password", "error", err)
@@ -335,6 +339,16 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		}
 		user := viper.GetString("PIVOT_USER")
 		valkey := viper.GetBool("PIVOT_VALKEY")
+		if renovate {
+			k8s.UseRenovate()
+			config, err := kubernetes.RenovateConfig(remote)
+			if err != nil {
+				log.Fatalw("failed to build Renovate's config", "error", err)
+			}
+			if err := r.Commit("Add Renovate's config", map[string][]byte{kubernetes.RenovateConfigFile: config}); err != nil {
+				log.Fatalw("failed to add Renovate's config", "error", err)
+			}
+		}
 		if err := k8s.CreateGitea(forge, user, pass, readerPass, remote, valkey); err != nil {
 			log.Fatalw("failed to create "+forge.Title(), "error", err)
 		}
@@ -461,6 +475,17 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			if err != nil {
 				log.Fatalw("failed to push the components' charts to "+forge.Title()+"'s package registry, so Argo CD "+
 					"can't take over; see \"Re-running pivot\" in TUTORIAL.md to start over", "error", err)
+			}
+			// Renovate's workflow, in its own repo, which forge-operator
+			// makes beside infra. It runs on the next schedule.
+			if renovate {
+				url := "https://localhost:3000/infra/" + kubernetes.RenovateRepo + ".git"
+				if err := git.Seed(url, kubernetes.RenovateSource(forge), r.CABundle, user, pass,
+					"Run Renovate against infra/infra", func(push func() error) error {
+						return pushWithRetry(log, push)
+					}); err != nil {
+					log.Fatalw("failed to push Renovate's workflow to infra/"+kubernetes.RenovateRepo, "error", err)
+				}
 			}
 			// forge-operator has made the bot by now, or soon will.
 			if r.Versions.ImageUpdater != "" {
@@ -703,6 +728,7 @@ func versionsFromFlags() git.Versions {
 		ExternalDNS:     externalDNSVersion(),
 		Gatekeeper:      gatekeeperVersion(),
 		ImageUpdater:    imageUpdaterVersion(),
+		Pivot:           Version,
 		VaultOperator:   vaultOperator,
 		ExternalSecrets: externalSecrets,
 	}
@@ -889,6 +915,10 @@ func init() {
 	runCmd.Flags().Bool("image-updater", false,
 		"install Argo CD Image Updater, which commits new image tags from the forge's registry to main "+
 			"as a bot with its own signing key (see docs/image-updater.md) [env PIVOT_IMAGE_UPDATER]")
+	runCmd.Flags().Bool("renovate", false,
+		"run Renovate on the forge's Actions runners, as a bot that opens pull requests for the apps' "+
+			"dependencies and says when pivot has a new release; needs --actions (see docs/renovate.md) "+
+			"[env PIVOT_RENOVATE]")
 	runCmd.Flags().Bool("actions", false,
 		"run Actions runners for the infra org's repos, in user namespaces; needs Kubernetes 1.33+ "+
 			"and nodes that support them (see docs/actions.md) [env PIVOT_ACTIONS]")
@@ -914,6 +944,7 @@ func init() {
 		{"gatekeeper", "PIVOT_GATEKEEPER"},
 		{"actions", "PIVOT_ACTIONS"},
 		{"image-updater", "PIVOT_IMAGE_UPDATER"},
+		{"renovate", "PIVOT_RENOVATE"},
 		{"notify", "PIVOT_NOTIFY"},
 		{"notify-to", "PIVOT_NOTIFY_TO"},
 		{"notify-credentials-file", "PIVOT_NOTIFY_CREDENTIALS_FILE"},

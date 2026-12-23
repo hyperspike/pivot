@@ -87,7 +87,7 @@ const (
 )
 
 var (
-	secretsGVR = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+	secretsGVR = schema.GroupVersionResource{Version: "v1", Resource: secretsKey}
 	// retry settings for waiting on cert-manager; variables so tests can
 	// shorten them.
 	retryAttempts = 60
@@ -121,6 +121,9 @@ type K8s struct {
 	// imageUpdater is whether CreateGitea gives Argo CD Image Updater its
 	// bot; see UseImageUpdater.
 	imageUpdater bool
+	// renovate is whether CreateGitea gives Renovate its bot and repo,
+	// for pivot run --renovate.
+	renovate bool
 	// clusterKinds and namespaces record what pivot applies, so the
 	// AppProject only allows those.
 	clusterKinds map[schema.GroupKind]struct{}
@@ -540,7 +543,7 @@ func (k *K8s) appProject(keyIDs []string, charts []ChartApp) (*unstructured.Unst
 		KIND:       "AppProject",
 		METADATA:   map[string]interface{}{NAME: Project, NAMESPACE: ARGOCD},
 		SPEC: map[string]interface{}{
-			"description":              "Pivot's GitOps components",
+			descriptionKey:             "Pivot's GitOps components",
 			"sourceRepos":              repos,
 			"destinations":             destinations,
 			"clusterResourceWhitelist": whitelist,
@@ -872,7 +875,7 @@ func (k *K8s) giteaUser(name, email string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: forgeAPIVersion,
-			KIND:       "User",
+			KIND:       kindUser,
 			METADATA: map[string]interface{}{
 				NAME:      name,
 				NAMESPACE: k.namespace,
@@ -998,7 +1001,7 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 				NAMESPACE: k.namespace,
 			},
 			SPEC: map[string]interface{}{
-				"description": "Infrastructure team",
+				descriptionKey: "Infrastructure team",
 				// Private: Gitea's packages are as visible as their owner,
 				// and the charts pivot pushes here are only for the org's
 				// teams.
@@ -1016,7 +1019,7 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 					},
 					{
 						NAME:              ReadersTeam,
-						"description":     "Read-only access for ArgoCD",
+						descriptionKey:    "Read-only access for ArgoCD",
 						"permission":      "read",
 						"includeAllRepos": true,
 						// repo.packages: the charts pivot
@@ -1041,6 +1044,13 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 			return err
 		}
 	}
+	if k.renovate {
+		bot := k.renovateUser()
+		k.list[GITEA] = append(k.list[GITEA], bot)
+		if err := k.createForge("users", bot); err != nil {
+			return err
+		}
+	}
 	k.list[GITEA] = append(k.list[GITEA], org)
 	if err := k.createForge("orgs", org); err != nil {
 		return err
@@ -1051,7 +1061,15 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 	// which it does only after pivot's last push, main changes only
 	// through pull requests.
 	k.list[GITEA] = append(k.list[GITEA], k.infraRepo(nil))
-	return k.createNewForge("repoes", k.infraRepo([]string{user}))
+	if err := k.createNewForge("repoes", k.infraRepo([]string{user})); err != nil {
+		return err
+	}
+	if k.renovate {
+		repo := k.renovateRepo(domain)
+		k.list[GITEA] = append(k.list[GITEA], repo)
+		return k.createNewForge("repoes", repo)
+	}
+	return nil
 }
 
 // infraRepo returns the infra Repo, a protectedRepo.
@@ -1060,6 +1078,9 @@ func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
 	spec["org"] = map[string]interface{}{NAME: infraOrg}
 	if k.imageUpdater {
 		allowImageUpdater(spec)
+	}
+	if k.renovate {
+		allowRenovate(spec)
 	}
 	// Tells Argo CD about each push, so it needn't wait for its next poll
 	// (#230).
@@ -1103,7 +1124,7 @@ func protectedRepo(pushers []string) map[string]interface{} {
 		protection["pushAllowlistUsers"] = users
 	}
 	return map[string]interface{}{
-		"private": true,
+		privateKey: true,
 		"settings": map[string]interface{}{
 			"hasPullRequests":           true,
 			"allowMergeCommits":         true,

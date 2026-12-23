@@ -182,7 +182,8 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 	if err != nil {
 		return err
 	}
-	if len(plan) == 0 && forge == nil && hook == nil {
+	record := recordPivot(out, readme, o)
+	if len(plan) == 0 && forge == nil && hook == nil && !record {
 		printf(out, "Nothing to upgrade.\n")
 		return nil
 	}
@@ -207,7 +208,7 @@ func upgrade(ctx context.Context, log *zap.SugaredLogger, out io.Writer, o upgra
 			return err
 		}
 	}
-	if err := commitUpgrades(repo, o.branch, plan, forge, hook); err != nil {
+	if err := commitUpgrades(repo, o.branch, plan, forge, hook, record); err != nil {
 		return err
 	}
 	printf(out, `
@@ -684,7 +685,7 @@ func upgradePassword(k8s *kubernetes.K8s, passwordFile, user string) (string, er
 // fails, it deletes the branch too, so a run that fixes the cause can make
 // it again.
 func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade,
-	forge *forgeUpgrade, hook *webhookUpgrade) error {
+	forge *forgeUpgrade, hook *webhookUpgrade, record bool) error {
 	return onBranch(repo, branch, func() error {
 		if err := commitPlan(repo, plan); err != nil {
 			return err
@@ -695,10 +696,52 @@ func commitUpgrades(repo *git.Spool, branch string, plan []*plannedUpgrade,
 			}
 		}
 		if hook != nil {
-			return hook.commit(repo)
+			if err := hook.commit(repo); err != nil {
+				return err
+			}
+		}
+		if record {
+			return commitPivotRelease(repo)
 		}
 		return nil
 	})
+}
+
+// recordPivot reports whether pivot upgrade records its own release in the
+// README, which is what Renovate compares with pivot's newest release (see
+// docs/renovate.md): when it upgrades every component, not just the ones
+// named, it's a release, and the README lists an older pivot or none.
+func recordPivot(out io.Writer, readme []byte, o upgradeOptions) bool {
+	if len(o.components) > 0 || !git.PivotRelease(Version) {
+		return false
+	}
+	if _, ok := git.SetPivotRelease(readme, Version); !ok {
+		return false
+	}
+	listed, ok := git.ReadmeVersion(readme, git.PivotRepo)
+	if ok {
+		have, err := semver.NewVersion(listed)
+		if err == nil && !have.LessThan(semver.MustParse(Version)) {
+			return false
+		}
+		printf(out, "pivot: %s → %s (README.md)\n", listed, Version)
+	} else {
+		printf(out, "pivot: → %s (README.md)\n", Version)
+	}
+	return true
+}
+
+// commitPivotRelease records this pivot's release in the README.
+func commitPivotRelease(repo *git.Spool) error {
+	readme, err := repo.ReadFile("README.md")
+	if err != nil {
+		return err
+	}
+	updated, _ := git.SetPivotRelease(readme, Version)
+	msg := "Record pivot " + Version + "\n\npivot upgrade " + Version +
+		" brought every component up to the release it pins, or left one that was newer."
+	return repo.Commit(msg,
+		map[string][]byte{"README.md": updated})
 }
 
 // onBranch runs commit on a new branch, then checks main out again. If
