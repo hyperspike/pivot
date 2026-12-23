@@ -26,6 +26,10 @@ GATEKEEPER=${GATEKEEPER:-0}
 # rule and that Argo CD syncs a commit signed with the bot's key. It needs
 # git and gpg too.
 IMAGE_UPDATER=${IMAGE_UPDATER:-0}
+# RENOVATE=1 runs pivot with --renovate, and checks the UI's sign-in, a
+# Renovate run, the forge's webhook and what the bot may push.
+RENOVATE=${RENOVATE:-0}
+RENOVATE_HOST=${RENOVATE_HOST:-renovate.pivot.test}
 # The kind node image; empty for kind's default.
 KIND_IMAGE=${KIND_IMAGE:-}
 # ingress-nginx is what forge-operator's Ingress defaults to. The kind
@@ -80,7 +84,7 @@ diagnostics() {
 	local ns pod
 	kubectl get pods -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name 2>/dev/null |
 		while read -r ns pod; do
-			case $ns in "$NAMESPACE" | "$ARGOCD" | forge-operator | cert-manager | cnpg-system | ingress-nginx | valkey-operator* | kube-system)
+			case $ns in "$NAMESPACE" | "$ARGOCD" | forge-operator | cert-manager | cnpg-system | ingress-nginx | valkey-operator* | renovate-operator | kube-system)
 				kubectl logs -n "$ns" "$pod" --all-containers --prefix --tail=2000 >"$d/logs-$ns-$pod.txt" 2>&1 || true
 				;;
 			esac
@@ -148,12 +152,13 @@ kubectl rollout status -n ingress-nginx deploy/ingress-nginx-controller --timeou
 # discovers the forge's OIDC provider there, and the registry names it as its
 # token endpoint), and --argocd-host for the SSO callback. Both go to the
 # ingress controller.
-log "pointing $REMOTE and $ARGOCD_HOST at the ingress controller in CoreDNS"
+log "pointing $REMOTE, $ARGOCD_HOST and $RENOVATE_HOST at the ingress controller in CoreDNS"
 kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' |
-	awk -v r="$REMOTE" -v a="$ARGOCD_HOST" -v svc="$INGRESS_SVC" '
+	awk -v r="$REMOTE" -v a="$ARGOCD_HOST" -v n="$RENOVATE_HOST" -v svc="$INGRESS_SVC" '
 		/^ *kubernetes / && !done {
 			print "    rewrite name exact " r " " svc
 			print "    rewrite name exact " a " " svc
+			print "    rewrite name exact " n " " svc
 			done = 1
 		}
 		{ print }' >"$WORK/Corefile"
@@ -175,6 +180,11 @@ fi
 if [ "$IMAGE_UPDATER" = 1 ]; then
 	flags+=(--image-updater)
 	pre_flags+=(--image-updater)
+fi
+
+if [ "$RENOVATE" = 1 ]; then
+	flags+=(--renovate --renovate-host "$RENOVATE_HOST")
+	pre_flags+=(--renovate --renovate-host "$RENOVATE_HOST")
 fi
 
 log "pivot check --pre"
@@ -288,6 +298,17 @@ api() { # api <method> <path> [json body]
 	fi
 	cat "$WORK/api.out"
 }
+# merge_pr merges a pull request. The forge works out whether a new one can
+# merge in the background, and refuses to merge it until it has.
+merge_pr() { # merge_pr <number>
+	for _ in $(seq 30); do
+		if api POST "/repos/infra/infra/pulls/$1/merge" '{"Do": "merge"}' >/dev/null 2>"$WORK/merge.err"; then
+			return
+		fi
+		sleep 2
+	done
+	fail "couldn't merge pull request #$1: $(cat "$WORK/merge.err")"
+}
 RUN_ID=$(date +%s)
 BRANCH=e2e-$RUN_ID
 FILE=$FORGE_NAME/$FORGE_NAME.yaml
@@ -328,17 +349,7 @@ done
 echo "the repo server trusts $(wc -w <<<"$keys") keys, after $((SECONDS - start))s" >&2
 
 MERGED_AFTER=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-# The forge works out whether a new pull request can merge in the
-# background, and refuses to merge it until it has.
-merged=
-for _ in $(seq 30); do
-	if api POST "/repos/infra/infra/pulls/$pr/merge" '{"Do": "merge"}' >/dev/null 2>"$WORK/merge.err"; then
-		merged=1
-		break
-	fi
-	sleep 2
-done
-[ -n "$merged" ] || fail "couldn't merge pull request #$pr: $(cat "$WORK/merge.err")"
+merge_pr "$pr"
 SHA=$(api GET "/repos/infra/infra/pulls/$pr" | jq -r .merge_commit_sha)
 [ -n "$SHA" ] && [ "$SHA" != null ] || fail "pull request #$pr has no merge commit"
 parents=$(api GET "/repos/infra/infra/git/commits/$SHA" | jq '.parents | length')
@@ -435,6 +446,92 @@ if [ "$IMAGE_UPDATER" = 1 ]; then
 		sleep 3
 	done
 	echo "ok: Argo CD syncs a commit signed with the bot's key" >&2
+fi
+
+if [ "$RENOVATE" = 1 ]; then
+	log "checking Renovate"
+	RN=renovate-operator
+	JOB=renovatejob/infra
+	kubectl rollout status -n "$RN" deploy/renovate-operator --timeout=300s
+	location=$(https "$RENOVATE_HOST" -o /dev/null -w '%{redirect_url}' "https://$RENOVATE_HOST:$PORT/auth/login")
+	case $location in
+	"https://$REMOTE/login/oauth/authorize?"*"redirect_uri=https%3A%2F%2F$RENOVATE_HOST%2Fauth%2Fcallback"*) ;;
+	*) fail "the Renovate UI's sign-in redirected to $location" ;;
+	esac
+	echo "ok: the Renovate UI sends sign-ins to the forge" >&2
+	code=$(https "$RENOVATE_HOST" -o "$WORK/rn.out" -w '%{http_code}' "https://$RENOVATE_HOST:$PORT/api/v1/renovatejobs")
+	if [ "$code" = 200 ] && jq -e 'length > 0' "$WORK/rn.out" >/dev/null 2>&1; then
+		fail "the Renovate UI lists its jobs without signing in: $(head -c 300 "$WORK/rn.out")"
+	fi
+
+	RN_TOKEN=$(kubectl get secret -n "$RN" renovate-token -o jsonpath='{.data.token}' | base64 -d)
+	body=$(jq -n --arg content "$(printf 'e2e\n' | base64)" '{content: $content, branch: "main", message: "e2e"}')
+	code=$(https "$REMOTE" -H "Authorization: token $RN_TOKEN" -H 'Content-Type: application/json' -X POST --data "$body" \
+		-o "$WORK/rn.out" -w '%{http_code}' "https://$REMOTE:$PORT/api/v1/repos/infra/infra/contents/e2e-renovate.yaml")
+	[ "$code" = 403 ] || fail "the renovate bot pushing to main got $code, not 403: $(head -c 300 "$WORK/rn.out")"
+	echo "ok: the forge refuses the renovate bot's push to main" >&2
+
+	# project_status is infra/infra's status, as the operator has it.
+	project_status() {
+		kubectl get renovateprojects -n "$RN" -o json 2>/dev/null |
+			jq -r '[.items[] | select(.spec.project == "infra/infra") | .status.status][0] // ""' || true
+	}
+	kubectl annotate -n "$RN" "$JOB" renovate-operator.mogenius.com/discovery=true --overwrite >/dev/null
+	deadline=$((SECONDS + 600)) # it pulls Renovate's image
+	until [ -n "$(project_status)" ]; do
+		[ "$SECONDS" -lt "$deadline" ] || fail "renovate-operator didn't discover infra/infra"
+		sleep 5
+	done
+	echo "ok: renovate-operator discovered infra/infra" >&2
+	kubectl annotate -n "$RN" "$JOB" renovate-operator.mogenius.com/schedule-all=true --overwrite >/dev/null
+	dashboard() {
+		api GET '/repos/infra/infra/issues?state=open&type=issues' 2>/dev/null |
+			jq -c '[.[] | select(.title == "Dependency Dashboard" and .user.login == "renovate")][0] // empty' || true
+	}
+	deadline=$((SECONDS + 600))
+	until issue=$(dashboard) && [ -n "$issue" ] && [ "$(project_status)" = completed ]; do
+		[ "$SECONDS" -lt "$deadline" ] || fail "Renovate opened no Dependency Dashboard; infra/infra is $(project_status)"
+		[ "$(project_status)" != failed ] || fail "Renovate failed against infra/infra"
+		sleep 5
+	done
+	echo "ok: Renovate ran, and opened its Dependency Dashboard" >&2
+
+	# An app with an old image, in a directory no Application deploys.
+	manifest=$(printf 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: pause\nspec:\n  containers:\n  - name: pause\n    image: registry.k8s.io/pause:3.9\n')
+	body=$(jq -n --arg content "$(printf '%s\n' "$manifest" | base64 | tr -d '\n')" --arg branch "e2e-renovate-$RUN_ID" \
+		'{content: $content, branch: "main", new_branch: $branch, message: "e2e: add an app with an old image"}')
+	api POST "/repos/infra/infra/contents/e2e-renovate/pod.yaml" "$body" >/dev/null
+	pr=$(api POST /repos/infra/infra/pulls "$(jq -n --arg head "e2e-renovate-$RUN_ID" \
+		'{head: $head, base: "main", title: "e2e: add an app with an old image"}')" | jq -r .number)
+	merge_pr "$pr"
+
+	# Ticking a box in the dashboard makes the forge call the operator, which
+	# replaces the last run's Job, so it's the Job's UID that changes.
+	run_uid() {
+		kubectl get jobs -n "$RN" -o json |
+			jq -r '[.items[] | select(.metadata.name | contains("-discovery-") | not) | .metadata.uid] | sort | join(" ")'
+	}
+	before=$(run_uid)
+	body=$(jq '{body: (.body + "\n - [x] <!-- manual job -->Check this box to trigger a request for Renovate to run again on this repository\n")}' <<<"$issue")
+	api PATCH "/repos/infra/infra/issues/$(jq .number <<<"$issue")" "$body" >/dev/null
+	deadline=$((SECONDS + 120))
+	until after=$(run_uid) && [ -n "$after" ] && [ "$after" != "$before" ]; do
+		[ "$SECONDS" -lt "$deadline" ] || fail "ticking a box in the Dependency Dashboard didn't start a run"
+		sleep 3
+	done
+	echo "ok: ticking a box in the Dependency Dashboard starts a run" >&2
+
+	deadline=$((SECONDS + 300))
+	until update=$(api GET '/repos/infra/infra/pulls?state=open' 2>/dev/null |
+		jq -r '[.[] | select(.user.login == "renovate" and (.head.ref | startswith("renovate/")))][0].number // empty') &&
+		[ -n "$update" ]; do
+		[ "$SECONDS" -lt "$deadline" ] || fail "Renovate opened no pull request for an old image"
+		sleep 5
+	done
+	https "$REMOTE" -u "pivot:$PASSWORD" -o "$WORK/rn.diff" "https://$REMOTE:$PORT/api/v1/repos/infra/infra/pulls/$update.diff"
+	grep -qE '^\+ +image: registry\.k8s\.io/pause:' "$WORK/rn.diff" ||
+		fail "Renovate's pull request #$update doesn't update the image: $(head -c 500 "$WORK/rn.diff")"
+	echo "ok: Renovate opened pull request #$update for an old image" >&2
 fi
 
 log "PASS: pivot run ${flags[*]}"

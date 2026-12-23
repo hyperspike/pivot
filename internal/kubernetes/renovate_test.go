@@ -1,6 +1,7 @@
 package kubernetes
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"regexp"
 	"slices"
@@ -9,42 +10,73 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	sigsyaml "sigs.k8s.io/yaml"
-	yaml3 "sigs.k8s.io/yaml/goyaml.v3"
 
+	"hyperspike.io/pivot/internal/chart"
 	"hyperspike.io/pivot/internal/git"
 )
 
-// renovateForge runs CreateGitea for forge with --renovate, and
-// --image-updater if both, and returns the objects it commits, by kind and
-// name, and the live infra Repo as "live".
+// testRenovate are pivot run --renovate's settings for forge.
+func testRenovate(forge Forge) Renovate {
+	return Renovate{Host: "renovate.local.net", Remote: "git.local.net", Forge: forge, CA: []byte("CA\n")}
+}
+
+// renovateForge runs --renovate's steps for forge, with --image-updater if
+// both, and returns the objects it commits, by kind and name, and the live
+// infra Repo as testLive.
 func renovateForge(t *testing.T, forge Forge, both bool) map[string]*unstructured.Unstructured {
 	t.Helper()
 	k := dryK8s(t)
-	k.UseRenovate()
+	k.UseRenovate(forge)
 	if both {
 		k.UseImageUpdater()
 	}
-	if err := k.CreateGitea(forge, testAdmin, "p", "r", "git.local.net", false); err != nil {
+	r := testRenovate(forge)
+	if err := k.CreateRenovate(r, RenovateSecrets{"valkey-pw", "session-pw", "webhook-pw"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := k.CreateGitea(forge, testAdmin, "p", "r", r.Remote, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.CreateRenovateJob(r); err != nil {
+		t.Fatal(err)
+	}
+	// None of the generated secrets is committed.
+	y, err := k.RenovateYAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(y), "-pw") || strings.Contains(string(y), stringDataKey) {
+		t.Errorf("a generated secret is committed:\n%s", y)
+	}
 	objs := map[string]*unstructured.Unstructured{}
-	for _, o := range k.list[GITEA] {
+	for _, o := range append(k.list[GITEA], k.list[renovateList]...) {
 		objs[o.GetKind()+"/"+o.GetName()] = o
+		// It panics on Go types JSON doesn't have.
+		if o.GetKind() != "Org" {
+			_ = o.DeepCopy()
+		}
 	}
 	objs[testLive] = k.infraRepo([]string{testAdmin})
 	return objs
 }
 
-// The bot's one token has the scopes Renovate's docs list, and rotates.
+// The bot's one token has the scopes Renovate's docs list, rotates, and is
+// written in the operator's namespace, where the Jobs read it.
 func TestRenovateUser(t *testing.T) {
 	for _, forge := range []Forge{Forgejo, Gitea} {
 		user := renovateForge(t, forge, false)["User/"+RenovateBot]
 		if user == nil {
 			t.Fatalf("%s: no %s User", forge, RenovateBot)
 		}
+		if user.GetNamespace() != renovateNamespace() {
+			t.Errorf("%s: in namespace %s", forge, user.GetNamespace())
+		}
 		spec := user.Object[SPEC].(map[string]interface{})
 		if spec["bot"] != true || spec[emailKey] != RenovateEmail || spec["fullName"] == "" {
 			t.Errorf("%s: spec %v", forge, spec)
+		}
+		if ns := spec[instanceKey].(map[string]interface{})[NAMESPACE]; ns == nil || ns == renovateNamespace() {
+			t.Errorf("%s: the forge's namespace is %v", forge, ns)
 		}
 		tokens := spec["tokens"].([]interface{})
 		if len(tokens) != 1 {
@@ -108,32 +140,109 @@ func TestRenovateInfraRepo(t *testing.T) {
 	}
 }
 
-// Renovate's own repo has its workflow's secret and variable, and Actions.
-func TestRenovateRepo(t *testing.T) {
-	repo := renovateForge(t, Forgejo, false)["Repo/"+RenovateRepo]
-	if repo == nil {
-		t.Fatal("no renovate Repo")
+// The forge sends the infra repo's issue and pull request events to the
+// operator, signed, at the path for its platform, and may reach it.
+func TestRenovateWebhook(t *testing.T) {
+	for forge, platform := range map[Forge]string{Forgejo: Forgejo.Name(), Gitea: Gitea.Name()} {
+		objs := renovateForge(t, forge, false)
+		for name, repo := range map[string]*unstructured.Unstructured{testCommitted: objs["Repo/infra"], testLive: objs[testLive]} {
+			hooks, _, _ := unstructured.NestedSlice(repo.Object, SPEC, "webhooks")
+			if len(hooks) != 2 {
+				t.Fatalf("%s, %s: webhooks %v", forge, name, hooks)
+			}
+			hook := hooks[1].(map[string]interface{})
+			want := "http://renovate-operator.renovate-operator.svc:8082/webhook/v1/" + platform +
+				"?namespace=renovate-operator&job=infra"
+			if hook[urlKey] != want || hook[TYPE] != platform {
+				t.Errorf("%s, %s: %v to %v, want %s", forge, name, hook[TYPE], hook[urlKey], want)
+			}
+			if hook["secretRef"].(map[string]interface{})[NAME] != renovateWebhookSecret {
+				t.Errorf("%s, %s: unsigned: %v", forge, name, hook)
+			}
+		}
+		for _, o := range objs {
+			if o.GetKind() != kindForge {
+				continue
+			}
+			hosts, _, _ := unstructured.NestedSlice(o.Object, SPEC, "webhookHosts")
+			if !slices.Contains(hosts, interface{}(renovateServiceHost())) || !slices.Contains(hosts, interface{}(ArgoServerHost)) {
+				t.Errorf("%s: webhookHosts %v", forge, hosts)
+			}
+		}
 	}
-	if org, _, _ := unstructured.NestedString(repo.Object, SPEC, "org", NAME); org != infraOrg {
-		t.Errorf("org %q", org)
+}
+
+// The RenovateJob runs the pinned image against infra/infra alone, as the
+// bot, and trusts the forge's CA without distrusting the public ones.
+func TestRenovateJob(t *testing.T) {
+	for forge, platform := range map[Forge]string{Forgejo: Forgejo.Name(), Gitea: Gitea.Name()} {
+		spec := renovateForge(t, forge, false)["RenovateJob/"+infraOrg].Object[SPEC].(map[string]interface{})
+		if spec["image"] != RenovateImage || !strings.Contains(RenovateImage, "@sha256:") {
+			t.Errorf("%s: image %v", forge, spec["image"])
+		}
+		if f := spec["discoveryFilters"].([]interface{}); len(f) != 1 || f[0] != "infra/infra" {
+			t.Errorf("%s: discovers %v", forge, f)
+		}
+		if p := spec["provider"].(map[string]interface{}); p[NAME] != platform || p["endpoint"] != "https://git.local.net/api/v1/" {
+			t.Errorf("%s: provider %v", forge, p)
+		}
+		env := map[string]map[string]interface{}{}
+		for _, e := range spec["extraEnv"].([]interface{}) {
+			e := e.(map[string]interface{})
+			env[e[NAME].(string)] = e
+		}
+		ref, _, _ := unstructured.NestedMap(env["RENOVATE_TOKEN"], "valueFrom", "secretKeyRef")
+		if ref[NAME] != renovateTokenSecret || ref[secretKeyKey] != SampleTokenKey {
+			t.Errorf("%s: token from %v", forge, ref)
+		}
+		if env["NODE_EXTRA_CA_CERTS"][valueKey] != "/etc/renovate-trust/ca.crt" || env["GIT_SSL_CAINFO"] != nil {
+			t.Errorf("%s: env %v", forge, env)
+		}
+		if env["RENOVATE_ONBOARDING"][valueKey] != "false" {
+			t.Errorf("%s: onboarding is on", forge)
+		}
 	}
-	if private, _, _ := unstructured.NestedBool(repo.Object, SPEC, "private"); !private {
-		t.Error("public")
+	// Without a CA there's no Secret to mount.
+	r := testRenovate(Forgejo)
+	r.CA = nil
+	if spec := r.job().Object[SPEC].(map[string]interface{}); spec["extraVolumes"] != nil || spec["extraVolumeMounts"] != nil {
+		t.Errorf("mounts a CA it doesn't have: %v", spec)
 	}
-	if actions, _, _ := unstructured.NestedBool(repo.Object, SPEC, "settings", "hasActions"); !actions {
-		t.Error("no Actions")
+	if oidc := r.Settings("id")[authKey].(map[string]interface{})["oidc"].(map[string]interface{}); oidc["caCert"] != nil {
+		t.Errorf("names a CA it doesn't have: %v", oidc)
 	}
-	secrets, _, _ := unstructured.NestedSlice(repo.Object, SPEC, "actions", "secrets")
-	if len(secrets) != 1 || secrets[0].(map[string]interface{})[NAME] != RenovateTokenVar {
-		t.Errorf("secrets %v", secrets)
+}
+
+// git trusts the CA for the forge only.
+func TestRenovateTrust(t *testing.T) {
+	data := testRenovate(Forgejo).trust().Object[DATA].(map[string]interface{})
+	for key, want := range map[string]string{
+		caCertKey:    "CA\n",
+		gitConfigKey: "[http \"https://git.local.net/\"]\n\tsslCAInfo = /etc/renovate-trust/ca.crt\n",
+	} {
+		got, err := base64.StdEncoding.DecodeString(data[key].(string))
+		if err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v", key, got, err)
+		}
 	}
-	ref := secrets[0].(map[string]interface{})["secretKeyRef"].(map[string]interface{})
-	if ref[NAME] != renovateTokenSecret || ref[secretKeyKey] != SampleTokenKey {
-		t.Errorf("secret ref %v", ref)
+}
+
+// The chart takes pivot's values and the generated ones, and the operator
+// may send the token only to the forge.
+func TestRenovateSettings(t *testing.T) {
+	r := testRenovate(Forgejo)
+	r.Remote = "Git.Local.Net:8443"
+	settings := r.Settings("client-id")
+	if _, err := chart.Releases[chart.RenovateOperator].ValuesWith(settings); err != nil {
+		t.Fatal(err)
 	}
-	vars, _, _ := unstructured.NestedSlice(repo.Object, SPEC, "actions", "variables")
-	if len(vars) != 1 || vars[0].(map[string]interface{})[valueKey] != "https://git.local.net/api/v1/" {
-		t.Errorf("variables %v", vars)
+	policy := settings["policy"].(map[string]interface{})
+	if hosts := policy["allowedHosts"].([]interface{}); policy[enabledKey] != true || len(hosts) != 1 || hosts[0] != "git.local.net" {
+		t.Errorf("policy %v", policy)
+	}
+	oidc := settings[authKey].(map[string]interface{})["oidc"].(map[string]interface{})
+	if oidc["clientId"] != "client-id" || oidc["redirectUrl"] != "https://renovate.local.net/auth/callback" {
+		t.Errorf("oidc %v", oidc)
 	}
 }
 
@@ -149,53 +258,6 @@ func TestNoRenovate(t *testing.T) {
 	}
 	if strings.Contains(string(b), RenovateBot) || strings.Contains(string(b), "hasActions") {
 		t.Errorf("Renovate without --renovate:\n%s", b)
-	}
-}
-
-// The workflow runs the pinned image on the forge's platform, with the
-// Repo's secret and variable, against infra/infra.
-func TestRenovateSource(t *testing.T) {
-	for forge, platform := range map[Forge]string{Forgejo: Forgejo.Name(), Gitea: Gitea.Name()} {
-		files := RenovateSource(forge)
-		raw, ok := files[forge.WorkflowsDir()+"/renovate.yaml"]
-		if !ok {
-			t.Fatalf("%s: no workflow in %v", forge, files)
-		}
-		// YAML 1.2, as the runners read it: in YAML 1.1, on is true.
-		var wf struct {
-			On   map[string]interface{} `yaml:"on"`
-			Jobs map[string]struct {
-				Container struct {
-					Image string `yaml:"image"`
-				} `yaml:"container"`
-				Steps []struct {
-					Run string            `yaml:"run"`
-					Env map[string]string `yaml:"env"`
-				} `yaml:"steps"`
-			} `yaml:"jobs"`
-		}
-		if err := yaml3.Unmarshal(raw, &wf); err != nil {
-			t.Fatalf("%s: %v", forge, err)
-		}
-		if _, ok := wf.On["schedule"]; !ok {
-			t.Errorf("%s: no schedule", forge)
-		}
-		job := wf.Jobs["renovate"]
-		if job.Container.Image != RenovateImage || !strings.Contains(RenovateImage, "@sha256:") {
-			t.Errorf("%s: image %q", forge, job.Container.Image)
-		}
-		env := job.Steps[0].Env
-		for k, want := range map[string]string{
-			"RENOVATE_PLATFORM":     platform,
-			"RENOVATE_REPOSITORIES": "infra/infra",
-			"RENOVATE_TOKEN":        "${{ secrets." + RenovateTokenVar + " }}",
-			"RENOVATE_ENDPOINT":     "${{ vars." + RenovateEndpointVar + " }}",
-			"RENOVATE_ONBOARDING":   "false",
-		} {
-			if env[k] != want {
-				t.Errorf("%s: %s = %q, want %q", forge, k, env[k], want)
-			}
-		}
 	}
 }
 
@@ -276,11 +338,4 @@ func TestRenovatePivotRow(t *testing.T) {
 	if rule["dependencyDashboardApproval"] != true || rule["matchDepNames"].([]interface{})[0] != manager["depNameTemplate"] {
 		t.Errorf("pivot's rule %v", rule)
 	}
-}
-
-// The User survives DeepCopy, which panics on Go types JSON doesn't have.
-func TestRenovateUserDeepCopy(t *testing.T) {
-	user := renovateForge(t, Forgejo, false)["User/"+RenovateBot]
-	_ = user.DeepCopy()
-	_ = renovateForge(t, Forgejo, false)["Repo/"+RenovateRepo].DeepCopy()
 }

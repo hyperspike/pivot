@@ -304,7 +304,7 @@ func TestRenderUpstream(t *testing.T) {
 			case ExternalDNS:
 				// Nor does it.
 				checkExternalDNS(t, m)
-			case VaultOperator, ExternalSecrets:
+			case VaultOperator, ExternalSecrets, RenovateOperator:
 				// Nor do they.
 				checkOwnNamespace(t, name, m)
 			case Gatekeeper:
@@ -342,6 +342,7 @@ func checkOwnNamespace(t *testing.T, name string, m *Manifests) {
 		ExternalSecrets: {
 			"ghcr.io/external-secrets/external-secrets:" + git.DefaultVersions.ExternalSecrets,
 		},
+		RenovateOperator: {"ghcr.io/mogenius/renovate-operator:" + git.DefaultVersions.RenovateOperator},
 	}[name]
 	if got := images(m.Objects); !reflect.DeepEqual(got, want) {
 		t.Errorf("the chart runs %v, want %v", got, want)

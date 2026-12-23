@@ -43,6 +43,9 @@ type Versions struct {
 	// ImageUpdater is Argo CD Image Updater's release. It's optional, like
 	// Crucible.
 	ImageUpdater string
+	// RenovateOperator is renovate-operator's release. It's optional,
+	// like Crucible.
+	RenovateOperator string
 	// Pivot is the release of pivot itself that ran, which the README
 	// lists if it's a release (see PivotRelease), so Renovate can say when
 	// there's a newer one. It isn't a component: Resolve leaves it alone.
@@ -65,18 +68,19 @@ func PivotRelease(version string) bool {
 // tested with. Bump them together, in their own commit, along with their
 // charts in chart.DefaultPins.
 var DefaultVersions = Versions{
-	ArgoCD:          "v3.6.4",
-	CertManager:     "v1.21.3",
-	ValkeyOperator:  "v0.6.0",
-	CNPG:            "v1.31.0",
-	ForgeOperator:   "v0.10.4",
-	Crucible:        "v0.3.0",
-	ArgoCDAgent:     "v0.11.1",
-	ExternalDNS:     "v0.24.0",
-	VaultOperator:   "v1.24.1",
-	ExternalSecrets: "v3.0.0",
-	Gatekeeper:      "v3.24.0",
-	ImageUpdater:    "v1.5.1",
+	ArgoCD:           "v3.6.4",
+	CertManager:      "v1.21.3",
+	ValkeyOperator:   "v0.6.0",
+	CNPG:             "v1.31.0",
+	ForgeOperator:    "v0.10.4",
+	Crucible:         "v0.3.0",
+	ArgoCDAgent:      "v0.11.1",
+	ExternalDNS:      "v0.24.0",
+	VaultOperator:    "v1.24.1",
+	ExternalSecrets:  "v3.0.0",
+	Gatekeeper:       "v3.24.0",
+	ImageUpdater:     "v1.5.1",
+	RenovateOperator: "7.2.0",
 }
 
 // component is one entry of Versions, with the GitHub repo it is released
@@ -102,6 +106,7 @@ func (v *Versions) components() []component {
 		{"external-secrets", "external-secrets/external-secrets", &v.ExternalSecrets, true},
 		{"gatekeeper", "open-policy-agent/gatekeeper", &v.Gatekeeper, true},
 		{"argocd-image-updater", "argoproj-labs/argocd-image-updater", &v.ImageUpdater, true},
+		{"renovate-operator", "mogenius/renovate-operator", &v.RenovateOperator, true},
 	}
 }
 

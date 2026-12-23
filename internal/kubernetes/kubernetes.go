@@ -121,9 +121,11 @@ type K8s struct {
 	// imageUpdater is whether CreateGitea gives Argo CD Image Updater its
 	// bot; see UseImageUpdater.
 	imageUpdater bool
-	// renovate is whether CreateGitea gives Renovate its bot and repo,
-	// for pivot run --renovate.
+	// renovate is whether CreateGitea lets Renovate's bot into the infra
+	// repo; see UseRenovate.
 	renovate bool
+	// renovatePlatform is what Renovate calls the forge.
+	renovatePlatform string
 	// clusterKinds and namespaces record what pivot applies, so the
 	// AppProject only allows those.
 	clusterKinds map[schema.GroupKind]struct{}
@@ -965,6 +967,9 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 			},
 		},
 	}
+	if k.renovate {
+		gitea.Object[SPEC].(map[string]interface{})["webhookHosts"] = append(WebhookHosts(), renovateServiceHost())
+	}
 	if img := forge.image(); img != "" {
 		gitea.Object[SPEC].(map[string]interface{})["image"] = img
 	}
@@ -1044,13 +1049,6 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 			return err
 		}
 	}
-	if k.renovate {
-		bot := k.renovateUser()
-		k.list[GITEA] = append(k.list[GITEA], bot)
-		if err := k.createForge("users", bot); err != nil {
-			return err
-		}
-	}
 	k.list[GITEA] = append(k.list[GITEA], org)
 	if err := k.createForge("orgs", org); err != nil {
 		return err
@@ -1061,15 +1059,7 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 	// which it does only after pivot's last push, main changes only
 	// through pull requests.
 	k.list[GITEA] = append(k.list[GITEA], k.infraRepo(nil))
-	if err := k.createNewForge("repoes", k.infraRepo([]string{user})); err != nil {
-		return err
-	}
-	if k.renovate {
-		repo := k.renovateRepo(domain)
-		k.list[GITEA] = append(k.list[GITEA], repo)
-		return k.createNewForge("repoes", repo)
-	}
-	return nil
+	return k.createNewForge("repoes", k.infraRepo([]string{user}))
 }
 
 // infraRepo returns the infra Repo, a protectedRepo.
@@ -1084,7 +1074,11 @@ func (k *K8s) infraRepo(pushers []string) *unstructured.Unstructured {
 	}
 	// Tells Argo CD about each push, so it needn't wait for its next poll
 	// (#230).
-	spec["webhooks"] = []interface{}{argoWebhook()}
+	webhooks := []interface{}{argoWebhook()}
+	if k.renovate {
+		webhooks = append(webhooks, k.renovateWebhook())
+	}
+	spec["webhooks"] = webhooks
 	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			APIVERSION: forgeAPIVersion,

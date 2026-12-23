@@ -33,12 +33,19 @@ type publicTLSSettings struct {
 	provider, zone, credentialsFile   string
 	externalDNS, serverSet, solverSet bool
 	remote, argoHost                  string
-	readFile                          func(string) ([]byte, error)
+	// renovateHost is empty without --renovate.
+	renovateHost string
+	readFile     func(string) ([]byte, error)
 }
 
 // publicTLSFromFlags reads pivot run's --acme-* and --dns-* settings.
 func publicTLSFromFlags(cmd *cobra.Command) (publicTLS, error) {
+	renovateHost := ""
+	if viper.GetBool("PIVOT_RENOVATE") {
+		renovateHost = viper.GetString("PIVOT_RENOVATE_HOST")
+	}
 	return parsePublicTLS(publicTLSSettings{
+		renovateHost:    renovateHost,
 		email:           viper.GetString("PIVOT_ACME_EMAIL"),
 		server:          viper.GetString("PIVOT_ACME_SERVER"),
 		solver:          viper.GetString("PIVOT_ACME_SOLVER"),
@@ -102,7 +109,11 @@ func parsePublicTLS(s publicTLSSettings) (publicTLS, error) {
 		if err := out.DNS.Validate(); err != nil {
 			return out, err
 		}
-		for _, h := range []struct{ flag, host string }{{"--remote", s.remote}, {"--argocd-host", s.argoHost}} {
+		for _, h := range []struct{ flag, host string }{{"--remote", s.remote}, {"--argocd-host", s.argoHost},
+			{"--renovate-host", s.renovateHost}} {
+			if h.host == "" {
+				continue
+			}
 			if host := hostOnly(h.host); !out.DNS.InZone(host) {
 				return out, fmt.Errorf("%s %s isn't in --dns-zone %s", h.flag, host, s.zone)
 			}

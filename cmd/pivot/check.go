@@ -82,6 +82,13 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 			if iu, _ := cmd.Flags().GetBool("image-updater"); iu && versions.ImageUpdater == "" {
 				versions.ImageUpdater = git.DefaultVersions.ImageUpdater
 			}
+			if rn, _ := cmd.Flags().GetBool("renovate"); rn && versions.RenovateOperator == "" {
+				versions.RenovateOperator = git.DefaultVersions.RenovateOperator
+			}
+			if versions.RenovateOperator != "" {
+				checks = append(checks, checkResolves("--renovate-host",
+					flagOrEnv(cmd, "renovate-host", envOf["renovate-host"])))
+			}
 			if s, _ := cmd.Flags().GetString("secrets"); s == kubernetes.SecretsOpenBao && versions.VaultOperator == "" {
 				versions.VaultOperator = git.DefaultVersions.VaultOperator
 				versions.ExternalSecrets = git.DefaultVersions.ExternalSecrets
@@ -106,10 +113,11 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 
 // envOf names the environment variable pivot run reads each flag from.
 var envOf = map[string]string{
-	"remote":      "PIVOT_REMOTE",
-	"argocd-host": "PIVOT_ARGOCD_HOST",
-	"namespace":   "PIVOT_NAMESPACE",
-	"forge":       "PIVOT_FORGE",
+	"remote":        "PIVOT_REMOTE",
+	"argocd-host":   "PIVOT_ARGOCD_HOST",
+	"renovate-host": "PIVOT_RENOVATE_HOST",
+	"namespace":     "PIVOT_NAMESPACE",
+	"forge":         "PIVOT_FORGE",
 }
 
 // flagOrEnv returns the flag's value if it was given, then env's, and then
@@ -421,6 +429,10 @@ func init() {
 		"--gatekeeper passed to pivot run: check Gatekeeper's chart too [env PIVOT_GATEKEEPER]")
 	checkCmd.Flags().Bool("image-updater", false,
 		"--image-updater passed to pivot run: check Argo CD Image Updater's chart too [env PIVOT_IMAGE_UPDATER]")
+	checkCmd.Flags().Bool("renovate", false,
+		"--renovate passed to pivot run: check renovate-operator's chart too [env PIVOT_RENOVATE]")
+	checkCmd.Flags().String("renovate-host", "renovate.local.net",
+		"--renovate-host passed to pivot run, checked with --renovate [env PIVOT_RENOVATE_HOST]")
 	checkCmd.Flags().String("secrets", "",
 		"--secrets passed to pivot run: check vault-operator's and External Secrets Operator's charts too "+
 			"[env PIVOT_SECRETS]")

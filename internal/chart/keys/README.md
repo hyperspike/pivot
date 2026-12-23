@@ -54,6 +54,14 @@ cosign verify ghcr.io/external-secrets/charts/external-secrets:<version> \
   --certificate-identity https://github.com/external-secrets/external-secrets/.github/workflows/helm.yml@refs/heads/main
 ```
 
+renovate-operator's chart is signed by its release workflow, on the tag:
+
+```sh
+cosign verify ghcr.io/mogenius/helm-charts/renovate-operator:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/mogenius/renovate-operator/'
+```
+
 Pin the digest of each one's chart layer, as for argocd-agent.
 
 Gatekeeper's chart is signed neither way. It's published only in a classic
