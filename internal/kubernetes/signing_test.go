@@ -124,7 +124,7 @@ func TestInfraRepoMergeStylesAndProtection(t *testing.T) {
 	}
 	live := k.infraRepo([]string{"pivot"})
 
-	for name, repo := range map[string]*unstructured.Unstructured{"committed": committed, "live": live} {
+	for name, repo := range map[string]*unstructured.Unstructured{testCommitted: committed, testLive: live} {
 		settings, _, _ := unstructured.NestedMap(repo.Object, SPEC, "settings")
 		for key, want := range map[string]bool{
 			"hasPullRequests":           true,
@@ -163,7 +163,7 @@ func TestInfraRepoMergeStylesAndProtection(t *testing.T) {
 		!reflect.DeepEqual(p["pushAllowlistUsers"], []interface{}{"pivot"}) {
 		t.Errorf("live protection = %v, want only pivot to push", p)
 	}
-	for name, repo := range map[string]*unstructured.Unstructured{"committed": committed, "live": live} {
+	for name, repo := range map[string]*unstructured.Unstructured{testCommitted: committed, testLive: live} {
 		if p := protection(repo); p["blockOnRejectedReviews"] != true {
 			t.Errorf("%s: blockOnRejectedReviews = %v, want true", name, p["blockOnRejectedReviews"])
 		}

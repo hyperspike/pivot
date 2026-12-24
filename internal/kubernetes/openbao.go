@@ -104,7 +104,7 @@ func openBaoObjects() []*unstructured.Unstructured {
 		// openbao-unseal-keys, in this namespace.
 		role(openBaoName, OpenBaoNamespace, []interface{}{map[string]interface{}{
 			"apiGroups": []interface{}{""},
-			"resources": []interface{}{"secrets"},
+			"resources": []interface{}{secretsKey},
 			"verbs":     []interface{}{"get", "list", "create", "update", "patch"},
 		}}),
 		roleBinding(openBaoName, OpenBaoNamespace, openBaoName, openBaoName, OpenBaoNamespace),
@@ -238,7 +238,7 @@ func openBaoConfig() map[string]interface{} {
 				},
 			},
 		}},
-		"secrets": []interface{}{
+		secretsKey: []interface{}{
 			map[string]interface{}{
 				PATH: "secret", TYPE: "kv", descriptionKey: "Apps' secrets, under their namespace's name.",
 				"options": map[string]interface{}{"version": int64(2)},

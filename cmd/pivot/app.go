@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -228,6 +229,11 @@ func appScaffold(repo *git.Spool, o appOptions, s *sample) (map[string][]byte, e
 	}
 	if err := git.CheckApp(initYAML, kubernetes.Project, o.app); err != nil {
 		return nil, err
+	}
+	// A component pivot didn't install still owns its directory's name:
+	// the forge protects Argo CD's overrides there, and Renovate skips it.
+	if slices.Contains(kubernetes.PivotDirs(), o.app.Name) {
+		return nil, fmt.Errorf("%w: %s is the directory of one of pivot's components", git.ErrNotApp, o.app.Name)
 	}
 	if _, err := os.Stat(filepath.Join(o.dir, o.app.Name)); err == nil {
 		return nil, fmt.Errorf("%w: %s/%s already exists", git.ErrNotApp, o.dir, o.app.Name)

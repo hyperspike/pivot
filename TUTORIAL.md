@@ -240,7 +240,7 @@ The push runs the repo's workflow on the forge's runners. It builds the image an
     ```bash
     git -C infra fetch local && git -C infra log --show-signature -1 local/main
     ```
-    If you merged within a minute or two of `pivot run` finishing, ArgoCD may not have loaded the forge's key yet; the error clears on the next refresh (at most 3 minutes, or **Refresh** in the UI).
+    `pivot run` waits for ArgoCD to load the forge's key before it finishes. If it warned that it hadn't, run `pivot check`; if that says the repo server still lacks a key, restart it with `kubectl -n argocd rollout restart deployment argocd-repo-server`.
 *   **`pivot run` can't fetch the forge's signing key**: check the Forge's `SigningReady` condition. pivot gives up at once if the forge refuses the request or serves a key it can't read, and otherwise keeps trying for about 3 minutes.
     ```bash
     kubectl -n pivot get forge forgejo -o jsonpath='{.status.conditions[?(@.type=="SigningReady")]}'

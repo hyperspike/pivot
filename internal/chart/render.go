@@ -54,6 +54,8 @@ var Releases = map[string]Release{
 	// ImageUpdaters name, in its own namespace: Argo CD's.
 	ImageUpdater: {Name: ImageUpdater, Namespace: "argocd"},
 	ExternalDNS:  {Name: ExternalDNS, Namespace: ExternalDNS},
+	// On its own: it may read and change every Secret in its namespace.
+	RenovateOperator: {Name: RenovateOperator, Namespace: RenovateOperator},
 	// vault-operator runs OpenBao in its own namespace, and the directory,
 	// Application and namespace are named for what it runs.
 	VaultOperator:   {Name: "openbao", Namespace: "openbao"},

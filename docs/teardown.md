@@ -7,7 +7,7 @@ pivot uninstall --dry-run   # print what it would delete, and stop
 pivot uninstall             # print it, ask you to type the context's name, then delete
 ```
 
-> `pivot uninstall` hasn't been run against a live cluster end to end yet. Try it on a test cluster first. Before you start, read [Disaster recovery](disaster-recovery.md) if you want to keep anything.
+> `pivot uninstall` has been run end to end on a test cluster, with Forgejo, `--image-updater` and `--renovate`, but not with the other options. Try it on a test cluster first. Before you start, read [Disaster recovery](disaster-recovery.md) if you want to keep anything.
 
 ## Why the order matters
 
@@ -25,10 +25,10 @@ It lists every object on the cluster and keeps the ones that are pivot's:
 
 Then it deletes them in stages, waiting until each stage's objects, and what they own, are gone before starting the next:
 
-1. **Stop Argo CD.** Its controllers are scaled to zero, then its Applications, ApplicationSets and AppProjects are deleted with Argo CD's finalizers removed, so Argo CD deletes nothing of what they deployed. While the ApplicationSet controller runs, it could put a finalizer back on an Application it generated.
-2. **The forge.** Its users, orgs, repos and OAuth apps, then the `Forge`, then the forge's namespace, while forge-operator, valkey-operator and CloudNativePG still run.
+1. **Stop Argo CD.** Its controllers are scaled to zero, the application controller first, so self-heal can't scale the others back up, then its Applications, ApplicationSets and AppProjects are deleted with Argo CD's finalizers removed, so Argo CD deletes nothing of what they deployed. While the ApplicationSet controller runs, it could put a finalizer back on an Application it generated.
+2. **The forge.** Its Actions runner, if there is one, then the `Forge`, then its users, orgs, repos and OAuth apps, then the forge's namespace, while forge-operator, valkey-operator and CloudNativePG still run. The `Forge` goes before what's in it: while it's there, forge-operator deletes each org and user from the forge first, and the forge refuses to delete an org that owns packages, as `infra` owns the charts.
 3. **The operators' remaining custom resources**, such as the forge's Valkey, Argo CD's (`argocd-redis`), and the database.
-4. **Each component**, in the reverse of the order `pivot run` installed them: Gatekeeper, with its policies and the constraints' CRDs, external-dns and External Secrets Operator if they're there, forge-operator, CloudNativePG, Argo CD (with argocd-agent's principal and Image Updater, and Image Updater's CRD), valkey-operator, then OpenBao if it's there. Each one's webhook configurations go first and its namespace last.
+4. **Each component**, in the reverse of the order `pivot run` installed them: Gatekeeper, with its policies and the constraints' CRDs, renovate-operator, external-dns and External Secrets Operator if they're there, forge-operator, CloudNativePG, Argo CD (with argocd-agent's principal and Image Updater, and Image Updater's CRD), valkey-operator, then OpenBao if it's there. Each one's webhook configurations go first and its namespace last.
 5. **cert-manager's custom resources**, the pivot CA among them, then cert-manager.
 6. **Anything else `pivot run` created**, then **the components' CRDs**.
 
@@ -61,20 +61,21 @@ These are the same steps, run with `kubectl`. Run them from the directory that h
 
 `infra/<component>/` holds only the component's namespace and values; Argo CD renders the chart. So `kubectl delete -k infra/<component>` deletes the namespace, and with it the namespaced objects, but not the chart's cluster-scoped objects: its ClusterRoles, ClusterRoleBindings, webhook configurations and CRDs. Step 4 finds those by Argo CD's tracking annotation. It needs [`jq`](https://jqlang.org/).
 
-1. **Stop Argo CD reconciling.** Scale its controllers to zero first. pivot's Applications have no deletion finalizer, so deleting them leaves their objects in place. If you added `resources-finalizer.argocd.argoproj.io` to any, remove it before deleting them.
+1. **Stop Argo CD reconciling.** Scale its controllers to zero first, and its application controller before the others, or its self-heal scales them back up. pivot's Applications have no deletion finalizer, so deleting them leaves their objects in place. If you added `resources-finalizer.argocd.argoproj.io` to any, remove it before deleting them.
 
    ```bash
+   kubectl -n argocd scale statefulset argocd-application-controller --replicas=0
+   kubectl -n argocd wait pod -l app.kubernetes.io/name=argocd-application-controller --for=delete --timeout=2m
    kubectl -n argocd scale statefulset,deployment --all --replicas=0
    kubectl -n argocd delete applicationsets --all
    kubectl -n argocd delete applications --all
    ```
 
-2. **Delete the forge and its resources** while forge-operator, CloudNativePG and valkey-operator are still running, and wait for them to go:
+2. **Delete the forge and its resources** while forge-operator, CloudNativePG and valkey-operator are still running, and wait for them to go. The `Forge` goes first: while it's there, the forge refuses to delete `infra`, which owns the charts' packages:
 
    ```bash
-   kubectl -n pivot delete repoes,orgs,users --all --wait
-   kubectl -n argocd delete oauthapps --all --wait
    kubectl -n pivot delete forges --all --wait
+   kubectl delete repoes.hyperspike.io,orgs.hyperspike.io,users.hyperspike.io,oauthapps.hyperspike.io --all-namespaces --all --wait
    kubectl delete namespace pivot
    ```
 

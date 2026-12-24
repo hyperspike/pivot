@@ -64,7 +64,7 @@ func TestGiteaSendsWebhookToArgo(t *testing.T) {
 	}
 
 	committed := k.list[GITEA][len(k.list[GITEA])-1]
-	for name, repo := range map[string]*unstructured.Unstructured{"committed": committed, "live": k.infraRepo([]string{"pivot"})} {
+	for name, repo := range map[string]*unstructured.Unstructured{testCommitted: committed, testLive: k.infraRepo([]string{"pivot"})} {
 		hooks, _, _ := unstructured.NestedSlice(repo.Object, SPEC, "webhooks")
 		if len(hooks) != 1 {
 			t.Fatalf("%s: webhooks = %v", name, hooks)

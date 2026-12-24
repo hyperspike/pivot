@@ -100,7 +100,7 @@ func (k *K8s) imageUpdaterUser(forge Forge) *unstructured.Unstructured {
 	}
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: forgeAPIVersion,
-		KIND:       "User",
+		KIND:       kindUser,
 		METADATA:   map[string]interface{}{NAME: ImageUpdaterBot, NAMESPACE: k.namespace},
 		SPEC: map[string]interface{}{
 			"bot":      true,
@@ -139,7 +139,9 @@ func imageUpdaterTeam() map[string]interface{} {
 // write access can push them too: the admin team, who can push anything
 // through a pull request anyway.
 func allowImageUpdater(spec map[string]interface{}) {
-	spec["collaborators"] = []interface{}{map[string]interface{}{"user": ImageUpdaterBot, permissionKey: "write"}}
+	collaborators, _ := spec["collaborators"].([]interface{})
+	spec["collaborators"] = append(collaborators,
+		map[string]interface{}{"user": ImageUpdaterBot, permissionKey: "write"})
 	for _, p := range spec["branchProtections"].([]interface{}) {
 		p := p.(map[string]interface{})
 		p["unprotectedFilePatterns"] = ImageUpdaterWriteBack
@@ -157,17 +159,30 @@ func allowImageUpdater(spec map[string]interface{}) {
 // it lets a push change only unprotected files, and a pull request that
 // changes them can't be merged either.
 func imageUpdaterProtected() string {
+	dirs := PivotDirs()
+	patterns := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		patterns = append(patterns, dir+"/.argocd-source*.yaml")
+	}
+	return strings.Join(patterns, ";")
+}
+
+// PivotDirs are the infra repo's directories of the pivot AppProject's
+// Applications, sorted: init/, the forge's, workloads/,
+// gatekeeper-policies/ and every component's, whether pivot run installed
+// it or not. Apps pivot app add adds are in directories of their own.
+func PivotDirs() []string {
 	dirs := map[string]bool{INIT: true, Forgejo.Name(): true, Gitea.Name(): true, Workloads: true,
 		GatekeeperPolicies: true}
 	for _, r := range chart.Releases {
 		dirs[r.Name] = true
 	}
-	patterns := make([]string, 0, len(dirs))
+	out := make([]string, 0, len(dirs))
 	for dir := range dirs {
-		patterns = append(patterns, dir+"/.argocd-source*.yaml")
+		out = append(out, dir)
 	}
-	sort.Strings(patterns)
-	return strings.Join(patterns, ";")
+	sort.Strings(out)
+	return out
 }
 
 // ImageUpdaterSettings are the values pivot generates for Image Updater:

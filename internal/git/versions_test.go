@@ -31,6 +31,7 @@ func TestResolveDefaults(t *testing.T) {
 	want.ExternalSecrets = ""
 	want.Gatekeeper = ""
 	want.ImageUpdater = ""
+	want.RenovateOperator = ""
 	if got != want {
 		t.Errorf("Resolve() = %+v, want %+v", got, want)
 	}
@@ -163,5 +164,17 @@ func TestUnpushed(t *testing.T) {
 	}
 	if len(got) != 2 || !strings.HasSuffix(got[0], " add c") || !strings.HasSuffix(got[1], " add b") {
 		t.Errorf("Unpushed() = %q, want add c, add b", got)
+	}
+}
+
+// The README lists pivot itself only when a release ran, in a row
+// ReadmeVersion reads like a component's.
+func TestMarkdownPivot(t *testing.T) {
+	for version, want := range map[string]string{"v0.8.0": "v0.8.0", "v0.8.0-rc.1": "v0.8.0-rc.1", "3a3753a": "", "": ""} {
+		md := Versions{ArgoCD: DefaultVersions.ArgoCD, Pivot: version}.Markdown()
+		got, ok := ReadmeVersion([]byte(md), PivotRepo)
+		if got != want || ok != (want != "") {
+			t.Errorf("pivot %q: README lists %q (%v), want %q", version, got, ok, want)
+		}
 	}
 }

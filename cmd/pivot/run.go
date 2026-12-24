@@ -105,6 +105,14 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("check --actions", "error", err)
 			}
 		}
+		renovate := viper.GetBool("PIVOT_RENOVATE")
+		renovateHost := viper.GetString("PIVOT_RENOVATE_HOST")
+		if renovate {
+			if err := checkRenovateHost(renovateHost, viper.GetString("PIVOT_REMOTE"),
+				viper.GetString("PIVOT_ARGOCD_HOST")); err != nil {
+				log.Fatalw("check --renovate-host", "error", err)
+			}
+		}
 		pass, err := readPassword(cmd.Flag("password-file").Value.String())
 		if err != nil {
 			log.Fatalw("failed to read password", "error", err)
@@ -335,6 +343,15 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		}
 		user := viper.GetString("PIVOT_USER")
 		valkey := viper.GetBool("PIVOT_VALKEY")
+		renovateSettings := kubernetes.Renovate{Host: renovateHost, Remote: remote, Forge: forge, CA: ca}
+		if public.ACME != nil {
+			renovateSettings.CA = public.ACME.Roots
+		}
+		if renovate {
+			if err := prepareRenovate(in, renovateSettings); err != nil {
+				log.Fatalw("failed to set up Renovate", "error", err)
+			}
+		}
 		if err := k8s.CreateGitea(forge, user, pass, readerPass, remote, valkey); err != nil {
 			log.Fatalw("failed to create "+forge.Title(), "error", err)
 		}
@@ -430,8 +447,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to add "+forge.Title()+"'s signing key to Argo CD's values", "error", err)
 			}
 			// repo-server sees the patch only once the kubelet refreshes
-			// its mounted ConfigMap, a minute or so later. That needn't
-			// hold up the handoff: every commit pivot pushes is signed by
+			// its mounted ConfigMap, a minute or so later, which
+			// WaitRepoServerKeys waits for last. That needn't hold up the
+			// handoff: every commit pivot pushes is signed by
 			// its own key, which Argo CD has trusted since it was
 			// installed. Only the first merge needs Gitea's key, and a
 			// comparison that fails before it loads passes on the next
@@ -476,6 +494,13 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			log.Infow("dry run: no forge to fetch its signing key from, so the pivot AppProject "+
 				"doesn't trust it", "pivot", pivotKey.ID, "image-updater", botKey.ID)
 		}
+		// After the forge is up, and before the AppProject, which allows
+		// the kinds and namespaces applied so far.
+		if renovate {
+			if err := installRenovate(ctx, in, renovateSettings); err != nil {
+				log.Fatalw("failed to install renovate-operator", "error", err)
+			}
+		}
 		var signingKeyIDs []string
 		for _, key := range signingKeys {
 			signingKeyIDs = append(signingKeyIDs, key.SignerIDs...)
@@ -507,6 +532,13 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to push the Argo CD handoff to "+forge.Title()+", so Argo CD can't sync init/. "+
 					"Run `pivot proxy`, then `git -C "+repoDir+" push local main`",
 					"error", err, "unpushed", unpushed)
+			}
+			// Argo CD refuses the forge's signed merges until then. The
+			// handoff is done, so a failure here isn't pivot run's.
+			log.Info("waiting for Argo CD's repo server to trust the forge's signing key")
+			if err := k8s.WaitRepoServerKeys(); err != nil {
+				log.Warnw("Argo CD's repo server may not trust "+forge.Title()+"'s signing key yet, and refuses "+
+					"its merges until it does; run `pivot check`", "error", err)
 			}
 		}
 	},
@@ -693,18 +725,20 @@ func pushWithRetry(log *zap.SugaredLogger, push func() error) error {
 func versionsFromFlags() git.Versions {
 	vaultOperator, externalSecrets := openBaoVersions()
 	return git.Versions{
-		ArgoCD:          viper.GetString("PIVOT_ARGOCD_VERSION"),
-		CertManager:     viper.GetString("PIVOT_CERT_MANAGER_VERSION"),
-		ValkeyOperator:  viper.GetString("PIVOT_VALKEY_OPERATOR_VERSION"),
-		CNPG:            viper.GetString("PIVOT_CNPG_VERSION"),
-		ForgeOperator:   viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
-		Crucible:        crucibleVersion(),
-		ArgoCDAgent:     agentVersion(),
-		ExternalDNS:     externalDNSVersion(),
-		Gatekeeper:      gatekeeperVersion(),
-		ImageUpdater:    imageUpdaterVersion(),
-		VaultOperator:   vaultOperator,
-		ExternalSecrets: externalSecrets,
+		ArgoCD:           viper.GetString("PIVOT_ARGOCD_VERSION"),
+		CertManager:      viper.GetString("PIVOT_CERT_MANAGER_VERSION"),
+		ValkeyOperator:   viper.GetString("PIVOT_VALKEY_OPERATOR_VERSION"),
+		CNPG:             viper.GetString("PIVOT_CNPG_VERSION"),
+		ForgeOperator:    viper.GetString("PIVOT_FORGE_OPERATOR_VERSION"),
+		Crucible:         crucibleVersion(),
+		ArgoCDAgent:      agentVersion(),
+		ExternalDNS:      externalDNSVersion(),
+		Gatekeeper:       gatekeeperVersion(),
+		ImageUpdater:     imageUpdaterVersion(),
+		RenovateOperator: renovateVersion(),
+		Pivot:            Version,
+		VaultOperator:    vaultOperator,
+		ExternalSecrets:  externalSecrets,
 	}
 }
 
@@ -889,6 +923,11 @@ func init() {
 	runCmd.Flags().Bool("image-updater", false,
 		"install Argo CD Image Updater, which commits new image tags from the forge's registry to main "+
 			"as a bot with its own signing key (see docs/image-updater.md) [env PIVOT_IMAGE_UPDATER]")
+	runCmd.Flags().Bool("renovate", false,
+		"install renovate-operator, which runs Renovate as a bot that opens pull requests for the apps' "+
+			"dependencies and says when pivot has a new release (see docs/renovate.md) [env PIVOT_RENOVATE]")
+	runCmd.Flags().String("renovate-host", "renovate.local.net",
+		"host of renovate-operator's UI, with --renovate [env PIVOT_RENOVATE_HOST]")
 	runCmd.Flags().Bool("actions", false,
 		"run Actions runners for the infra org's repos, in user namespaces; needs Kubernetes 1.33+ "+
 			"and nodes that support them (see docs/actions.md) [env PIVOT_ACTIONS]")
@@ -914,6 +953,8 @@ func init() {
 		{"gatekeeper", "PIVOT_GATEKEEPER"},
 		{"actions", "PIVOT_ACTIONS"},
 		{"image-updater", "PIVOT_IMAGE_UPDATER"},
+		{"renovate", "PIVOT_RENOVATE"},
+		{"renovate-host", "PIVOT_RENOVATE_HOST"},
 		{"notify", "PIVOT_NOTIFY"},
 		{"notify-to", "PIVOT_NOTIFY_TO"},
 		{"notify-credentials-file", "PIVOT_NOTIFY_CREDENTIALS_FILE"},
