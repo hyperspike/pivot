@@ -222,7 +222,7 @@ func TestImageUpdaterProtected(t *testing.T) {
 		t.Errorf("protectedFilePatterns is %d characters; forge-operator takes 1024", len(patterns))
 	}
 	split := strings.Split(patterns, ";")
-	globs := make([]glob.Glob, 0, len(split))
+	globs := make([]*glob.Pattern, 0, len(split))
 	for _, p := range split {
 		g, err := glob.Compile(strings.ToLower(p), '.', '/')
 		if err != nil {
