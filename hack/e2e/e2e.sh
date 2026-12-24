@@ -82,6 +82,14 @@ diagnostics() {
 	kubectl get ingress -A -o wide >"$d/ingresses.txt" 2>&1 || true
 	kubectl get applications,applicationsets,appprojects -n "$ARGOCD" -o yaml >"$d/argocd-apps.yaml" 2>&1 || true
 	kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' >"$d/Corefile" 2>&1 || true
+	# Which keys Argo CD trusts, which of them the kubelet mounted in the repo
+	# server, which it imported, and what the kubelet logged.
+	{
+		kubectl get configmap argocd-gpg-keys-cm -n "$ARGOCD" -o json | jq -r '.metadata.resourceVersion, (.data // {} | keys[])'
+		kubectl exec -n "$ARGOCD" deploy/argocd-repo-server -c repo-server -- ls -laR --time-style=full-iso /app/config/gpg/source
+		kubectl exec -n "$ARGOCD" deploy/argocd-repo-server -c repo-server -- gpg --homedir /app/config/gpg/keys --list-keys
+	} >"$d/keyring.txt" 2>&1 || true
+	docker exec "$CLUSTER-control-plane" journalctl -u kubelet --no-pager >"$d/kubelet.txt" 2>&1 || true
 	(cd "$WORK" && "$PIVOT" check) >"$d/pivot-check.txt" 2>&1 || true
 	local ns pod
 	kubectl get pods -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name 2>/dev/null |
