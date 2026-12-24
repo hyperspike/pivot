@@ -23,6 +23,13 @@ import (
 // testAdmin is the admin user the tests bootstrap with.
 const testAdmin = "pivot"
 
+// testCommitted names the committed Repo, beside the live one.
+const testCommitted = "committed"
+
+// testLive names the live Repo, which lets the admin push while pivot
+// bootstraps.
+const testLive = "live"
+
 // imageUpdaterForge runs CreateGitea for forge with --image-updater, and
 // returns the objects it commits, by kind and name.
 func imageUpdaterForge(t *testing.T, forge Forge) map[string]*unstructured.Unstructured {
@@ -37,7 +44,7 @@ func imageUpdaterForge(t *testing.T, forge Forge) map[string]*unstructured.Unstr
 		objs[o.GetKind()+"/"+o.GetName()] = o
 	}
 	// The live Repo, which lets the admin push while pivot bootstraps.
-	objs["live"] = k.infraRepo([]string{testAdmin})
+	objs[testLive] = k.infraRepo([]string{testAdmin})
 	return objs
 }
 
@@ -130,7 +137,7 @@ func TestImageUpdaterTeam(t *testing.T) {
 // apply to it.
 func TestImageUpdaterRepo(t *testing.T) {
 	objs := imageUpdaterForge(t, Forgejo)
-	for name, repo := range map[string]*unstructured.Unstructured{"committed": objs["Repo/infra"], "live": objs["live"]} {
+	for name, repo := range map[string]*unstructured.Unstructured{testCommitted: objs["Repo/infra"], testLive: objs[testLive]} {
 		collaborators, _, _ := unstructured.NestedSlice(repo.Object, SPEC, "collaborators")
 		if len(collaborators) != 1 {
 			t.Fatalf("%s: collaborators %v", name, collaborators)

@@ -1,0 +1,58 @@
+# Values for the renovate-operator chart, installed with pivot run
+# --renovate. It runs Renovate as Jobs, from the RenovateJobs in this
+# directory's renovate.yaml: see docs/renovate.md.
+
+# Without it, the release name is in every object's name twice.
+fullnameOverride: renovate-operator
+
+# The CRDs as part of the chart, which Argo CD tracks, and not from a hook
+# Job, which would run again on every sync, with an image of its own.
+crd:
+  mode: template
+
+# Only its own namespace. The chart's default is a ClusterRole that can read,
+# change and delete every Secret in the cluster by name.
+rbac:
+  ownNamespaceOnly: true
+
+# Sessions, the last run's logs and Renovate's package cache, which runs
+# share, are in the Valkey in renovate.yaml.
+externalKeyValueStore:
+  host: renovate-valkey
+  existingSecret:
+    name: renovate-valkey
+    passwordKey: password
+config:
+  forwardCacheToJobs: true
+  logStorage:
+    mode: valkey
+  # Finished Jobs go after a day; their logs are in the Valkey.
+  jobTTLSecondsAfterFinished: 86400
+extraEnv:
+  # So a restart of the operator doesn't sign everyone out.
+  - name: OIDC_SESSION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: renovate-valkey
+        key: session-key
+
+# The infra org's teams, as the forge names them in the groups claim: the
+# same access they have in Argo CD. Anyone else who signs in sees nothing.
+authorization:
+  defaults:
+    adminGroups:
+      - infra:admin
+    readerGroups:
+      - infra:readers
+
+# The forge calls it in the cluster, so it has no Ingress.
+webhook:
+  enabled: true
+  port: 8082
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

@@ -25,7 +25,7 @@
 
 ## Checking first
 
-`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote`, `--argocd-host`, `--forge`, `--crucible`, `--external-dns`, `--gatekeeper` and `--image-updater` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
+`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote`, `--argocd-host`, `--forge`, `--crucible`, `--external-dns`, `--gatekeeper`, `--image-updater`, `--renovate` and `--renovate-host` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
 
 On a hub (`--crucible`), workload clusters connect to argocd-agent's principal on port 443 of a `LoadBalancer` Service, so the cluster needs a load balancer implementation, and the name in `--agent-host` a DNS record for it.
 
@@ -39,7 +39,7 @@ They pull their git repos from `--workload-git-host`, which the same ingress con
 | IngressClass | there's none, so no ingress controller is installed |
 | namespaces `pivot` and `argocd` | either exists already (warn): `pivot run` doesn't reconcile an earlier run |
 | `infra/` | it exists, so `pivot run` won't start |
-| `--remote`, `--argocd-host` | the name doesn't resolve from your workstation (warn) |
+| `--remote`, `--argocd-host`, and `--renovate-host` with `--renovate` | the name doesn't resolve from your workstation (warn) |
 | each chart | it can't be pulled from its registry, fails its digest or signature check, or doesn't render for the cluster's Kubernetes version. It checks the releases `pivot run` would install, so it reads the same `PIVOT_*_VERSION` variables, and renders Argo CD with values shaped like the ones `pivot run` generates |
 
 Two checks can only warn. pivot resolves `--remote` and `--argocd-host` from your workstation, but Argo CD needs them to resolve from inside the cluster, and checking that would mean running a pod there. Egress to the container registries the images come from isn't checked at all.

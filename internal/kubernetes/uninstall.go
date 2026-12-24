@@ -63,6 +63,11 @@ func (k *K8s) components() []component {
 		// The forge's Application is named after its Forge: forgejo, or
 		// gitea, as pivot v0.6.0 and earlier named every Forge.
 		{name: GITEA, apps: []string{Forgejo.Name(), Gitea.Name(), Workloads}, namespaces: []string{k.namespace}},
+		// Its bot and its Valkey need forge-operator and valkey-operator
+		// to go, as the forge does.
+		{name: r[chart.RenovateOperator].Name, apps: []string{r[chart.RenovateOperator].Name},
+			namespaces: []string{r[chart.RenovateOperator].Namespace},
+			crdGroups:  []string{renovateGroup}},
 		// Its records stay in the DNS zone: its policy never deletes
 		// them.
 		{name: r[chart.ExternalDNS].Name, apps: []string{r[chart.ExternalDNS].Name},

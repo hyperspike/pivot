@@ -83,6 +83,8 @@ Flags:
       --password-file string              file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
       --profile string                    how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD server, repo server and ApplicationSet controller, Argo CD's cache with Sentinel, and a Valkey for the forge) [env PIVOT_PROFILE] (default "standard")
   -r, --remote string                     remote repository [env PIVOT_REMOTE] (default "git.local.net")
+      --renovate[=true|false]             install renovate-operator, which runs Renovate as a bot that opens pull requests for the apps' dependencies and says when pivot has a new release (see docs/renovate.md) [env PIVOT_RENOVATE]
+      --renovate-host string              host of renovate-operator's UI, with --renovate [env PIVOT_RENOVATE_HOST] (default "renovate.local.net")
       --secrets string                    where secrets are kept: openbao runs OpenBao as the pivot CA, and External Secrets Operator to sync apps' secrets from it (the pivot CA's key is in a Secret if not set) [env PIVOT_SECRETS]
   -u, --user string                       remote user [env PIVOT_USER] (default "pivot")
   -k, --valkey[=true|false]               run a Valkey for the forge's cache, sessions and queue; --profile ha always does [env PIVOT_VALKEY]
@@ -144,6 +146,8 @@ By default, the Ingresses at `--remote` and `--argocd-host` serve certificates f
 `--actions` runs Actions runners for the `infra` org's repositories, in a user namespace of their own rather than a privileged pod, so a push can build and test a repo and push an image to the forge's registry. It needs Kubernetes 1.33 or later, and nodes whose kernel and container runtime support user namespaces. See [Actions](docs/actions.md).
 
 `--image-updater` installs [Argo CD Image Updater](https://argocd-image-updater.readthedocs.io/en/stable/), which watches the forge's registry and commits new image tags to `main` of `infra`, so a pushed image deploys without a pull request. It commits as a bot that may change only Image Updater's `.argocd-source-*.yaml` files on `main`, signed with a key of its own that Argo CD trusts. See [Image Updater](docs/image-updater.md).
+
+`--renovate` installs [renovate-operator](https://github.com/mogenius/renovate-operator), which runs [Renovate](https://docs.renovatebot.com/) in the cluster every six hours. It opens pull requests against `infra` for the images and charts of your apps, as a bot that can push branches but not to `main`, and leaves pivot's own directories to `pivot upgrade` and the forge registry's images to Image Updater. Its Dependency Dashboard issue also lists a newer pivot release, as a reminder to run `pivot upgrade`. The operator's UI, at `--renovate-host`, signs users in through the forge. See [Renovate](docs/renovate.md).
 
 ### Crucible hubs
 
@@ -273,6 +277,7 @@ Each pivot release installs fixed, tested versions of its components:
 | [External Secrets Operator](https://github.com/external-secrets/external-secrets), with `--secrets openbao` | `v3.0.0` | `--external-secrets-version` |
 | [OPA Gatekeeper](https://github.com/open-policy-agent/gatekeeper), with `--gatekeeper` | `v3.24.0` | `--gatekeeper-version` |
 | [Argo CD Image Updater](https://github.com/argoproj-labs/argocd-image-updater), with `--image-updater` | `v1.5.1` | none: pivot's values run its image in an init container too |
+| [renovate-operator](https://github.com/mogenius/renovate-operator), with `--renovate` | `7.2.0` | none: `--renovate` installs the release pivot pins |
 
 So two runs of the same pivot release produce the same stack. Each component is installed from its Helm chart, and pivot carries the chart version, digest and, except for argocd-agent, external-dns, vault-operator and External Secrets Operator, which pivot checked by their cosign signatures, and Gatekeeper, whose chart is unsigned and was checked against its git tag, signing key for each default ([#164](https://github.com/hyperspike/pivot/issues/164)), so a `--*-version` flag accepts only that release: any other, `latest` included, stops `pivot run` before it changes the cluster. Upgrading a component after bootstrap is a pull request that changes its chart's digest; see [Upgrading](docs/upgrading.md#upgrading-a-component).
 

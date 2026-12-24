@@ -10,6 +10,7 @@ pivot serves two hosts through Ingresses: the forge at `--remote` (default `git.
 | `--remote` | **inside the cluster** | argocd-server checks SSO tokens against the forge's OIDC issuer, `https://<--remote>`, and argocd-repo-server gets registry tokens from it, because the forge's registry sends it there |
 | `--argocd-host` | your workstation | Argo CD's UI and CLI |
 | `--argocd-host` | the forge's users' browsers | SSO redirects back to `https://<--argocd-host>/auth/callback` |
+| `--renovate-host`, with `--renovate` | your workstation, and the forge's users' browsers | [Renovate](renovate.md)'s UI, and its SSO redirect |
 | `--workload-git-host`, on a hub | workload clusters, and inside the hub | see [Prerequisites](prerequisites.md) |
 
 Both names must resolve to the ingress controller's address. Pods resolve names through the cluster's DNS, CoreDNS on most clusters, not through your workstation's `/etc/hosts`. So a name that resolves only on your workstation lets you open the UIs, but SSO fails. For a cluster without public DNS, rewrite the names in CoreDNS, as `make minikube` and the end-to-end test do (see [`hack/minikube.sh`](../hack/minikube.sh)).
@@ -41,6 +42,7 @@ pivot run --remote git.example.com --argocd-host argocd.example.com \
 |---|---|
 | The forge's Ingress certificate, for `--remote` | `pivot-acme` |
 | argocd-server's Ingress certificate, `argocd-server-ingress-tls`, for `--argocd-host` | `pivot-acme` |
+| The Renovate UI's certificate, `renovate-ui-tls`, for `--renovate-host`, with `--renovate` | `pivot-acme` |
 | The forge's own certificate | `pivot-ca`, as before |
 | argocd-server's own certificate, `argocd-server-tls`, for its in-cluster names | `pivot-ca`, as before |
 
@@ -84,7 +86,7 @@ pivot run --remote git.example.com --argocd-host argocd.example.com \
   --dns-credentials-file cloudflare.env
 ```
 
-`--dns-zone` limits the solver to that zone. pivot refuses a `--remote` or `--argocd-host` outside it.
+`--dns-zone` limits the solver to that zone. pivot refuses a `--remote`, `--argocd-host` or, with `--renovate`, `--renovate-host` outside it.
 
 ### Other ACME servers
 

@@ -45,6 +45,9 @@ const (
 	// from the forge's registry to the infra repo. pivot installs it only
 	// with --image-updater.
 	ImageUpdater = "argocd-image-updater"
+	// RenovateOperator is mogenius's renovate-operator, which runs
+	// Renovate as Jobs, on a schedule.
+	RenovateOperator = "renovate-operator"
 )
 
 // source is a Source before its keys are loaded.
@@ -60,7 +63,7 @@ func (s source) archive() bool { return strings.HasPrefix(s.repository, "https:/
 // The components' charts, by the name pivot calls the component. Each is
 // pushed with helm push, so its .prov is a layer of the OCI artifact.
 //
-// argocd-agent, external-dns and vault-operator sign their charts with
+// argocd-agent, external-dns, vault-operator and renovate-operator sign their charts with
 // cosign and publish no .prov, so pivot checks their charts only against the
 // pinned digest. External Secrets Operator publishes a .prov, but not the
 // key that signs it, so its chart is checked the same way.
@@ -90,6 +93,7 @@ var sources = map[string]source{
 	VaultOperator: {chart: VaultOperator, repository: "ghcr.io/bank-vaults/helm-charts/vault-operator"},
 	ExternalSecrets: {chart: ExternalSecrets,
 		repository: "ghcr.io/external-secrets/charts/external-secrets"},
+	RenovateOperator: {chart: RenovateOperator, repository: "ghcr.io/mogenius/helm-charts/renovate-operator"},
 	Gatekeeper: {chart: Gatekeeper,
 		repository: "https://open-policy-agent.github.io/gatekeeper/charts/gatekeeper-" + VersionPlaceholder + ".tgz"},
 }
@@ -179,6 +183,11 @@ var DefaultPins = map[string]Pin{
 		Version:    "1.5.4",
 		AppVersion: "v1.5.1",
 		Digest:     "sha256:9bfbe0975975798ee9e78ceb19c9e8f0682acf2c5c69b7e7e4eca1d53cd40fe0",
+	},
+	RenovateOperator: {
+		Version:    "7.2.0",
+		AppVersion: "7.2.0",
+		Digest:     "sha256:d6d2fcbd24cbf4c458262f4c71ed5bc4d3892dc14e12ba1f8222332a3192e6ca",
 	},
 	Gatekeeper: {
 		Version:    "3.24.0",

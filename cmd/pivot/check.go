@@ -82,6 +82,13 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 			if iu, _ := cmd.Flags().GetBool("image-updater"); iu && versions.ImageUpdater == "" {
 				versions.ImageUpdater = git.DefaultVersions.ImageUpdater
 			}
+			if rn, _ := cmd.Flags().GetBool("renovate"); rn && versions.RenovateOperator == "" {
+				versions.RenovateOperator = git.DefaultVersions.RenovateOperator
+			}
+			if versions.RenovateOperator != "" {
+				checks = append(checks, checkUIResolves("--renovate-host",
+					flagOrEnv(cmd, "renovate-host", envOf["renovate-host"])))
+			}
 			if s, _ := cmd.Flags().GetString("secrets"); s == kubernetes.SecretsOpenBao && versions.VaultOperator == "" {
 				versions.VaultOperator = git.DefaultVersions.VaultOperator
 				versions.ExternalSecrets = git.DefaultVersions.ExternalSecrets
@@ -106,10 +113,11 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 
 // envOf names the environment variable pivot run reads each flag from.
 var envOf = map[string]string{
-	"remote":      "PIVOT_REMOTE",
-	"argocd-host": "PIVOT_ARGOCD_HOST",
-	"namespace":   "PIVOT_NAMESPACE",
-	"forge":       "PIVOT_FORGE",
+	"remote":        "PIVOT_REMOTE",
+	"argocd-host":   "PIVOT_ARGOCD_HOST",
+	"renovate-host": "PIVOT_RENOVATE_HOST",
+	"namespace":     "PIVOT_NAMESPACE",
+	"forge":         "PIVOT_FORGE",
 }
 
 // flagOrEnv returns the flag's value if it was given, then env's, and then
@@ -158,16 +166,28 @@ var lookupHost = net.DefaultResolver.LookupHost
 // running a pod there, so a name that resolves is only a warning's worth
 // of certain.
 func checkResolves(flag, host string) kubernetes.Check {
+	return checkHost(flag, host, "; Argo CD needs it to resolve from inside the cluster",
+		"; check that it does from inside the cluster too")
+}
+
+// checkUIResolves checks that host, a UI only browsers open, resolves from
+// here.
+func checkUIResolves(flag, host string) kubernetes.Check {
+	return checkHost(flag, host, "; browsers need it to reach the UI", "")
+}
+
+// checkHost looks host up, adding warn or pass to what it reports.
+func checkHost(flag, host, warn, pass string) kubernetes.Check {
 	name := flag + " " + host
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	addrs, err := lookupHost(ctx, host)
 	if err != nil {
 		return kubernetes.Check{Name: name, Outcome: kubernetes.Warn,
-			Detail: "doesn't resolve from here; Argo CD needs it to resolve from inside the cluster: " + err.Error()}
+			Detail: "doesn't resolve from here" + warn + ": " + err.Error()}
 	}
 	return kubernetes.Check{Name: name, Outcome: kubernetes.Pass,
-		Detail: "resolves to " + strings.Join(addrs, ", ") + " from here; check that it does from inside the cluster too"}
+		Detail: "resolves to " + strings.Join(addrs, ", ") + " from here" + pass}
 }
 
 // preChartTimeout bounds pulling the charts in pivot check --pre.
@@ -421,6 +441,10 @@ func init() {
 		"--gatekeeper passed to pivot run: check Gatekeeper's chart too [env PIVOT_GATEKEEPER]")
 	checkCmd.Flags().Bool("image-updater", false,
 		"--image-updater passed to pivot run: check Argo CD Image Updater's chart too [env PIVOT_IMAGE_UPDATER]")
+	checkCmd.Flags().Bool("renovate", false,
+		"--renovate passed to pivot run: check renovate-operator's chart too [env PIVOT_RENOVATE]")
+	checkCmd.Flags().String("renovate-host", "renovate.local.net",
+		"--renovate-host passed to pivot run, checked with --renovate [env PIVOT_RENOVATE_HOST]")
 	checkCmd.Flags().String("secrets", "",
 		"--secrets passed to pivot run: check vault-operator's and External Secrets Operator's charts too "+
 			"[env PIVOT_SECRETS]")

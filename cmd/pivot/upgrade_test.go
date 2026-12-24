@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -373,7 +374,7 @@ func TestCommitUpgrades(t *testing.T) {
 		tag:       "v3.7.0",
 		allow:     git.Allowed{Kinds: []git.GroupKind{{Group: "scheduling.k8s.io", Kind: "PriorityClass"}}},
 	}}
-	if err := commitUpgrades(repo, "pivot-upgrade", plan, nil, nil); err != nil {
+	if err := commitUpgrades(repo, "pivot-upgrade", plan, nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	// It leaves main checked out, as it found it.
@@ -418,7 +419,7 @@ func TestCommitUpgrades(t *testing.T) {
 	if err := repo.Clean(); err != nil {
 		t.Errorf("left changes behind: %v", err)
 	}
-	err = commitUpgrades(repo, "pivot-upgrade", plan, nil, nil)
+	err = commitUpgrades(repo, "pivot-upgrade", plan, nil, nil, false)
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("existing branch: %v", err)
 	}
@@ -629,7 +630,7 @@ func TestCommitUpgradesFailureDeletesBranch(t *testing.T) {
 		digest:    "sha256:00",
 		tag:       "v3.7.0",
 	}}
-	if err := commitUpgrades(repo, "pivot-upgrade", plan, nil, nil); err == nil {
+	if err := commitUpgrades(repo, "pivot-upgrade", plan, nil, nil, false); err == nil {
 		t.Fatal("want an error for a digest that isn't there")
 	}
 	if head, _ := repo.Repo.Head(); head.Name().Short() != "main" {
@@ -640,5 +641,34 @@ func TestCommitUpgradesFailureDeletesBranch(t *testing.T) {
 	}
 	if err := repo.Clean(); err != nil {
 		t.Errorf("left changes behind: %v", err)
+	}
+}
+
+// pivot upgrade records its release in the README only when it upgrades
+// everything, is a release, and is newer than the release listed.
+func TestRecordPivot(t *testing.T) {
+	saved := Version
+	t.Cleanup(func() { Version = saved })
+	const next = "v0.9.0"
+	readme := func(pivot string) []byte {
+		return []byte("# Pivot GitOps\n\nBootstrapped by pivot with:\n\n" +
+			git.Versions{ArgoCD: "v3.6.4", Pivot: pivot}.Markdown())
+	}
+	for _, c := range []struct {
+		version, listed string
+		named           []string
+		want            bool
+	}{
+		{next, "v0.8.0", nil, true},
+		{next, "", nil, true},
+		{next, next, nil, false},
+		{next, "v0.10.0", nil, false},
+		{next, "v0.8.0", []string{chart.ArgoCD}, false},
+		{"3a3753a", "v0.8.0", nil, false},
+	} {
+		Version = c.version
+		if got := recordPivot(io.Discard, readme(c.listed), upgradeOptions{components: c.named}); got != c.want {
+			t.Errorf("pivot %s, README %q, named %v: record %v, want %v", c.version, c.listed, c.named, got, c.want)
+		}
 	}
 }

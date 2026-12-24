@@ -12,7 +12,7 @@
 - [Fixing the SSO issuer](#fixing-the-sso-issuer), for repos whose `oidc.config` issuer ends in a slash
 - [Giving the forge's Ingress a certificate](#giving-the-forges-ingress-a-certificate), for repos whose `Forge` has no `spec.ingress.certificate`
 
-`pivot upgrade` ([#235](https://github.com/hyperspike/pivot/issues/235)) moves the components to the releases a newer pivot pins. It doesn't do the migrations below. Renovate pull requests are another option discussed in [#229](https://github.com/hyperspike/pivot/issues/229).
+`pivot upgrade` ([#235](https://github.com/hyperspike/pivot/issues/235)) moves the components to the releases a newer pivot pins. It doesn't do the migrations below. With `pivot run --renovate`, Renovate's Dependency Dashboard issue in `infra` says when there's a newer pivot to upgrade with; Renovate doesn't move pivot's components itself, since each is a chart `pivot upgrade` checks and pushes to the forge. See [Renovate](renovate.md#the-pivot-release).
 
 ## Upgrading a component
 
@@ -45,7 +45,8 @@ For each component named, or every component if none is, it:
 2. renders it with the repo's `<component>/values.yaml`, for the cluster's Kubernetes version and APIs, so a chart that needs different values fails now and not in Argo CD
 3. pushes it to the `infra` org's registry through a port-forward on a free local port, so a running `pivot proxy` doesn't get in the way, as the admin user. The password comes from `--password-file` or `PIVOT_PASSWD`, or else from the cluster, as `pivot password` reads it.
 4. on a new branch (`--branch`, default `pivot-upgrade`), commits a change per component: the new digest in the `charts` ApplicationSet, any cluster-scoped kinds or namespaces the new chart needs added to the `pivot` AppProject, and the version in `README.md`
-5. last, on the same branch, commits the `Forge`'s new Forgejo image, if it moves it; see [Upgrading Forgejo](#upgrading-forgejo)
+5. then, on the same branch, commits the `Forge`'s new Forgejo image, if it moves it; see [Upgrading Forgejo](#upgrading-forgejo)
+6. last, when you name no components and this pivot is a release newer than the one in `README.md`'s pivot row, or the README has none, sets that row to this release (`Record pivot v0.9.0`). [Renovate](renovate.md#the-pivot-release) reads the row to tell when there's a newer pivot. A pivot built from a commit, not a release, leaves it.
 
 Nothing changes in the cluster until you merge, since Argo CD pulls each chart by the digest in git. Push the branch and merge it through a pull request as in step 4 of [By hand](#by-hand).
 
@@ -76,6 +77,7 @@ What it leaves to you:
    | valkey-operator | `oci://ghcr.io/hyperspike/charts/valkey-operator` |
    | forge-operator | `oci://ghcr.io/hyperspike/charts/forge-operator` |
    | Argo CD Image Updater, with `--image-updater` | `oci://ghcr.io/argoproj/argo-helm/argocd-image-updater`. Bump the init container's image in `argocd-image-updater/values.yaml` with it. |
+   | renovate-operator, with `--renovate` | `oci://ghcr.io/mogenius/helm-charts/renovate-operator`. It has no `.prov`; check it with cosign, as [keys/README.md](../internal/chart/keys/README.md) shows. |
    | Gatekeeper, with `--gatekeeper` | `https://open-policy-agent.github.io/gatekeeper/charts/gatekeeper-<version>.tgz`, unsigned: download it and check it as [`internal/chart/keys`](../internal/chart/keys/README.md) does |
 
    A chart's version isn't its component's: check the chart's `appVersion`.

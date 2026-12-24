@@ -254,7 +254,7 @@ func TestCommitUpgradesForgeLast(t *testing.T) {
 		chart:  &chart.Chart{Name: chart.ArgoCD, Version: "2.0.0"},
 		digest: "sha256:00000000000000000000000000000000000000000000000000000000000000aa", tag: "v3.7.0",
 	}}
-	if err := commitUpgrades(repo, "pivot-upgrade", plan, f, nil); err != nil {
+	if err := commitUpgrades(repo, "pivot-upgrade", plan, f, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	ref, err := repo.Repo.Reference(plumbing.NewBranchReferenceName("pivot-upgrade"), true)
