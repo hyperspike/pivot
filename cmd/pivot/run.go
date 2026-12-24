@@ -447,8 +447,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to add "+forge.Title()+"'s signing key to Argo CD's values", "error", err)
 			}
 			// repo-server sees the patch only once the kubelet refreshes
-			// its mounted ConfigMap, a minute or so later. That needn't
-			// hold up the handoff: every commit pivot pushes is signed by
+			// its mounted ConfigMap, a minute or so later, which
+			// WaitRepoServerKeys waits for last. That needn't hold up the
+			// handoff: every commit pivot pushes is signed by
 			// its own key, which Argo CD has trusted since it was
 			// installed. Only the first merge needs Gitea's key, and a
 			// comparison that fails before it loads passes on the next
@@ -531,6 +532,13 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to push the Argo CD handoff to "+forge.Title()+", so Argo CD can't sync init/. "+
 					"Run `pivot proxy`, then `git -C "+repoDir+" push local main`",
 					"error", err, "unpushed", unpushed)
+			}
+			// Argo CD refuses the forge's signed merges until then. The
+			// handoff is done, so a failure here isn't pivot run's.
+			log.Info("waiting for Argo CD's repo server to trust the forge's signing key")
+			if err := k8s.WaitRepoServerKeys(); err != nil {
+				log.Warnw("Argo CD's repo server may not trust "+forge.Title()+"'s signing key yet, and refuses "+
+					"its merges until it does; run `pivot check`", "error", err)
 			}
 		}
 	},
