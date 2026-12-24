@@ -64,7 +64,7 @@ If anything fails, it prints pods, events, logs and the Applications' conditions
 | `KEYRING_TIMEOUT` | `300` | seconds to wait for the repo server to import the trusted keys before merging |
 | `ARTIFACTS` | a temporary directory | where diagnostics go |
 
-CI runs it on every pull request that changes code, once for each forge (`.github/workflows/e2e.yaml`). A failed job uploads the diagnostics as an artifact.
+CI runs it on every pull request that changes code, once for each forge, with `UNINSTALL=1` (`.github/workflows/e2e.yaml`). A failed job uploads the diagnostics as an artifact.
 
 ## Local development cluster
 
