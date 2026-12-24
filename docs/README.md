@@ -58,6 +58,7 @@ If anything fails, it prints pods, events, logs and the Applications' conditions
 | `GATEKEEPER` | `0` | `1` runs `pivot run --gatekeeper`, and checks Gatekeeper generated its policies, a privileged Pod gets a warning, and the audit ran |
 | `IMAGE_UPDATER` | `0` | `1` runs `pivot run --image-updater`, and checks the forge refuses the bot's pushes to `main` except of apps' write-back files, and that Argo CD syncs a commit signed with the bot's key. Needs git and gpg. |
 | `RENOVATE` | `0` | `1` runs `pivot run --renovate`, and checks the UI's sign-in, that Renovate opens its Dependency Dashboard and a pull request for an old image, that ticking a box in the dashboard starts a run, and that the bot can't push to `main` |
+| `UNINSTALL` | `0` | `1` runs `pivot uninstall` last, and checks it finishes and leaves none of pivot's namespaces, CRDs or other objects |
 | `HEALTH_TIMEOUT` | `1500` | seconds to wait for `pivot check` to pass |
 | `SYNC_TIMEOUT` | `90` | seconds to wait for Argo CD to sync the merge |
 | `KEYRING_TIMEOUT` | `300` | seconds to wait for the repo server to import the trusted keys before merging |

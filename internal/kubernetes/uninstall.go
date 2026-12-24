@@ -130,12 +130,18 @@ const crucibleGroup = "crucible.hyperspike.io"
 const forgeGroup = "hyperspike.io"
 
 // Kinds of forge-operator and valkey-operator that go after the rest of
-// theirs: a Forge is Gitea, which its Users, Orgs and Repos are deleted
-// through, and a Valkey is a cache the Forge uses.
+// theirs: a Forge is Gitea, and a Valkey is a cache the Forge uses.
 const (
 	kindForge  = "Forge"
 	kindValkey = "Valkey"
 )
+
+// forgeContents are forge-operator's kinds for what's in a Forge, which go
+// after it. While the Forge is there, forge-operator deletes each from it
+// first, and the forge refuses some: an org that owns packages, as infra
+// owns the charts, and an org's last owner. Once the Forge is gone, there's
+// nothing to delete them from, and forge-operator lets them go.
+var forgeContents = []string{"User", "Org", "Repo", "MigrateRepo", "OAuthApp"}
 
 // Object is one object pivot uninstall deletes.
 type Object struct {
@@ -165,8 +171,8 @@ func (o Object) String() string {
 // the next starts.
 type Stage struct {
 	Name string `json:"name"`
-	// Stop are the Deployments and StatefulSets scaled to zero, and
-	// waited on, before any of the stage's objects are touched.
+	// Stop are the Deployments and StatefulSets scaled to zero, in order,
+	// and waited on, before any of the stage's objects are touched.
 	Stop    []Object `json:"stop,omitempty"`
 	Objects []Object `json:"objects"`
 }
@@ -417,9 +423,10 @@ func (k *K8s) pivotAppNames() map[string]bool {
 //  1. Argo CD's controllers, scaled to zero, then its Applications,
 //     ApplicationSets and AppProjects without their finalizers, so Argo CD
 //     stops reconciling and deletes nothing of what they deployed.
-//  2. forge-operator's custom resources, then the Forge, then Gitea's
-//     namespace, while forge-operator, valkey-operator and CloudNativePG
-//     still run to finalize them.
+//  2. forge-operator's custom resources that run beside the Forge, such as
+//     a Runner, then the Forge, then what was in it (forgeContents), then
+//     Gitea's namespace, while forge-operator, valkey-operator and
+//     CloudNativePG still run to finalize them.
 //  3. The rest of the operators' custom resources, such as the Valkey and
 //     the database, while their operators still run.
 //  4. Each component, in the reverse of pivot run's order, with its
@@ -539,12 +546,14 @@ func (k *K8s) plan(objs []listed, skipped []string) *Teardown {
 		}
 		t.Stages = append(t.Stages, Stage{
 			Name:    "Stop Argo CD: its Applications, ApplicationSets and AppProjects",
-			Stop:    ordered(stop),
+			Stop:    stopOrder(stop),
 			Objects: ordered(objs),
 		})
 	}
-	add("Gitea's users, orgs, repos and OAuth apps", pick(forge, notKind(kindForge, kindValkey)))
+	add("Gitea's runners and other custom resources",
+		pick(forge, notKind(append([]string{kindForge, kindValkey}, forgeContents...)...)))
 	add("Gitea", pick(forge, kind(kindForge)))
+	add("Gitea's users, orgs, repos and OAuth apps", pick(forge, kind(forgeContents...)))
 	add("Gitea's namespace", own[GITEA])
 	var rest []Object
 	for _, comp := range k.components() {
@@ -603,6 +612,19 @@ func ordered(objs []Object) []Object {
 	return objs
 }
 
+// stopOrder sorts Argo CD's workloads in the order they're scaled to zero:
+// the application controller first, since self-heal scales the others back.
+func stopOrder(objs []Object) []Object {
+	objs = ordered(objs)
+	sort.SliceStable(objs, func(i, j int) bool { return selfHeals(objs[i]) && !selfHeals(objs[j]) })
+	return objs
+}
+
+// selfHeals reports whether o is Argo CD's application controller.
+func selfHeals(o Object) bool {
+	return strings.HasSuffix(o.Name, "-application-controller")
+}
+
 // retained lists the PersistentVolumes bound to claims in a namespace the
 // stages delete whose reclaim policy keeps them.
 func retained(objs []listed, stages []Stage) []string {
@@ -642,6 +664,12 @@ func (k *K8s) Uninstall(t *Teardown, started func(Stage)) error {
 		for _, o := range s.Stop {
 			if err := k.scaleToZero(o); err != nil {
 				return errors.Wrapf(err, "%s: scaling %s to zero", s.Name, o)
+			}
+			// It can scale the rest back up until its pod is gone.
+			if selfHeals(o) {
+				if err := k.waitStopped(o); err != nil {
+					return errors.Wrapf(err, "%s", s.Name)
+				}
 			}
 		}
 		for _, o := range s.Stop {
