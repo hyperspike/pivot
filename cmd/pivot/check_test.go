@@ -46,6 +46,10 @@ func TestCheckResolves(t *testing.T) {
 	if c := checkResolves("--remote", "git.local.net"); c.Outcome != kubernetes.Warn {
 		t.Errorf("doesn't resolve: %s, want warn", c.Outcome)
 	}
+	if c := checkUIResolves("--renovate-host", "renovate.local.net"); c.Outcome != kubernetes.Warn ||
+		strings.Contains(c.Detail, "Argo CD") {
+		t.Errorf("--renovate-host: %+v", c)
+	}
 }
 
 func TestFlagOrEnv(t *testing.T) {

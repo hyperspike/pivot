@@ -86,7 +86,7 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 				versions.RenovateOperator = git.DefaultVersions.RenovateOperator
 			}
 			if versions.RenovateOperator != "" {
-				checks = append(checks, checkResolves("--renovate-host",
+				checks = append(checks, checkUIResolves("--renovate-host",
 					flagOrEnv(cmd, "renovate-host", envOf["renovate-host"])))
 			}
 			if s, _ := cmd.Flags().GetString("secrets"); s == kubernetes.SecretsOpenBao && versions.VaultOperator == "" {
@@ -166,16 +166,28 @@ var lookupHost = net.DefaultResolver.LookupHost
 // running a pod there, so a name that resolves is only a warning's worth
 // of certain.
 func checkResolves(flag, host string) kubernetes.Check {
+	return checkHost(flag, host, "; Argo CD needs it to resolve from inside the cluster",
+		"; check that it does from inside the cluster too")
+}
+
+// checkUIResolves checks that host, a UI only browsers open, resolves from
+// here.
+func checkUIResolves(flag, host string) kubernetes.Check {
+	return checkHost(flag, host, "; browsers need it to reach the UI", "")
+}
+
+// checkHost looks host up, adding warn or pass to what it reports.
+func checkHost(flag, host, warn, pass string) kubernetes.Check {
 	name := flag + " " + host
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	addrs, err := lookupHost(ctx, host)
 	if err != nil {
 		return kubernetes.Check{Name: name, Outcome: kubernetes.Warn,
-			Detail: "doesn't resolve from here; Argo CD needs it to resolve from inside the cluster: " + err.Error()}
+			Detail: "doesn't resolve from here" + warn + ": " + err.Error()}
 	}
 	return kubernetes.Check{Name: name, Outcome: kubernetes.Pass,
-		Detail: "resolves to " + strings.Join(addrs, ", ") + " from here; check that it does from inside the cluster too"}
+		Detail: "resolves to " + strings.Join(addrs, ", ") + " from here" + pass}
 }
 
 // preChartTimeout bounds pulling the charts in pivot check --pre.
