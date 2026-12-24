@@ -168,8 +168,8 @@ func TestPlanUninstall(t *testing.T) {
 		"Stop Argo CD: its Applications, ApplicationSets and AppProjects: " +
 			"Application.argoproj.io argocd/gitea, Application.argoproj.io argocd/init, " +
 			"Application.argoproj.io argocd/myapp, ApplicationSet.argoproj.io argocd/charts",
-		"Gitea's users, orgs, repos and OAuth apps: Repo.hyperspike.io pivot/infra",
 		"Gitea: Forge.hyperspike.io pivot/gitea",
+		"Gitea's users, orgs, repos and OAuth apps: Repo.hyperspike.io pivot/infra",
 		"Gitea's namespace: Secret pivot/pivot-password, Namespace pivot",
 		"The operators' remaining custom resources: " +
 			"Cluster.postgresql.cnpg.io pivot/gitea-db, Valkey.hyperspike.io pivot/gitea-valkey",
@@ -222,6 +222,68 @@ func TestPlanUninstall(t *testing.T) {
 	}
 }
 
+// What's in the forge goes after it, since the forge refuses to delete some
+// of it; what runs beside it, and a Gitea, which deletes its Forge, go before.
+func TestPlanUninstallForgeContents(t *testing.T) {
+	forgeKind := func(plural, kind string) apiResource { return res(forgeGroup, "v1", plural, kind, true) }
+	kinds := []apiResource{forgeRes, repoRes, forgeKind("users", "User"), forgeKind("orgs", "Org"),
+		forgeKind("migraterepoes", "MigrateRepo"), forgeKind("oauthapps", "OAuthApp"),
+		forgeKind("runners", "Runner"), forgeKind("gitea", "Gitea")}
+	objs := make([]listed, 0, 2*len(kinds))
+	for _, r := range kinds {
+		objs = append(objs, crd(r), item(r, DefaultNamespace, "x"))
+	}
+	got := stages(dryK8s(t).plan(objs, nil))
+	want := []string{
+		"Gitea's runners and other custom resources: Gitea.hyperspike.io pivot/x, Runner.hyperspike.io pivot/x",
+		"Gitea: Forge.hyperspike.io pivot/x",
+		"Gitea's users, orgs, repos and OAuth apps: MigrateRepo.hyperspike.io pivot/x, OAuthApp.hyperspike.io pivot/x, " +
+			"Org.hyperspike.io pivot/x, Repo.hyperspike.io pivot/x, User.hyperspike.io pivot/x",
+	}
+	if len(got) < 3 || !reflect.DeepEqual(got[:3], want) {
+		t.Errorf("stages:\n%s\nwant first:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// The application controller is stopped, and gone, before the others are
+// scaled down: its self-heal would scale them back up.
+func TestUninstallStopOrder(t *testing.T) {
+	statefulSetRes := res("apps", "v1", "statefulsets", "StatefulSet", true)
+	objs := []listed{
+		item(deployRes, "argocd", "argocd-applicationset-controller", tracked("argocd")),
+		item(deployRes, "argocd", "argocd-server", tracked("argocd")),
+		item(statefulSetRes, "argocd", "argocd-application-controller", tracked("argocd")),
+		crd(appRes, tracked("argocd")),
+		item(appRes, "argocd", "init"),
+	}
+	live := make([]*unstructured.Unstructured, 0, len(objs))
+	for _, l := range objs {
+		live = append(live, l.obj)
+	}
+	k, client := uninstallK8s(t, live[0], live[1], live[2], live[4])
+	plan := k.plan(objs, nil)
+	if err := k.Uninstall(&Teardown{Stages: plan.Stages[:1]}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range client.Actions() {
+		switch a := a.(type) {
+		case k8stesting.PatchAction:
+			got = append(got, "scale "+a.GetName())
+		case k8stesting.GetAction:
+			got = append(got, "wait "+a.GetName())
+		}
+		if len(got) == 3 {
+			break
+		}
+	}
+	want := []string{"scale argocd-application-controller", "wait argocd-application-controller",
+		"scale argocd-applicationset-controller"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("first actions = %v, want %v", got, want)
+	}
+}
+
 // On a cluster bootstrapped with Forgejo, the forge's Application is
 // forgejo: pivot's, not a user's, so it's stopped with the rest.
 func TestPlanUninstallForgejo(t *testing.T) {
@@ -240,8 +302,8 @@ func TestPlanUninstallForgejo(t *testing.T) {
 	want := []string{
 		"Stop Argo CD: its Applications, ApplicationSets and AppProjects: " +
 			"Application.argoproj.io argocd/forgejo, Application.argoproj.io argocd/init",
-		"Gitea's users, orgs, repos and OAuth apps: Repo.hyperspike.io pivot/infra",
 		"Gitea: Forge.hyperspike.io pivot/forgejo",
+		"Gitea's users, orgs, repos and OAuth apps: Repo.hyperspike.io pivot/infra",
 		"Gitea's namespace: Namespace pivot",
 		"The components' CustomResourceDefinitions: " +
 			"CustomResourceDefinition.apiextensions.k8s.io applications.argoproj.io, " +

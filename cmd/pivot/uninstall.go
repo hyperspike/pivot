@@ -28,7 +28,7 @@ it goes:
   1. Argo CD's controllers, scaled to zero, then its Applications,
      ApplicationSets and AppProjects without their finalizers, so Argo CD
      stops reconciling and deletes nothing itself.
-  2. Gitea's users, orgs, repos and OAuth apps, then the Forge, then Gitea's
+  2. The Forge, then its users, orgs, repos and OAuth apps, then Gitea's
      namespace, while forge-operator and CloudNativePG still run.
   3. The operators' other custom resources, then each operator, then Argo CD.
   4. cert-manager's custom resources, such as the pivot CA, then cert-manager.

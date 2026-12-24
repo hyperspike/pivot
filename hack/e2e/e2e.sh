@@ -30,6 +30,8 @@ IMAGE_UPDATER=${IMAGE_UPDATER:-0}
 # Renovate run, the forge's webhook and what the bot may push.
 RENOVATE=${RENOVATE:-0}
 RENOVATE_HOST=${RENOVATE_HOST:-renovate.pivot.test}
+# UNINSTALL=1 runs pivot uninstall last, and checks it leaves nothing.
+UNINSTALL=${UNINSTALL:-0}
 # The kind node image; empty for kind's default.
 KIND_IMAGE=${KIND_IMAGE:-}
 # ingress-nginx is what forge-operator's Ingress defaults to. The kind
@@ -532,6 +534,21 @@ if [ "$RENOVATE" = 1 ]; then
 	grep -qE '^\+ +image: registry\.k8s\.io/pause:' "$WORK/rn.diff" ||
 		fail "Renovate's pull request #$update doesn't update the image: $(head -c 500 "$WORK/rn.diff")"
 	echo "ok: Renovate opened pull request #$update for an old image" >&2
+fi
+
+if [ "$UNINSTALL" = 1 ]; then
+	log "pivot uninstall"
+	"$PIVOT" uninstall --yes || {
+		kubectl get users.hyperspike.io,orgs.hyperspike.io,repoes.hyperspike.io,forges.hyperspike.io -A >&2 || true
+		fail "pivot uninstall didn't finish"
+	}
+	out=$("$PIVOT" uninstall --dry-run)
+	grep -q "Nothing of pivot's found" <<<"$out" || fail "pivot uninstall left: $out"
+	left=$(kubectl get ns -o name | grep -vE '/(default|ingress-nginx|kube-.*|local-path-storage)$' || true)
+	[ -z "$left" ] || fail "pivot uninstall left namespaces: $left"
+	left=$(kubectl get crd -o name | grep -E 'hyperspike\.io|argoproj\.io|cert-manager\.io|cnpg\.io|mogenius\.com' || true)
+	[ -z "$left" ] || fail "pivot uninstall left CRDs: $left"
+	echo "ok: pivot uninstall left nothing" >&2
 fi
 
 log "PASS: pivot run ${flags[*]}"
