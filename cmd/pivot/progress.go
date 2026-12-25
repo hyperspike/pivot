@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -161,8 +162,9 @@ func (b *board) redraw() {
 
 // progressLogger returns a logger that writes everything to the file at
 // path, and its warnings and errors to b, and a func that closes the file.
+// It appends: the log of a run that failed is what tells why.
 func progressLogger(path string, b *board) (*zap.SugaredLogger, func(), error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, nil, err
 	}

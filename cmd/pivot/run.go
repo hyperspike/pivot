@@ -40,19 +40,24 @@ pushes it to the forge, and leaves the cluster to Argo CD.
 it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		ctx := context.TODO()
-		log := getLogger(cmd)
+		// With --progress the log goes to a file, and the terminal shows
+		// the steps.
+		var log *zap.SugaredLogger
 		var progress *board
 		if viper.GetBool("PIVOT_PROGRESS") {
 			progress = newBoard(os.Stdout, isTerminal(os.Stdout))
 			path := viper.GetString("PIVOT_LOG_FILE")
 			fileLog, closeLog, err := progressLogger(path, progress)
 			if err != nil {
-				log.Fatalw("failed to open --log-file", "error", err)
+				getLogger(cmd).Fatalw("failed to open --log-file", "error", err)
 			}
 			defer closeLog()
 			log = fileLog
-			_, _ = fmt.Fprintf(os.Stdout, "pivot %s: the log is in %s\n", Version, path)
+			log.Infow("Pivoting", "version", Version, "commit", Commit)
+			_, _ = fmt.Fprintf(os.Stdout, "pivot run %s: the log is in %s\n", Version, path)
 			go progress.run()
+		} else {
+			log = getLogger(cmd)
 		}
 		watch := newStopwatch(log)
 		watch.board = progress

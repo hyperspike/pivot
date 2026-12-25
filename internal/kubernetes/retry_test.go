@@ -64,3 +64,16 @@ func TestRestartRepoServer(t *testing.T) {
 		t.Errorf("sent %s %s?labelSelector=%s, want the repo server's pods deleted", method, path, selector)
 	}
 }
+
+func TestWithRateLimit(t *testing.T) {
+	c := &rest.Config{}
+	withRateLimit(c)
+	if c.QPS != clientQPS || c.Burst != clientBurst {
+		t.Errorf("QPS %v, burst %d", c.QPS, c.Burst)
+	}
+	c = &rest.Config{QPS: 7, Burst: 9}
+	withRateLimit(c)
+	if c.QPS != 7 || c.Burst != 9 {
+		t.Errorf("kept QPS %v, burst %d, want 7, 9", c.QPS, c.Burst)
+	}
+}

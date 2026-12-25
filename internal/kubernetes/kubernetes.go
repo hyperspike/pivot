@@ -191,6 +191,7 @@ func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace 
 		k.log.Errorw("failed to get k8s config", "error", err)
 		return nil, errors.Wrap(err, "")
 	}
+	withRateLimit(config)
 	client, err := dynamic.NewForConfig(config)
 	if err != nil {
 		k.log.Errorw("failed to create k8s client", "error", err)
@@ -1263,6 +1264,25 @@ func ContextName() (string, error) {
 		return "", err
 	}
 	return cfg.CurrentContext, nil
+}
+
+// clientQPS and clientBurst limit pivot's requests to the API server, as
+// kubectl's do: client-go's own default, 5 a second, would make the charts
+// pivot run installs at once wait their turn.
+const (
+	clientQPS   = 50
+	clientBurst = 100
+)
+
+// withRateLimit sets config's rate limit to clientQPS and clientBurst, if
+// the kubeconfig set none.
+func withRateLimit(config *rest.Config) {
+	if config.QPS == 0 && config.RateLimiter == nil {
+		config.QPS = clientQPS
+	}
+	if config.Burst == 0 && config.RateLimiter == nil {
+		config.Burst = clientBurst
+	}
 }
 
 func GetKubeConfig() (*rest.Config, error) {
