@@ -13,6 +13,8 @@ type stopwatch struct {
 	log   *zap.SugaredLogger
 	now   func() time.Time
 	start time.Time
+	// board, if set, shows the phases as they run; see --progress.
+	board *board
 
 	mu     sync.Mutex
 	phases []phase
@@ -31,22 +33,32 @@ func newStopwatch(log *zap.SugaredLogger) *stopwatch {
 // time runs fn as the phase name, logging how long it took if it
 // succeeds. Phases may run at once, from several goroutines.
 func (s *stopwatch) time(name string, fn func() error) error {
-	began := s.now()
+	end := s.begin(name)
 	err := fn()
-	if err == nil {
-		s.since(name, began)
-	}
+	end(err)
 	return err
 }
 
-// since records the phase name as having taken from began until now, and
-// logs it.
-func (s *stopwatch) since(name string, began time.Time) {
-	took := s.now().Sub(began).Round(time.Millisecond)
-	s.mu.Lock()
-	s.phases = append(s.phases, phase{name: name, took: took})
-	s.mu.Unlock()
-	s.log.Infow("done", "phase", name, "took", took.String(), "elapsed", s.elapsed().String())
+// begin starts the phase name, and returns the func that ends it, with
+// the phase's error, if any. Only a phase that succeeds is recorded.
+func (s *stopwatch) begin(name string) func(error) {
+	began := s.now()
+	if s.board != nil {
+		s.board.begin(name)
+	}
+	return func(err error) {
+		if s.board != nil {
+			s.board.end(name, err)
+		}
+		if err != nil {
+			return
+		}
+		took := s.now().Sub(began).Round(time.Millisecond)
+		s.mu.Lock()
+		s.phases = append(s.phases, phase{name: name, took: took})
+		s.mu.Unlock()
+		s.log.Infow("done", "phase", name, "took", took.String(), "elapsed", s.elapsed().String())
+	}
 }
 
 // elapsed is the time since pivot run started, to a tenth of a second.

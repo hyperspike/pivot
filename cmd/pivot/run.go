@@ -41,7 +41,21 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		ctx := context.TODO()
 		log := getLogger(cmd)
+		var progress *board
+		if viper.GetBool("PIVOT_PROGRESS") {
+			progress = newBoard(os.Stdout, isTerminal(os.Stdout))
+			path := viper.GetString("PIVOT_LOG_FILE")
+			fileLog, closeLog, err := progressLogger(path, progress)
+			if err != nil {
+				log.Fatalw("failed to open --log-file", "error", err)
+			}
+			defer closeLog()
+			log = fileLog
+			_, _ = fmt.Fprintf(os.Stdout, "pivot %s: the log is in %s\n", Version, path)
+			go progress.run()
+		}
 		watch := newStopwatch(log)
+		watch.board = progress
 		if _, err := os.Stat(repoDir); err == nil {
 			log.Fatalf("%s/ already exists. pivot run does not resume or reconcile an earlier run; "+
 				"see \"Re-running pivot\" in TUTORIAL.md to start over", repoDir)
@@ -356,7 +370,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := k8s.CreateGitea(forge, user, pass, readerPass, remote, valkey); err != nil {
 			log.Fatalw("failed to create "+forge.Title(), "error", err)
 		}
-		forgeCreated := watch.now()
+		forgeUp := watch.begin(forge.Name() + " up")
 		if actions {
 			if err := k8s.CreateRunner(); err != nil {
 				log.Fatalw("failed to create the Actions runners", "error", err)
@@ -467,10 +481,11 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to load pivot CA", "error", err)
 			}
 			if err := waitHealthy(client, "https://localhost:3000/api/healthz"); err != nil {
+				forgeUp(err)
 				log.Fatalw(forge.Title()+" never became healthy; check the Forge in namespace "+k8s.Namespace(),
 					"error", err)
 			}
-			watch.since(forge.Name()+" up", forgeCreated)
+			forgeUp(nil)
 			forgeKey, err := fetchSigningKey(client, "https://localhost:3000/api/v1/signing-key.gpg")
 			if err != nil {
 				log.Fatalw("failed to fetch "+forge.Title()+"'s commit signing key; check the Forge's SigningReady "+
@@ -538,6 +553,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				}
 			}
 		} else {
+			forgeUp(nil)
 			log.Infow("dry run: no forge to push the components' charts to", "charts", len(charts))
 		}
 
@@ -575,7 +591,10 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if !dryRun {
 			// The init Application already exists, so if init/ doesn't
 			// reach Gitea, Argo CD can't sync it and never takes over.
-			if err := pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) }); err != nil {
+			err := watch.time("push handoff", func() error {
+				return pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) })
+			})
+			if err != nil {
 				unpushed, uerr := r.Unpushed("local")
 				if uerr != nil {
 					log.Errorw("failed to list unpushed commits", "error", uerr)
@@ -593,6 +612,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			}
 		}
 		watch.summary()
+		if progress != nil {
+			progress.stop()
+		}
 	},
 }
 
@@ -980,6 +1002,11 @@ func init() {
 			"dependencies and says when pivot has a new release (see docs/renovate.md) [env PIVOT_RENOVATE]")
 	runCmd.Flags().String("renovate-host", "renovate.local.net",
 		"host of renovate-operator's UI, with --renovate [env PIVOT_RENOVATE_HOST]")
+	runCmd.Flags().Bool("progress", false,
+		"show each step and how long it takes, and write the log to --log-file instead, "+
+			"for watching a run live [env PIVOT_PROGRESS]")
+	runCmd.Flags().String("log-file", "pivot-run.log",
+		"where the log goes, with --progress [env PIVOT_LOG_FILE]")
 	runCmd.Flags().Bool("actions", false,
 		"run Actions runners for the infra org's repos, in user namespaces; needs Kubernetes 1.33+ "+
 			"and nodes that support them (see docs/actions.md) [env PIVOT_ACTIONS]")
@@ -1006,6 +1033,8 @@ func init() {
 		{"actions", "PIVOT_ACTIONS"},
 		{"image-updater", "PIVOT_IMAGE_UPDATER"},
 		{"renovate", "PIVOT_RENOVATE"},
+		{"progress", "PIVOT_PROGRESS"},
+		{"log-file", "PIVOT_LOG_FILE"},
 		{"renovate-host", "PIVOT_RENOVATE_HOST"},
 		{"notify", "PIVOT_NOTIFY"},
 		{"notify-to", "PIVOT_NOTIFY_TO"},
