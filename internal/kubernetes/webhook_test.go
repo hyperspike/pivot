@@ -128,6 +128,12 @@ func TestCreateArgoWebhook(t *testing.T) {
 	if err := k.CreateArgoWebhook("argocd.example.com", "s3cret"); err != nil {
 		t.Fatal(err)
 	}
+	if len(reqs) != 2 {
+		t.Fatalf("CreateArgoWebhook made %d requests, want 2, not argocd-secret's patch: %v", len(reqs), reqs)
+	}
+	if err := k.TrustArgoWebhook("s3cret"); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(reqs) != 3 {
 		t.Fatalf("got %d requests, want 3: %v", len(reqs), reqs)

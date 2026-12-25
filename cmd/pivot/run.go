@@ -41,6 +41,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		ctx := context.TODO()
 		log := getLogger(cmd)
+		watch := newStopwatch(log)
 		if _, err := os.Stat(repoDir); err == nil {
 			log.Fatalf("%s/ already exists. pivot run does not resume or reconcile an earlier run; "+
 				"see \"Re-running pivot\" in TUTORIAL.md to start over", repoDir)
@@ -132,7 +133,12 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			pullTimeout = dryRunChartPullTimeout
 		}
 		pullCtx, cancelPull := context.WithTimeout(ctx, pullTimeout)
-		charts, err := pullCharts(pullCtx, log, r.Versions)
+		var charts map[string]*chart.Chart
+		err = watch.time("pull charts", func() error {
+			var err error
+			charts, err = pullCharts(pullCtx, log, r.Versions)
+			return err
+		})
 		cancelPull()
 		if err != nil && dryRun {
 			log.Warnw("dry run: failed to pull the components' charts", "error", err)
@@ -145,29 +151,63 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			repo:   r,
 			charts: charts,
 			dryRun: dryRun,
+			watch:  watch,
 		}
 		readerPass, err := randString(32)
 		if err != nil {
 			log.Fatalw("failed to generate password", "error", err)
 		}
-		certManagerValues, err := chart.Releases[chart.CertManager].Values()
-		if err != nil {
-			log.Fatalw("failed to read cert-manager's values", "error", err)
+		remote := viper.GetString("PIVOT_REMOTE")
+		if err := k8s.UseRemote(remote); err != nil {
+			log.Fatalw("check --remote", "error", err)
 		}
-		if err := in.install(ctx, chart.CertManager, certManagerValues); err != nil {
+		// The components are installed at once, each as soon as what it
+		// needs is ready, rather than one after another. None of these
+		// needs another, nor renders differently for another's APIs, so
+		// they all start now: cert-manager, then the operators Argo CD
+		// and the forge run on.
+		var jobs struct{ certManager, valkeyOperator, cnpg, forgeOperator, argoCD *job }
+		for _, s := range []struct {
+			name string
+			job  **job
+		}{
+			{chart.CertManager, &jobs.certManager},
+			{chart.ValkeyOperator, &jobs.valkeyOperator},
+			{chart.CloudNativePG, &jobs.cnpg},
+			{chart.ForgeOperator, &jobs.forgeOperator},
+		} {
+			if *s.job, err = startRelease(ctx, in, s.name); err != nil {
+				log.Fatalw("failed to install "+s.name, "error", err)
+			}
+		}
+		if r.Versions.ExternalSecrets != "" {
+			if _, err := startRelease(ctx, in, chart.ExternalSecrets); err != nil {
+				log.Fatalw("failed to install External Secrets Operator", "error", err)
+			}
+		}
+		if r.Versions.ExternalDNS != "" {
+			if _, err := startExternalDNS(ctx, in, public.DNS, hostOnly(remote)); err != nil {
+				log.Fatalw("failed to install external-dns", "error", err)
+			}
+		}
+		if err := jobs.certManager.wait(); err != nil {
 			log.Fatalw("failed to install cert-manager", "error", err)
 		}
 		// With --secrets openbao, OpenBao is the pivot CA, so it's
 		// installed first; everything after issues from it the same way.
 		var ca []byte
-		if r.Versions.VaultOperator != "" {
-			if err := installOpenBao(ctx, in); err != nil {
-				log.Fatalw("failed to install OpenBao", "error", err)
+		err = watch.time("pivot CA", func() error {
+			var err error
+			if r.Versions.VaultOperator != "" {
+				if err := installOpenBao(ctx, in); err != nil {
+					return fmt.Errorf("installing OpenBao: %w", err)
+				}
+				ca, err = k8s.CreateOpenBaoCA()
+			} else {
+				ca, err = k8s.CreateCA()
 			}
-			ca, err = k8s.CreateOpenBaoCA()
-		} else {
-			ca, err = k8s.CreateCA()
-		}
+			return err
+		})
 		if err != nil {
 			log.Fatalw("failed to create pivot CA", "error", err)
 		}
@@ -199,10 +239,6 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			}
 		} else {
 			log.Infow("dry run: no CA issued, so Argo CD doesn't trust one for Gitea")
-		}
-		remote := viper.GetString("PIVOT_REMOTE")
-		if err := k8s.UseRemote(remote); err != nil {
-			log.Fatalw("check --remote", "error", err)
 		}
 		argoHost := viper.GetString("PIVOT_ARGOCD_HOST")
 		// Argo CD syncs only signed commits. Trust the key pivot signs
@@ -255,7 +291,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		// Argo CD's cache is a Valkey, so valkey-operator goes first,
 		// then the Valkey and the Secret with its password, which Argo
 		// CD's pods wait for.
-		if err := installRelease(ctx, in, chart.ValkeyOperator); err != nil {
+		if err := jobs.valkeyOperator.wait(); err != nil {
 			log.Fatalw("failed to install "+chart.ValkeyOperator, "error", err)
 		}
 		redisPass, err := randString(32)
@@ -265,7 +301,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := k8s.CreateArgoRedis(redisPass); err != nil {
 			log.Fatalw("failed to create Argo CD's Valkey", "error", err)
 		}
-		if err := in.install(ctx, chart.ArgoCD, values); err != nil {
+		if jobs.argoCD, err = in.start(ctx, chart.ArgoCD, values); err != nil {
 			log.Fatalw("failed to install Argo CD", "error", err)
 		}
 		argoRedis, err := k8s.ArgoRedisYAML()
@@ -275,54 +311,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := r.AddToKustomization("argocd", kubernetes.ArgoRedisFile, "resources", argoRedis); err != nil {
 			log.Fatalw("failed to add Argo CD's Valkey to the repo", "error", err)
 		}
-		// The chart doesn't make it, so its credentials aren't committed.
-		if notify != nil {
-			if err := k8s.CreateNotificationsSecret(notify); err != nil {
-				log.Fatalw("failed to store Argo CD Notifications' credentials", "error", err)
-			}
-		}
-		for _, name := range []string{chart.CloudNativePG, chart.ForgeOperator} {
-			if err := installRelease(ctx, in, name); err != nil {
-				log.Fatalw("failed to install "+name, "error", err)
-			}
-		}
-		if r.Versions.ExternalSecrets != "" {
-			values, err := chart.Releases[chart.ExternalSecrets].Values()
-			if err != nil {
-				log.Fatalw("failed to read External Secrets Operator's values", "error", err)
-			}
-			if err := in.install(ctx, chart.ExternalSecrets, values); err != nil {
-				log.Fatalw("failed to install External Secrets Operator", "error", err)
-			}
-		}
-		if r.Versions.ExternalDNS != "" {
-			if err := installExternalDNS(ctx, in, public.DNS, hostOnly(remote)); err != nil {
-				log.Fatalw("failed to install external-dns", "error", err)
-			}
-		}
-		if r.Versions.Crucible != "" {
-			if err := installCrucible(ctx, in, viper.GetString("PIVOT_AGENT_HOST")); err != nil {
-				log.Fatalw("failed to install crucible", "error", err)
-			}
-		}
-		if r.Versions.ImageUpdater != "" {
-			// The forge's certificate at --remote is from the pivot
-			// CA, unless it's from ACME.
-			registryCA := ca
-			if public.ACME != nil {
-				registryCA = nil
-			}
-			if err := installImageUpdater(ctx, in, remote, registryCA, botKey, botPrivate); err != nil {
-				log.Fatalw("failed to install Argo CD Image Updater", "error", err)
-			}
-			k8s.UseImageUpdater()
-		}
-		// Last of the charts, so its webhook sees none of their installs.
-		if r.Versions.Gatekeeper != "" {
-			if err := installGatekeeper(ctx, in); err != nil {
-				log.Fatalw("failed to install Gatekeeper", "error", err)
-			}
-		}
+		// The forge goes next, while Argo CD installs: its Postgres, then
+		// the forge itself, are the slowest part of the run, and every
+		// push waits for them.
 		if err := k8s.CreateNamespace(k8s.Namespace()); err != nil {
 			log.Fatalw("failed to create namespace", "error", err)
 		}
@@ -352,9 +343,20 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to set up Renovate", "error", err)
 			}
 		}
+		// The Forge gives Image Updater its bot, which Image Updater
+		// itself, installed once Argo CD is, needn't be there for.
+		if r.Versions.ImageUpdater != "" {
+			k8s.UseImageUpdater()
+		}
+		for _, j := range []*job{jobs.cnpg, jobs.forgeOperator} {
+			if err := j.wait(); err != nil {
+				log.Fatalw("failed to install "+j.name, "error", err)
+			}
+		}
 		if err := k8s.CreateGitea(forge, user, pass, readerPass, remote, valkey); err != nil {
 			log.Fatalw("failed to create "+forge.Title(), "error", err)
 		}
+		forgeCreated := watch.now()
 		if actions {
 			if err := k8s.CreateRunner(); err != nil {
 				log.Fatalw("failed to create the Actions runners", "error", err)
@@ -394,6 +396,44 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := r.AddToKustomization("argocd", "oauthapps.yaml", "resources", apps); err != nil {
 			log.Fatalw("failed to add argocd oauth apps", "error", err)
 		}
+		// What needs Argo CD, while the forge comes up.
+		if err := jobs.argoCD.wait(); err != nil {
+			log.Fatalw("failed to install Argo CD", "error", err)
+		}
+		// The chart doesn't make it, so its credentials aren't committed.
+		if notify != nil {
+			if err := k8s.CreateNotificationsSecret(notify); err != nil {
+				log.Fatalw("failed to store Argo CD Notifications' credentials", "error", err)
+			}
+		}
+		if err := k8s.TrustArgoWebhook(webhookSecret); err != nil {
+			log.Fatalw("failed to give Argo CD the webhook secret from "+forge.Title(), "error", err)
+		}
+		if r.Versions.Crucible != "" {
+			if err := installCrucible(ctx, in, viper.GetString("PIVOT_AGENT_HOST")); err != nil {
+				log.Fatalw("failed to install crucible", "error", err)
+			}
+		}
+		if r.Versions.ImageUpdater != "" {
+			// The forge's certificate at --remote is from the pivot
+			// CA, unless it's from ACME.
+			registryCA := ca
+			if public.ACME != nil {
+				registryCA = nil
+			}
+			if err := installImageUpdater(ctx, in, remote, registryCA, botKey, botPrivate); err != nil {
+				log.Fatalw("failed to install Argo CD Image Updater", "error", err)
+			}
+		}
+		if err := in.waitAll(); err != nil {
+			log.Fatalw("failed to install the components", "error", err)
+		}
+		// Last of the charts, so its webhook sees none of their installs.
+		if r.Versions.Gatekeeper != "" {
+			if err := installGatekeeper(ctx, in); err != nil {
+				log.Fatalw("failed to install Gatekeeper", "error", err)
+			}
+		}
 
 		repoURL := "https://localhost:3000/infra/infra.git"
 		if err := r.AddRemote("local", repoURL); err != nil {
@@ -430,6 +470,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw(forge.Title()+" never became healthy; check the Forge in namespace "+k8s.Namespace(),
 					"error", err)
 			}
+			watch.since(forge.Name()+" up", forgeCreated)
 			forgeKey, err := fetchSigningKey(client, "https://localhost:3000/api/v1/signing-key.gpg")
 			if err != nil {
 				log.Fatalw("failed to fetch "+forge.Title()+"'s commit signing key; check the Forge's SigningReady "+
@@ -457,7 +498,10 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			if err := k8s.TrustGPGKeys(signingKeys); err != nil {
 				log.Fatalw("failed to add the commit signing keys to Argo CD", "error", err)
 			}
-			if err := pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) }); err != nil {
+			err = watch.time("push infra", func() error {
+				return pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) })
+			})
+			if err != nil {
 				log.Fatalw("failed to push the infra repo to "+forge.Title(), "error", err)
 			}
 			// After the infra push, which waits for forge-operator to
@@ -474,7 +518,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			// is pushed by now, and pivot run can't resume, so this
 			// means starting over.
 			pushCtx, cancelPush := context.WithTimeout(ctx, chartPushTimeout)
-			err = pushCharts(pushCtx, log, registry, sortedCharts(charts))
+			err = watch.time("push charts", func() error {
+				return pushCharts(pushCtx, log, registry, sortedCharts(charts))
+			})
 			cancelPush()
 			if err != nil {
 				log.Fatalw("failed to push the components' charts to "+forge.Title()+"'s package registry, so Argo CD "+
@@ -536,11 +582,12 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			// Argo CD refuses the forge's signed merges until then. The
 			// handoff is done, so a failure here isn't pivot run's.
 			log.Info("waiting for Argo CD's repo server to trust the forge's signing key")
-			if err := k8s.WaitRepoServerKeys(); err != nil {
+			if err := watch.time("repo server keys", k8s.WaitRepoServerKeys); err != nil {
 				log.Warnw("Argo CD's repo server may not trust "+forge.Title()+"'s signing key yet, and refuses "+
 					"its merges until it does; run `pivot check`", "error", err)
 			}
 		}
+		watch.summary()
 	},
 }
 

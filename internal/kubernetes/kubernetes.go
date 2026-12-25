@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/errors"
@@ -127,7 +128,9 @@ type K8s struct {
 	// renovatePlatform is what Renovate calls the forge.
 	renovatePlatform string
 	// clusterKinds and namespaces record what pivot applies, so the
-	// AppProject only allows those.
+	// AppProject only allows those. recordMu guards them: pivot run
+	// installs charts at once, from several goroutines.
+	recordMu     sync.Mutex
 	clusterKinds map[schema.GroupKind]struct{}
 	namespaces   map[string]struct{}
 	// runID is random for each K8s; see runAnnotation.
@@ -205,6 +208,8 @@ func (k *K8s) CreateNamespace(namespace string) error {
 // record notes the namespace or, for cluster-scoped objects, the kind of an
 // object pivot applies, for the AppProject's allow lists.
 func (k *K8s) record(obj *unstructured.Unstructured) {
+	k.recordMu.Lock()
+	defer k.recordMu.Unlock()
 	if ns := obj.GetNamespace(); ns != "" {
 		k.namespaces[ns] = struct{}{}
 		return
@@ -524,13 +529,15 @@ func (k *K8s) appProject(keyIDs []string, charts []ChartApp) (*unstructured.Unst
 	if err != nil {
 		return nil, err
 	}
+	k.recordMu.Lock()
 	namespaces := maps.Keys(k.namespaces)
+	kinds := maps.Keys(k.clusterKinds)
+	k.recordMu.Unlock()
 	sort.Strings(namespaces)
 	destinations := make([]interface{}, 0, len(namespaces))
 	for _, ns := range namespaces {
 		destinations = append(destinations, map[string]interface{}{SERVER: inClusterServer, NAMESPACE: ns})
 	}
-	kinds := maps.Keys(k.clusterKinds)
 	sort.Slice(kinds, func(i, j int) bool { return kinds[i].String() < kinds[j].String() })
 	whitelist := make([]interface{}, 0, len(kinds))
 	for _, gk := range kinds {

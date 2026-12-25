@@ -187,7 +187,9 @@ func (k *K8s) CreateWorkloadGit(w WorkloadGit, user, readerPassword string, ca [
 	if err := k.CreateNamespace(Workloads); err != nil {
 		return err
 	}
+	k.recordMu.Lock()
 	k.namespaces[Workloads] = struct{}{}
+	k.recordMu.Unlock()
 	k.list[Workloads] = []*unstructured.Unstructured{{Object: map[string]interface{}{
 		APIVERSION: "v1",
 		KIND:       kindNamespace,
