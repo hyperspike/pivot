@@ -90,10 +90,25 @@ const (
 var (
 	secretsGVR = schema.GroupVersionResource{Version: "v1", Resource: secretsKey}
 	// retry settings for waiting on cert-manager; variables so tests can
-	// shorten them.
+	// shorten them. retry waits retryInterval between tries, retryAttempts
+	// times, after first trying more often: retryFirst, then twice as long
+	// each time up to retryInterval.
 	retryAttempts = 60
 	retryInterval = 5 * time.Second
+	retryFirst    = 250 * time.Millisecond
 )
+
+// retryWait is how long retry waits after its try'th try, from 0: from
+// retryFirst, doubling, up to retryInterval.
+func retryWait(try int) time.Duration {
+	if try > 30 {
+		return retryInterval
+	}
+	if d := retryFirst << try; d < retryInterval {
+		return d
+	}
+	return retryInterval
+}
 
 type K8s struct {
 	// Kubernetes client
@@ -304,10 +319,16 @@ func (k *K8s) createForgeObject(resource string, obj *unstructured.Unstructured,
 
 // retry calls fn until it succeeds or the attempts run out. Errors that
 // waiting can't fix, such as a rejected object or missing permissions, are
-// returned at once.
+// returned at once. Most of what it waits for is ready within seconds, so
+// it tries again sooner at first; those quicker tries are on top of
+// retryAttempts, so it gives up no sooner than it did.
 func (k *K8s) retry(what string, fn func() error) error {
 	var err error
-	for i := 0; i < retryAttempts; i++ {
+	for i, full := 0, 0; full < retryAttempts; i++ {
+		wait := retryWait(i)
+		if wait >= retryInterval {
+			full++
+		}
 		if err = fn(); err == nil {
 			return nil
 		}
@@ -318,7 +339,7 @@ func (k *K8s) retry(what string, fn func() error) error {
 		select {
 		case <-k.ctx.Done():
 			return k.ctx.Err()
-		case <-time.After(retryInterval):
+		case <-time.After(wait):
 		}
 	}
 	return errors.Wrapf(err, "gave up waiting for %s", what)

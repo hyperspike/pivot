@@ -174,7 +174,8 @@ func pullPins(ctx context.Context, log *zap.SugaredLogger, pins map[string]chart
 const pullWorkers = 4
 
 // pullOne pulls and checks the chart of component name from src.
-func pullOne(ctx context.Context, log *zap.SugaredLogger, name string, src chart.Source, pin chart.Pin) (*chart.Chart, error) {
+func pullOne(ctx context.Context, log *zap.SugaredLogger, name string, src chart.Source,
+	pin chart.Pin) (*chart.Chart, error) {
 	c, err := pullWithRetry(ctx, log, name, func() (*chart.Chart, error) {
 		return pullPinned(ctx, src, pin)
 	})

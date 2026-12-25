@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -347,5 +348,43 @@ func TestRefused(t *testing.T) {
 	}
 	if refused(errUnreachable) {
 		t.Error("refused(no status) = true")
+	}
+}
+
+// Charts are pulled pullWorkers at a time, and come back by component
+// whatever order they finish in.
+func TestPullChartsAtOnce(t *testing.T) {
+	old := pullPinned
+	t.Cleanup(func() { pullPinned = old })
+	var mu sync.Mutex
+	inFlight, most := 0, 0
+	pullPinned = func(_ context.Context, src chart.Source, _ chart.Pin) (*chart.Chart, error) {
+		mu.Lock()
+		inFlight++
+		if inFlight > most {
+			most = inFlight
+		}
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		return testChart(t, src.Chart), nil
+	}
+	charts, err := pullCharts(context.Background(), zap.NewNop().Sugar(), git.DefaultVersions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if most < 2 || most > pullWorkers {
+		t.Errorf("%d pulls at once, want 2 to %d", most, pullWorkers)
+	}
+	sources, err := chart.Sources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range charts {
+		if c.Name != sources[name].Chart {
+			t.Errorf("component %s got chart %s", name, c.Name)
+		}
 	}
 }

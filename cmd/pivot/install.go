@@ -26,6 +26,8 @@ type installer struct {
 	dryRun bool
 	// watch times the installs; nil times nothing.
 	watch *stopwatch
+	// applyJob, if set, is what a job runs instead of apply: for tests.
+	applyJob func(ctx context.Context, name string, r chart.Release, values []byte) error
 
 	// jobs are the installs start began, for waitAll.
 	jobs []*job
@@ -90,7 +92,11 @@ func (in *installer) startApply(ctx context.Context, name string, r chart.Releas
 			}
 		}
 		in.log.Infow("installing", "component", name)
-		j.err = in.timed(name, func() error { return in.apply(ctx, name, r, values) })
+		apply := in.apply
+		if in.applyJob != nil {
+			apply = in.applyJob
+		}
+		j.err = in.timed(name, func() error { return apply(ctx, name, r, values) })
 		if j.err != nil {
 			j.err = fmt.Errorf("installing %s: %w", name, j.err)
 			in.failOnce.Do(func() {

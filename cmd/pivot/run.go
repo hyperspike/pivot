@@ -487,16 +487,21 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			if err := r.WriteValues(chart.Releases[chart.ArgoCD].Name, values); err != nil {
 				log.Fatalw("failed to add "+forge.Title()+"'s signing key to Argo CD's values", "error", err)
 			}
-			// repo-server sees the patch only once the kubelet refreshes
-			// its mounted ConfigMap, a minute or so later, which
-			// WaitRepoServerKeys waits for last. That needn't hold up the
-			// handoff: every commit pivot pushes is signed by
+			// A running repo-server sees the patch only once the kubelet
+			// refreshes its mounted ConfigMap, a minute or so later, so
+			// it's restarted, and imports every key as it starts.
+			// WaitRepoServerKeys checks it has them last. That needn't
+			// hold up the handoff: every commit pivot pushes is signed by
 			// its own key, which Argo CD has trusted since it was
 			// installed. Only the first merge needs Gitea's key, and a
 			// comparison that fails before it loads passes on the next
 			// refresh.
 			if err := k8s.TrustGPGKeys(signingKeys); err != nil {
 				log.Fatalw("failed to add the commit signing keys to Argo CD", "error", err)
+			}
+			if err := k8s.RestartRepoServer(); err != nil {
+				log.Warnw("failed to restart Argo CD's repo server, so it trusts "+forge.Title()+"'s signing key "+
+					"only once the kubelet refreshes its keys", "error", err)
 			}
 			err = watch.time("push infra", func() error {
 				return pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) })
