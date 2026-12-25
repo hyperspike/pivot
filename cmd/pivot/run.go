@@ -477,6 +477,11 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				if err != nil {
 					log.Fatalw("failed to create forwarder", "error", err)
 				}
+				// Not a line for each connection on the board; its errors
+				// go above it.
+				if progress != nil {
+					forwarder.Out, forwarder.ErrOut = io.Discard, progress
+				}
 				if err := forwarder.ForwardPorts(k8s.ForgePod(), k8s.Namespace(), ""); err != nil {
 					log.Fatalw("failed to forward ports", "error", err)
 				}
