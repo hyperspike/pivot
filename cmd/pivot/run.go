@@ -793,6 +793,12 @@ func pushWithRetry(log *zap.SugaredLogger, push func() error) error {
 			if authFailures++; authFailures >= authRetries {
 				return fmt.Errorf("%w (%d tries in a row; is the password right?)", err, authFailures)
 			}
+			// Expected at first: forge-operator is still making the user.
+			log.Infow("waiting", "for", "the forge to accept pivot's user", "error", err, "try", try)
+			if try < retries {
+				time.Sleep(retryInterval)
+			}
+			continue
 		default:
 			authFailures = 0
 		}

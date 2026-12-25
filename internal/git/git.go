@@ -194,9 +194,7 @@ func (s *Spool) PushBasic(remote, user, pass string) error {
 		// earlier try landed but its response was lost.
 		return nil
 	}
-	if err != nil {
-		s.log.Errorw("failed to push", "error", err)
-	}
+	// The caller retries, and reports the error if it gives up.
 	return err
 }
 
