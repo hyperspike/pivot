@@ -96,10 +96,10 @@ func WebhookHosts() []interface{} {
 
 // CreateArgoWebhook issues argocd-server's certificate, for its in-cluster
 // names and argoHost (with ACME, the certificate for argoHost is its
-// Ingress's own, from ACMEIssuer), and stores secret
-// where Gitea signs the infra repo's webhook with it and Argo CD checks it.
-// Argo CD and the pivot namespace must exist; the Repo that uses the secret
-// is created after.
+// Ingress's own, from ACMEIssuer), and stores secret where Gitea signs the
+// infra repo's webhook with it. Argo CD's namespace and the pivot namespace
+// must exist; the Repo that uses the secret is created after. Argo CD
+// needn't be installed yet: TrustArgoWebhook gives it the secret once it is.
 func (k *K8s) CreateArgoWebhook(argoHost, secret string) error {
 	certs := []*unstructured.Unstructured{ArgoServerCertificate(argoHost)}
 	if k.acme != nil {
@@ -121,9 +121,12 @@ func (k *K8s) CreateArgoWebhook(argoHost, secret string) error {
 			webhookKey: secret,
 		},
 	}}
-	if err := k.create(secretsGVR, s); err != nil {
-		return err
-	}
+	return k.create(secretsGVR, s)
+}
+
+// TrustArgoWebhook stores secret in argocd-secret, where Argo CD checks the
+// infra repo's webhook with it. Argo CD must be installed.
+func (k *K8s) TrustArgoWebhook(secret string) error {
 	if k.dryRun {
 		k.log.Infow("Dry run: Patching resource", NAMESPACE, ARGOCD, KIND, "Secret", NAME, argoSecret)
 		return nil

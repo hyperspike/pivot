@@ -93,6 +93,7 @@ Once installed, you can start the bootstrapping process.
     *   `--argocd-host string`: Host Argo CD is served at, for SSO through the forge (default "argocd.local.net").
     *   `--profile string`: How much to run: `cutdown` for a small cluster such as single-node k3s, `standard` (default), or `ha`. See [Profiles](README.md#profiles).
     *   `-c, --context string`: Use an explicit Kubernetes context (env `PIVOT_CONTEXT`) instead of the current one. A global flag: `pivot proxy` and `pivot password` honor it too.
+    *   `--progress`: Show each step as it runs and how long it took, one line each, instead of the log, which goes to `--log-file` (default `pivot-run.log`, appended to). Warnings and errors still show. Good for watching a run, or showing one live.
     *   `-d, --dry-run`: Generate `infra/` locally without touching the cluster. It still pulls the charts and commits. Delete `infra/` before the real run. See [What `--dry-run` does](docs/prerequisites.md#what---dry-run-does).
     *   `--argocd-version`, `--cert-manager-version`, `--valkey-operator-version`, `--cnpg-version`, `--forge-operator-version`: The release of each component to install. pivot installs components from Helm charts it pins, so only the release this pivot pins is accepted; anything else stops the run. See [Component versions](README.md#component-versions).
 

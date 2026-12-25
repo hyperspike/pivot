@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -126,51 +127,83 @@ func pullPins(ctx context.Context, log *zap.SugaredLogger, pins map[string]chart
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	charts := make(map[string]*chart.Chart, len(names))
-	for i, name := range names {
-		if ctx.Err() != nil {
-			errs = append(errs, fmt.Errorf("ran out of time pulling the charts of %v: %w", names[i:], ctx.Err()))
-			break
-		}
-		src, ok := sources[name]
-		if !ok {
+	for _, name := range names {
+		if _, ok := sources[name]; !ok {
 			return nil, fmt.Errorf("chart %s is pinned but has no source", name)
 		}
-		chartCtx, cancel := chartBudget(ctx, len(names)-i)
-		c, err := pullWithRetry(chartCtx, log, name, func() (*chart.Chart, error) {
-			return pullPinned(chartCtx, src, pins[name])
-		})
-		cancel()
-		if errors.Is(err, errUnreachable) {
-			msg := "couldn't reach the chart's registry"
-			switch {
-			case misconfigured(err):
-				msg = "pivot's connection to the chart's registry is set up wrong; " +
-					"it got plain HTTP where it expected TLS: check HTTPS_PROXY"
-			case refused(err):
-				msg = "the chart's registry turned pivot away; " +
-					"the network may block it, or the repository may have moved or gone private"
-			case missing(err):
-				msg = "the chart's registry doesn't have it; " +
-					"the repository may have moved, or the version been deleted or retagged"
-			}
-			errs = append(errs, fmt.Errorf("chart %s from %s: %s: %w", name, src.Repository, msg, err))
-			continue
+	}
+	// pullWorkers at a time, in order. Each chart gets an even share of
+	// the time left between the charts that haven't started, counted in
+	// rounds of pullWorkers, so a registry that drops packets can't use up
+	// the time of the charts after it.
+	pulled := make([]*chart.Chart, len(names))
+	failed := make([]error, len(names))
+	sem := make(chan struct{}, pullWorkers)
+	var wg sync.WaitGroup
+	for i, name := range names {
+		sem <- struct{}{}
+		if ctx.Err() != nil {
+			<-sem
+			failed[i] = fmt.Errorf("ran out of time pulling the charts of %v: %w", names[i:], ctx.Err())
+			break
 		}
-		if err != nil {
-			errs = append(errs, err)
-			continue
+		rounds := (len(names) - i + pullWorkers - 1) / pullWorkers
+		chartCtx, cancel := chartBudget(ctx, rounds)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer cancel()
+			pulled[i], failed[i] = pullOne(chartCtx, log, name, sources[name], pins[name])
+		}()
+	}
+	wg.Wait()
+	charts := make(map[string]*chart.Chart, len(names))
+	for i, name := range names {
+		if failed[i] != nil {
+			errs = append(errs, failed[i])
 		}
-		a, err := c.Artifact()
-		if err != nil {
-			errs = append(errs, err)
-			continue
+		if pulled[i] != nil {
+			charts[name] = pulled[i]
 		}
-		log.Infow("pulled and checked chart", "chart", c.Name, "version", c.Version,
-			"archive", c.Digest, "signer", c.Signer, "manifest", a.Digest)
-		charts[name] = c
 	}
 	return charts, errors.Join(errs...)
+}
+
+// pullWorkers is how many charts are pulled at once.
+const pullWorkers = 4
+
+// pullOne pulls and checks the chart of component name from src.
+func pullOne(ctx context.Context, log *zap.SugaredLogger, name string, src chart.Source,
+	pin chart.Pin) (*chart.Chart, error) {
+	c, err := pullWithRetry(ctx, log, name, func() (*chart.Chart, error) {
+		return pullPinned(ctx, src, pin)
+	})
+	if errors.Is(err, errUnreachable) {
+		msg := "couldn't reach the chart's registry"
+		switch {
+		case misconfigured(err):
+			msg = "pivot's connection to the chart's registry is set up wrong; " +
+				"it got plain HTTP where it expected TLS: check HTTPS_PROXY"
+		case refused(err):
+			msg = "the chart's registry turned pivot away; " +
+				"the network may block it, or the repository may have moved or gone private"
+		case missing(err):
+			msg = "the chart's registry doesn't have it; " +
+				"the repository may have moved, or the version been deleted or retagged"
+		}
+		return nil, fmt.Errorf("chart %s from %s: %s: %w", name, src.Repository, msg, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	a, err := c.Artifact()
+	if err != nil {
+		return nil, err
+	}
+	log.Infow("pulled and checked chart", "chart", c.Name, "version", c.Version,
+		"archive", c.Digest, "signer", c.Signer, "manifest", a.Digest)
+	return c, nil
 }
 
 // errUnpinned marks a component version this pivot pins no chart for.
@@ -309,41 +342,81 @@ func unreachable(err error) bool {
 }
 
 // pushCharts pushes charts to forge, retrying while the forge comes up.
-// A chart that fails doesn't keep the rest from being pushed: the errors
-// are joined. Once ctx is done, or the forge has no package registry, the
-// charts left aren't tried.
+// The first is pushed alone: it waits out the forge's user and org being
+// made, and finds a forge with no package registry. The rest are pushed
+// pushWorkers at a time. A chart that fails doesn't keep the rest from
+// being pushed: the errors are joined, in charts' order. Once ctx is done,
+// or the forge has no package registry, the charts left aren't tried.
 func pushCharts(ctx context.Context, log *zap.SugaredLogger, forge chart.Forge, charts []*chart.Chart) error {
-	var errs []error
+	if len(charts) == 0 {
+		return nil
+	}
+	errs := make([]error, len(charts))
+	errs[0] = pushOne(ctx, log, forge, charts[0])
+	if errors.Is(errs[0], errNoRegistry) {
+		for i, c := range charts[1:] {
+			errs[i+1] = fmt.Errorf("chart %s: not pushed: %w", c.Name, errNoRegistry)
+		}
+		return errors.Join(errs...)
+	}
+	var mu sync.Mutex
 	var stop error
-	for _, c := range charts {
+	sem := make(chan struct{}, pushWorkers)
+	var wg sync.WaitGroup
+	for i, c := range charts[1:] {
+		sem <- struct{}{}
+		mu.Lock()
 		if stop == nil {
 			stop = ctx.Err()
 		}
-		if stop != nil {
-			errs = append(errs, fmt.Errorf("chart %s: not pushed: %w", c.Name, stop))
+		s := stop
+		mu.Unlock()
+		if s != nil {
+			<-sem
+			errs[i+1] = fmt.Errorf("chart %s: not pushed: %w", c.Name, s)
 			continue
 		}
-		repo, err := forge.Repository(c.Name)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("chart %s: %w", c.Name, err))
-			continue
-		}
-		err = retryForge(ctx, log, c.Name, func() error {
-			desc, err := chart.Push(ctx, repo, c)
-			if err == nil {
-				log.Infow("pushed chart to the forge", "chart", c.Name, "version", c.Version,
-					"repository", forge.Host+"/"+forge.Owner+"/"+c.Name, "manifest", desc.Digest)
-			}
-			return err
-		})
-		if err != nil {
-			errs = append(errs, fmt.Errorf("chart %s: %w", c.Name, err))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			err := pushOne(ctx, log, forge, c)
 			if errors.Is(err, errNoRegistry) {
+				mu.Lock()
 				stop = errNoRegistry
+				mu.Unlock()
 			}
-		}
+			errs[i+1] = err
+		}()
 	}
+	wg.Wait()
 	return errors.Join(errs...)
+}
+
+// pushWorkers is how many charts are pushed to the forge at once.
+const pushWorkers = 4
+
+// pushOne pushes c to forge, retrying while the forge comes up.
+func pushOne(ctx context.Context, log *zap.SugaredLogger, forge chart.Forge, c *chart.Chart) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("chart %s: not pushed: %w", c.Name, err)
+	}
+	repo, err := forge.Repository(c.Name)
+	if err != nil {
+		return fmt.Errorf("chart %s: %w", c.Name, err)
+	}
+	err = retryForge(ctx, log, c.Name, func() error {
+		desc, err := chart.Push(ctx, repo, c)
+		if err == nil {
+			log.Infow("pushed chart to the forge", "chart", c.Name, "version", c.Version,
+				"repository", forge.Host+"/"+forge.Owner+"/"+c.Name, "manifest", desc.Digest)
+		}
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("chart %s: %w", c.Name, err)
+	}
+	return nil
 }
 
 // errNoRegistry marks a forge whose package registry kept answering 404.

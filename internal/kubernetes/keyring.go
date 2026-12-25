@@ -163,6 +163,22 @@ func (k *K8s) repoServerKeys() (Check, []string) {
 	return pass(name, "the repo server trusts the %d keys in %s", len(want), argoGPGKeysCM), nil
 }
 
+// RestartRepoServer deletes the repo server's pods, for its Deployment to
+// replace. A pod imports every key in argocd-gpg-keys-cm as it starts,
+// where a running one sees a new key only once the kubelet refreshes the
+// ConfigMap's volume, a minute or two after TrustGPGKeys: pivot run
+// restarts it rather than wait. Argo CD syncs nothing before the handoff,
+// so the repo server isn't missed while it starts.
+func (k *K8s) RestartRepoServer() error {
+	if k.dryRun {
+		k.log.Infow("Dry run: Deleting resources", NAMESPACE, ARGOCD, KIND, "Pod", "selector", repoServerLabel)
+		return nil
+	}
+	err := k.client.Resource(podsGVR).Namespace(ARGOCD).DeleteCollection(k.ctx, metav1.DeleteOptions{},
+		metav1.ListOptions{LabelSelector: repoServerLabel})
+	return errors.Wrapf(err, "restarting the repo server's pods in %s", ARGOCD)
+}
+
 // keyringAttempts is how many times, retryInterval apart, WaitRepoServerKeys
 // looks before it restarts a pod, and again after: 3 minutes, where the
 // kubelet takes up to about two.

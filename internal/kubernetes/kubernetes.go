@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/errors"
@@ -89,10 +90,25 @@ const (
 var (
 	secretsGVR = schema.GroupVersionResource{Version: "v1", Resource: secretsKey}
 	// retry settings for waiting on cert-manager; variables so tests can
-	// shorten them.
+	// shorten them. retry waits retryInterval between tries, retryAttempts
+	// times, after first trying more often: retryFirst, then twice as long
+	// each time up to retryInterval.
 	retryAttempts = 60
 	retryInterval = 5 * time.Second
+	retryFirst    = 250 * time.Millisecond
 )
+
+// retryWait is how long retry waits after its try'th try, from 0: from
+// retryFirst, doubling, up to retryInterval.
+func retryWait(try int) time.Duration {
+	if try > 30 {
+		return retryInterval
+	}
+	if d := retryFirst << try; d < retryInterval {
+		return d
+	}
+	return retryInterval
+}
 
 type K8s struct {
 	// Kubernetes client
@@ -127,7 +143,9 @@ type K8s struct {
 	// renovatePlatform is what Renovate calls the forge.
 	renovatePlatform string
 	// clusterKinds and namespaces record what pivot applies, so the
-	// AppProject only allows those.
+	// AppProject only allows those. recordMu guards them: pivot run
+	// installs charts at once, from several goroutines.
+	recordMu     sync.Mutex
 	clusterKinds map[schema.GroupKind]struct{}
 	namespaces   map[string]struct{}
 	// runID is random for each K8s; see runAnnotation.
@@ -173,6 +191,7 @@ func NewK8s(ctx context.Context, log *zap.SugaredLogger, kubeContext, namespace 
 		k.log.Errorw("failed to get k8s config", "error", err)
 		return nil, errors.Wrap(err, "")
 	}
+	withRateLimit(config)
 	client, err := dynamic.NewForConfig(config)
 	if err != nil {
 		k.log.Errorw("failed to create k8s client", "error", err)
@@ -205,6 +224,8 @@ func (k *K8s) CreateNamespace(namespace string) error {
 // record notes the namespace or, for cluster-scoped objects, the kind of an
 // object pivot applies, for the AppProject's allow lists.
 func (k *K8s) record(obj *unstructured.Unstructured) {
+	k.recordMu.Lock()
+	defer k.recordMu.Unlock()
 	if ns := obj.GetNamespace(); ns != "" {
 		k.namespaces[ns] = struct{}{}
 		return
@@ -299,10 +320,16 @@ func (k *K8s) createForgeObject(resource string, obj *unstructured.Unstructured,
 
 // retry calls fn until it succeeds or the attempts run out. Errors that
 // waiting can't fix, such as a rejected object or missing permissions, are
-// returned at once.
+// returned at once. Most of what it waits for is ready within seconds, so
+// it tries again sooner at first; those quicker tries are on top of
+// retryAttempts, so it gives up no sooner than it did.
 func (k *K8s) retry(what string, fn func() error) error {
 	var err error
-	for i := 0; i < retryAttempts; i++ {
+	for i, full := 0, 0; full < retryAttempts; i++ {
+		wait := retryWait(i)
+		if wait >= retryInterval {
+			full++
+		}
 		if err = fn(); err == nil {
 			return nil
 		}
@@ -313,7 +340,7 @@ func (k *K8s) retry(what string, fn func() error) error {
 		select {
 		case <-k.ctx.Done():
 			return k.ctx.Err()
-		case <-time.After(retryInterval):
+		case <-time.After(wait):
 		}
 	}
 	return errors.Wrapf(err, "gave up waiting for %s", what)
@@ -524,13 +551,15 @@ func (k *K8s) appProject(keyIDs []string, charts []ChartApp) (*unstructured.Unst
 	if err != nil {
 		return nil, err
 	}
+	k.recordMu.Lock()
 	namespaces := maps.Keys(k.namespaces)
+	kinds := maps.Keys(k.clusterKinds)
+	k.recordMu.Unlock()
 	sort.Strings(namespaces)
 	destinations := make([]interface{}, 0, len(namespaces))
 	for _, ns := range namespaces {
 		destinations = append(destinations, map[string]interface{}{SERVER: inClusterServer, NAMESPACE: ns})
 	}
-	kinds := maps.Keys(k.clusterKinds)
 	sort.Slice(kinds, func(i, j int) bool { return kinds[i].String() < kinds[j].String() })
 	whitelist := make([]interface{}, 0, len(kinds))
 	for _, gk := range kinds {
@@ -1235,6 +1264,25 @@ func ContextName() (string, error) {
 		return "", err
 	}
 	return cfg.CurrentContext, nil
+}
+
+// clientQPS and clientBurst limit pivot's requests to the API server, as
+// kubectl's do: client-go's own default, 5 a second, would make the charts
+// pivot run installs at once wait their turn.
+const (
+	clientQPS   = 50
+	clientBurst = 100
+)
+
+// withRateLimit sets config's rate limit to clientQPS and clientBurst, if
+// the kubeconfig set none.
+func withRateLimit(config *rest.Config) {
+	if config.QPS == 0 && config.RateLimiter == nil {
+		config.QPS = clientQPS
+	}
+	if config.Burst == 0 && config.RateLimiter == nil {
+		config.Burst = clientBurst
+	}
 }
 
 func GetKubeConfig() (*rest.Config, error) {

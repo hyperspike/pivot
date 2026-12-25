@@ -71,3 +71,16 @@ CI runs it on every pull request that changes code, once for each forge, with `U
 `make minikube` starts the same development cluster as forge-operator's: a 3-node minikube cluster, profile `north`, on kvm2 with Cilium and cri-o on Linux (minikube's Cilium CNI on macOS), with minikube's registry and ingress-nginx addons, and a DaemonSet that lets rootless pods write to PVCs on the workers ([`hack/minikube.sh`](../hack/minikube.sh)). It installs nothing that `pivot run` installs. `K8S_VERSION` and `CILIUM_VERSION` pick the versions.
 
 pivot needs `--remote` and `--argocd-host` to resolve from inside the cluster ([Prerequisites](prerequisites.md#the-cluster)), so it also rewrites them in CoreDNS to the ingress controller, as the e2e test does: `git.local.net`, `argocd.local.net` and `renovate.local.net`, pivot's defaults, or `REMOTE=`, `ARGOCD_HOST=` and `RENOVATE_HOST=` (empty skips one). `make minikube-registry` lets the nodes pull from the forge's registry once `pivot run` is done ([Actions](actions.md#the-nodes)), `make tunnel` exposes the ingress on your workstation, `make registry-proxy` puts the in-cluster registry on `localhost:5000`, and `make minikube-destroy` deletes the cluster.
+
+## Demoing pivot
+
+`pivot run --progress` shows each step as it runs, one line each, with how long it took; the log goes to `pivot-run.log`. Most of a first run on a new cluster is pulling images: on `north`, Forgejo's image alone took about two minutes from codeberg.org, and the whole run 4m17s. With the images on the nodes, the same run took 1m3s, and every Application was Synced and Healthy about a minute and a half later.
+
+So warm the nodes up before you record: run pivot once, uninstall it, and run it again. `pivot uninstall` leaves the images on the nodes.
+
+```bash
+make minikube
+pivot run && pivot uninstall --yes && rm -rf infra pivot-run.log
+pivot run --progress    # this is the one to record
+pivot check             # once Argo CD has synced
+```
