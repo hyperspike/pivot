@@ -11,6 +11,7 @@
 - [Syncing with server-side apply](#syncing-with-server-side-apply), needed before upgrading Argo CD or CloudNativePG through git
 - [Fixing the SSO issuer](#fixing-the-sso-issuer), for repos whose `oidc.config` issuer ends in a slash
 - [Giving the forge's Ingress a certificate](#giving-the-forges-ingress-a-certificate), for repos whose `Forge` has no `spec.ingress.certificate`
+- [Adding AGENTS.md](#adding-agentsmd), for repos without the instructions for coding agents
 
 `pivot upgrade` ([#235](https://github.com/hyperspike/pivot/issues/235)) moves the components to the releases a newer pivot pins. It doesn't do the migrations below. With `pivot run --renovate`, Renovate's Dependency Dashboard issue in `infra` says when there's a newer pivot to upgrade with; Renovate doesn't move pivot's components itself, since each is a chart `pivot upgrade` checks and pushes to the forge. See [Renovate](renovate.md#the-pivot-release).
 
@@ -390,3 +391,14 @@ The forge's Ingress needs a certificate from the pivot CA first; see [Giving the
 
 4. Once they all have, you can take the old URL out of the AppProject through a third pull request, and delete the old `infra-repo` Secret.
 
+## Adding AGENTS.md
+
+`pivot run` commits `AGENTS.md`, the rules for changing the repo that coding agents read, and `CLAUDE.md` and `GEMINI.md`, which import it for Claude Code and Gemini CLI. A repo bootstrapped before that has none, and `pivot upgrade` doesn't add them. Copy the three files from a dry run's repo, made in an empty directory, into a branch of `infra`, and merge it through a pull request:
+
+```bash
+mkdir /tmp/pivot-dry && cd /tmp/pivot-dry
+pivot run --dry-run
+cp infra/AGENTS.md infra/CLAUDE.md infra/GEMINI.md ~/infra/
+```
+
+Argo CD doesn't sync them: it applies only the repo's directories.

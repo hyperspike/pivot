@@ -174,6 +174,7 @@ The `infra` repository is a GitOps repository that contains the manifests for bo
 ```bash
 $ tree infra/
 infra/
+├── AGENTS.md
 ├── argocd
 │   ├── kustomization.yaml
 │   ├── namespace.yaml
@@ -184,6 +185,7 @@ infra/
 │   ├── namespace.yaml
 │   ├── pivot-ca.yaml
 │   └── values.yaml
+├── CLAUDE.md
 ├── cloudnative-pg
 │   ├── kustomization.yaml
 │   ├── namespace.yaml
@@ -195,6 +197,7 @@ infra/
 ├── forgejo
 │   ├── forgejo.yaml
 │   └── kustomization.yaml
+├── GEMINI.md
 ├── init
 │   ├── init.yaml
 │   └── kustomization.yaml
@@ -204,6 +207,8 @@ infra/
     ├── namespace.yaml
     └── values.yaml
 ```
+
+`AGENTS.md` tells coding agents, and people, how to change the repo: through pull requests the forge signs, without plaintext Secrets, leaving the settings pivot generated alone. `CLAUDE.md` and `GEMINI.md` import it, for Claude Code and Gemini CLI.
 
 Each component is installed from its Helm chart ([#164](https://github.com/hyperspike/pivot/issues/164)). Its directory holds `values.yaml`, the values the chart is installed with, and a kustomization of what pivot adds beside the chart: the namespace, and for cert-manager the pivot CA and for Argo CD the `OAuthApp`s. The charts themselves are in the `infra` org's package registry in the forge, and `init/init.yaml` pins each by digest. Argo CD's `values.yaml` ends with the settings pivot generates for the cluster: its URL, SSO, RBAC, the CA it trusts for the forge, and the commit signing keys.
 

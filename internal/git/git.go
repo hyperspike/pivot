@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -95,26 +96,62 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 	return s, nil
 }
 
-// Add a README.md file to the repository
 // readmeFile is the README pivot writes at the repo's root.
 const readmeFile = "README.md"
 
+// AgentsFile is the repo's instructions for coding agents, and for people,
+// on how to change it: AGENTS.md, which most agents read. ClaudeFile and
+// GeminiFile, which Claude Code and Gemini CLI read instead, import it.
+const (
+	AgentsFile = "AGENTS.md"
+	ClaudeFile = "CLAUDE.md"
+	GeminiFile = "GEMINI.md"
+)
+
+//go:embed agents/AGENTS.md
+var agentsMD []byte
+
+// agentFiles are the files at the repo's root, by name, that tell agents
+// how to work in it. CLAUDE.md and GEMINI.md import AGENTS.md, with the
+// @ syntax each reads, so there's one copy to keep.
+func agentFiles() map[string][]byte {
+	pointer := func(file, ref string) []byte {
+		return []byte("# " + file + "\n\nThis repo's instructions for agents are in [" + AgentsFile + "](" +
+			AgentsFile + "), which this imports.\n\n" + ref + "\n")
+	}
+	return map[string][]byte{
+		AgentsFile: agentsMD,
+		ClaudeFile: pointer(ClaudeFile, "@"+AgentsFile),
+		GeminiFile: pointer(GeminiFile, "@./"+AgentsFile),
+	}
+}
+
+// readme makes the repo's first commit: README.md, which lists v, and the
+// agentFiles.
 func (s *Spool) readme(v Versions) error {
 	w, err := s.Repo.Worktree()
 	if err != nil {
 		return err
 	}
-	f := filepath.Join(s.Path, readmeFile)
-	if err = os.WriteFile(f, []byte("# Pivot GitOps\n\nBootstrapped by pivot with:\n\n"+v.Markdown()), 0600); err != nil {
-		s.log.Errorw("failed to write README.md", "error", err)
-		return err
+	files := agentFiles()
+	files[readmeFile] = []byte("# Pivot GitOps\n\nBootstrapped by pivot with:\n\n" + v.Markdown())
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
 	}
-	if _, err = w.Add(readmeFile); err != nil {
-		s.log.Errorw("failed to add README.md", "error", err)
-		return err
+	sort.Strings(names)
+	for _, name := range names {
+		if err = os.WriteFile(filepath.Join(s.Path, name), files[name], 0600); err != nil {
+			s.log.Errorw("failed to write "+name, "error", err)
+			return err
+		}
+		if _, err = w.Add(name); err != nil {
+			s.log.Errorw("failed to add "+name, "error", err)
+			return err
+		}
 	}
 	if err = s.commit("Initial commit"); err != nil {
-		s.log.Errorw("failed to commit README.md", "error", err)
+		s.log.Errorw("failed to commit the README and the agents' instructions", "error", err)
 		return err
 	}
 	return nil
