@@ -94,8 +94,8 @@ func KnownRoots(server string) (pem []byte, ok bool) {
 type Solver string
 
 const (
-	// HTTP01 serves the challenge through the nginx Ingress, so both hosts
-	// must be reachable from the ACME server on port 80.
+	// HTTP01 serves the challenge through the Gateway, or the nginx
+	// Ingress, so the hosts must be reachable from the ACME server on port 80.
 	HTTP01 Solver = "http01"
 	// DNS01 publishes the challenge as a TXT record with the DNS
 	// provider, so the hosts needn't be reachable at all.
@@ -360,7 +360,9 @@ func (k *K8s) publicIssuer() string {
 }
 
 // ACMEIssuerObject is the ClusterIssuer that issues certificates with a.
-func ACMEIssuerObject(a *ACME) *unstructured.Unstructured {
+// With HTTP-01, gw is the Gateway its challenges are served through, or nil
+// for an Ingress.
+func ACMEIssuerObject(a *ACME, gw *GatewayRef) *unstructured.Unstructured {
 	var solver map[string]interface{}
 	switch a.Solver {
 	case DNS01:
@@ -368,7 +370,17 @@ func ACMEIssuerObject(a *ACME) *unstructured.Unstructured {
 		if a.DNS.Zone != "" {
 			solver["selector"] = map[string]interface{}{"dnsZones": []interface{}{a.DNS.Zone}}
 		}
-	default:
+	case HTTP01:
+		if gw == nil {
+			break
+		}
+		// cert-manager adds an HTTPRoute for each challenge, beside its
+		// certificate, on the Gateway's listener on port 80.
+		solver = map[string]interface{}{"http01": map[string]interface{}{
+			"gatewayHTTPRoute": map[string]interface{}{parentRefsKey: gw.parentRefs(listenerHTTP)},
+		}}
+	}
+	if solver == nil {
 		// cert-manager adds a path to an Ingress of the class nginx for
 		// each challenge, which ingress-nginx serves on port 80.
 		solver = map[string]interface{}{"http01": map[string]interface{}{
@@ -424,7 +436,7 @@ func (k *K8s) CreateACMEIssuer() error {
 			return err
 		}
 	}
-	issuer := ACMEIssuerObject(k.acme)
+	issuer := ACMEIssuerObject(k.acme, k.Gateway())
 	k.list[acmeObjects] = []*unstructured.Unstructured{issuer}
 	k.record(issuer)
 	gvr := schema.GroupVersionResource{Group: certManagerGroup, Version: "v1", Resource: "clusterissuers"}
@@ -465,8 +477,11 @@ func (k *K8s) CreateDNSCredentials(namespace string, d *DNS) error {
 // ExternalDNSSettings are the values pivot generates for external-dns:
 // d's provider, with its credentials from the DNSCredentials Secret, its
 // zone, and owner, which marks the records it makes as this cluster's, so
-// that it leaves other clusters' records in the zone alone.
-func ExternalDNSSettings(d *DNS, owner string) map[string]interface{} {
+// that it leaves other clusters' records in the zone alone. It watches the
+// Gateway's HTTPRoutes with gateway, and otherwise the Ingresses: the
+// forge's at --remote and argocd-server's at --argocd-host, and any an app
+// adds later.
+func ExternalDNSSettings(d *DNS, owner string, gateway bool) map[string]interface{} {
 	name := string(d.Provider)
 	if d.Provider == Route53 {
 		name = "aws"
@@ -485,9 +500,14 @@ func ExternalDNSSettings(d *DNS, owner string) map[string]interface{} {
 			}},
 		})
 	}
+	sources := []interface{}{"ingress"}
+	if gateway {
+		sources = []interface{}{"gateway-httproute"}
+	}
 	settings := map[string]interface{}{
 		"provider":   map[string]interface{}{NAME: name},
 		"txtOwnerId": owner,
+		"sources":    sources,
 	}
 	if len(env) > 0 {
 		settings["env"] = env
@@ -498,16 +518,16 @@ func ExternalDNSSettings(d *DNS, owner string) map[string]interface{} {
 	return settings
 }
 
-// argoIngressCertificate is the ACME certificate argocd-server's Ingress
-// serves at argoHost.
-func argoIngressCertificate(argoHost string) *unstructured.Unstructured {
+// argoIngressCertificate is the certificate, from issuer, argocd-server's
+// Ingress or the Gateway serves at argoHost.
+func argoIngressCertificate(argoHost, issuer string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: certManagerGroup + "/v1",
 		KIND:       kindCertificate,
 		METADATA:   map[string]interface{}{NAME: argoIngressTLS, NAMESPACE: ARGOCD},
 		SPEC: map[string]interface{}{
 			secretNameKey: argoIngressTLS,
-			issuerRefKey:  clusterIssuerRef(ACMEIssuer),
+			issuerRefKey:  clusterIssuerRef(issuer),
 			"dnsNames":    []interface{}{argoHost},
 		},
 	}}

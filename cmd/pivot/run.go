@@ -90,6 +90,17 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			log.Fatalw("check --profile", "error", err)
 		}
 		k8s.UseProfile(profile)
+		expose, err := kubernetes.ParseExpose(viper.GetString("PIVOT_EXPOSE"))
+		if err != nil {
+			log.Fatalw("check --expose", "error", err)
+		}
+		if expose == kubernetes.ExposeGateway {
+			class := viper.GetString("PIVOT_GATEWAY_CLASS")
+			if class == "" {
+				log.Fatalw("check --gateway-class", "error", "--expose gateway needs a GatewayClass")
+			}
+			k8s.UseGateway(class)
+		}
 		public, err := publicTLSFromFlags(cmd)
 		if err != nil {
 			log.Fatalw("check the --acme-* and --dns-* flags", "error", err)
@@ -113,6 +124,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			if err := hubGit.Validate(viper.GetString("PIVOT_REMOTE"), k8s.Namespace()); err != nil {
 				log.Fatalw("workload clusters can't be given git like this; "+
 					"check --workload-git-host and --workload-allow-from", "error", err)
+			}
+			if err := k8s.CheckWorkloadGit(hubGit); err != nil {
+				log.Fatalw("check --workload-allow-from and --expose", "error", err)
 			}
 		}
 		actions := viper.GetBool("PIVOT_ACTIONS")
@@ -186,11 +200,22 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		// they all start now: cert-manager, then the operators Argo CD
 		// and the forge run on.
 		var jobs struct{ certManager, valkeyOperator, cnpg, forgeOperator, argoCD *job }
+		// With a Gateway, cert-manager's Gateway API support is on, for
+		// HTTP-01's challenges.
+		certManagerValues, err := chart.Releases[chart.CertManager].Values()
+		if err == nil && k8s.Gateway() != nil {
+			certManagerValues, err = chart.Releases[chart.CertManager].ValuesWith(kubernetes.CertManagerGatewaySettings())
+		}
+		if err != nil {
+			log.Fatalw("failed to read cert-manager's values", "error", err)
+		}
+		if jobs.certManager, err = in.start(ctx, chart.CertManager, certManagerValues); err != nil {
+			log.Fatalw("failed to install "+chart.CertManager, "error", err)
+		}
 		for _, s := range []struct {
 			name string
 			job  **job
 		}{
-			{chart.CertManager, &jobs.certManager},
 			{chart.ValkeyOperator, &jobs.valkeyOperator},
 			{chart.CloudNativePG, &jobs.cnpg},
 			{chart.ForgeOperator, &jobs.forgeOperator},
@@ -296,6 +321,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			Agents:        r.Versions.ArgoCDAgent != "",
 			Notify:        notify,
 			Profile:       profile,
+			Gateway:       k8s.Gateway(),
 		}
 		if public.ACME != nil {
 			argo.PublicRoots = public.ACME.Roots
@@ -344,6 +370,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := k8s.CreateArgoWebhook(argoHost, webhookSecret); err != nil {
 			log.Fatalw("failed to set up the webhook from "+forge.Title()+" to Argo CD", "error", err)
 		}
+		if err := k8s.CreateArgoGateway(ca); err != nil {
+			log.Fatalw("failed to let the Gateway serve Argo CD", "error", err)
+		}
 		cert, err := k8s.ArgoWebhookYAML()
 		if err != nil {
 			log.Fatalw("failed to marshal argocd-server's certificate", "error", err)
@@ -353,7 +382,8 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		}
 		user := viper.GetString("PIVOT_USER")
 		valkey := viper.GetBool("PIVOT_VALKEY")
-		renovateSettings := kubernetes.Renovate{Host: renovateHost, Remote: remote, Forge: forge, CA: ca}
+		renovateSettings := kubernetes.Renovate{Host: renovateHost, Remote: remote, Forge: forge, CA: ca,
+			Gateway: k8s.Gateway()}
 		if public.ACME != nil {
 			renovateSettings.CA = public.ACME.Roots
 		}
@@ -374,6 +404,16 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		}
 		if err := k8s.CreateGitea(forge, user, pass, readerPass, remote, valkey); err != nil {
 			log.Fatalw("failed to create "+forge.Title(), "error", err)
+		}
+		hosts := kubernetes.GatewayHosts{Forge: remote, ArgoCD: argoHost}
+		if renovate {
+			hosts.Renovate = renovateHost
+		}
+		if r.Versions.Crucible != "" {
+			hosts.Workloads = hubGit.Host
+		}
+		if err := k8s.CreateGateway(hosts); err != nil {
+			log.Fatalw("failed to create the Gateway", "error", err)
 		}
 		forgeUp := watch.begin(forge.Name() + " up")
 		if actions {
@@ -948,7 +988,7 @@ func init() {
 	if err := viper.BindPFlag("PIVOT_FORGE", runCmd.Flags().Lookup("forge")); err != nil {
 		panic(err)
 	}
-	runCmd.Flags().String("profile", string(kubernetes.ProfileStandard),
+	runCmd.Flags().String("profile", string(kubernetes.DefaultProfile),
 		"how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD "+
 			"server, repo server and ApplicationSet controller, Argo CD's cache with Sentinel, and a Valkey "+
 			"for the forge) [env PIVOT_PROFILE]")
@@ -989,7 +1029,7 @@ func init() {
 	runCmd.Flags().String("acme-server", kubernetes.LetsEncrypt,
 		"ACME directory URL; Let's Encrypt staging is "+kubernetes.LetsEncryptStaging+" [env PIVOT_ACME_SERVER]")
 	runCmd.Flags().String("acme-solver", string(kubernetes.HTTP01),
-		"how the ACME server checks the hosts: http01 (through the Ingress, on port 80), "+
+		"how the ACME server checks the hosts: http01 (through the Gateway or the Ingress, on port 80), "+
 			"or dns01 (with --dns-provider) [env PIVOT_ACME_SOLVER]")
 	runCmd.Flags().String("acme-ca-file", "",
 		"PEM roots the ACME server's certificates chain to; pivot knows Let's Encrypt's [env PIVOT_ACME_CA_FILE]")
@@ -1018,6 +1058,11 @@ func init() {
 			"dependencies and says when pivot has a new release (see docs/renovate.md) [env PIVOT_RENOVATE]")
 	runCmd.Flags().String("renovate-host", "renovate.local.net",
 		"host of renovate-operator's UI, with --renovate [env PIVOT_RENOVATE_HOST]")
+	runCmd.Flags().String("expose", string(kubernetes.ExposeGateway),
+		"how the forge, Argo CD and Renovate are served: gateway, through a Gateway of --gateway-class, "+
+			"or ingress, through Ingresses of class nginx (see docs/dns-and-tls.md) [env PIVOT_EXPOSE]")
+	runCmd.Flags().String("gateway-class", kubernetes.DefaultGatewayClass,
+		"GatewayClass of the Gateway pivot makes, with --expose gateway [env PIVOT_GATEWAY_CLASS]")
 	runCmd.Flags().Bool("progress", false,
 		"show each step and how long it takes, and write the log to --log-file instead, "+
 			"for watching a run live [env PIVOT_PROGRESS]")
@@ -1051,6 +1096,8 @@ func init() {
 		{"renovate", "PIVOT_RENOVATE"},
 		{"progress", "PIVOT_PROGRESS"},
 		{"log-file", "PIVOT_LOG_FILE"},
+		{"expose", "PIVOT_EXPOSE"},
+		{"gateway-class", "PIVOT_GATEWAY_CLASS"},
 		{"renovate-host", "PIVOT_RENOVATE_HOST"},
 		{"notify", "PIVOT_NOTIFY"},
 		{"notify-to", "PIVOT_NOTIFY_TO"},

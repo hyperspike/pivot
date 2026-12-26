@@ -42,7 +42,7 @@ The runner pod needs unconfined seccomp and AppArmor profiles, and an unmasked `
 
 ## The registry's Ingress
 
-ingress-nginx refuses a request body over 1 MB by default, and most image layers are bigger, so `pivot run` lifts the limit on the forge's Ingress with `nginx.ingress.kubernetes.io/proxy-body-size: "0"`. The forge limits packages' sizes itself. An `infra` repo bootstrapped before this needs the same annotation on the `Forge` in `<forge>/<forge>.yaml`, through a pull request:
+This is for `--expose ingress`; the annotation doesn't apply to the Gateway. ingress-nginx refuses a request body over 1 MB by default, and most image layers are bigger, so `pivot run` lifts the limit on the forge's Ingress with `nginx.ingress.kubernetes.io/proxy-body-size: "0"`. The forge limits packages' sizes itself. An `infra` repo bootstrapped before this needs the same annotation on the `Forge` in `<forge>/<forge>.yaml`, through a pull request:
 
 ```yaml
 spec:
@@ -58,7 +58,7 @@ Without it, `docker push` fails on the first large layer with `unexpected status
 A job can push an image to the forge's registry as `<--remote>/infra/<image>`, which names it the way a cluster pulls it. But the kubelets pull images, not pods, so each node needs to:
 
 1. resolve `--remote`, and
-2. trust the certificate the forge's ingress serves for it.
+2. trust the certificate the Gateway, or the ingress controller, serves for it.
 
 pivot doesn't change nodes. With `--acme-email` and public DNS for `--remote`, both are true already ([DNS and TLS](dns-and-tls.md)). With the pivot CA, add it to each node's container runtime for `--remote`: for CRI-O, `/etc/containers/certs.d/<remote>/ca.crt`; for containerd, a `hosts.toml` in `/etc/containerd/certs.d/<remote>/`. Read the CA with:
 
@@ -66,7 +66,7 @@ pivot doesn't change nodes. With `--acme-email` and public DNS for `--remote`, b
 kubectl get secret -n cert-manager pivot-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
 ```
 
-On the [local development cluster](README.md#local-development-cluster), `make minikube-registry` does both for every node, once `pivot run` is done. It points `--remote` at the ingress controller in each node's `/etc/hosts`, and puts the pivot CA in CRI-O's `certs.d`. Run it again after the nodes restart.
+On the [local development cluster](README.md#local-development-cluster), `make minikube-registry` does both for every node, once `pivot run` is done. It points `--remote` at the Gateway's Service (or with `--expose ingress` the ingress controller's) in each node's `/etc/hosts`, and puts the pivot CA in CRI-O's `certs.d`. Run it again after the nodes restart.
 
 ## A sample app
 

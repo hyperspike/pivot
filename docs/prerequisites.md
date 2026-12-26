@@ -6,7 +6,8 @@
 
 - **cluster-admin rights** for the context pivot uses (`--context`, or the current one). pivot installs CRDs, ClusterIssuers, ClusterRoles and webhook configurations, and creates namespaces.
 - **A default StorageClass.** The forge and its Postgres database use PersistentVolumeClaims and don't name a class.
-- **An ingress controller.** pivot doesn't install one. The `Forge` gets an Ingress for `--remote` (default `git.local.net`), with a certificate from the pivot CA. Argo CD gets an Ingress for `--argocd-host` (default `argocd.local.net`), with the `argocd-server-tls` certificate from the pivot CA, which SSO needs. Both Ingresses use the `nginx` IngressClass and ingress-nginx's `backend-protocol` annotation. With `--acme-email`, both get publicly trusted certificates instead; see [DNS and TLS](dns-and-tls.md).
+- **A Gateway API implementation**, by default. pivot doesn't install one. It makes a Gateway, `pivot`, of `--gateway-class` (default `cilium`), with an HTTPS listener for `--remote` (default `git.local.net`), `--argocd-host` (default `argocd.local.net`) and, with `--renovate`, `--renovate-host`, each serving a certificate from the pivot CA, which SSO needs. The cluster needs the Gateway API's standard CRDs, v1.4 or later, since the Gateway checks the forge's and argocd-server's own certificates with BackendTLSPolicies. For Cilium, install the CRDs before Cilium and set `gatewayAPI.enabled=true`, as [`hack/minikube.sh`](../hack/minikube.sh) does. With `--acme-email`, the hosts get publicly trusted certificates instead; see [DNS and TLS](dns-and-tls.md).
+- **Or an ingress controller**, with `--expose ingress`. The `Forge` and Argo CD then get Ingresses for the same hosts, on the `nginx` IngressClass, with ingress-nginx's `backend-protocol` annotation; see [Gateway or Ingress](dns-and-tls.md#gateway-or-ingress).
 - **DNS that resolves from inside the cluster.** argocd-server checks SSO tokens against the forge's public address, `https://<--remote>/`, and argocd-repo-server pulls the infra repo from `https://<--remote>/infra/infra`, so that name must resolve and be reachable from pods. An `/etc/hosts` entry on your workstation isn't enough. See [DNS and TLS](dns-and-tls.md#what-has-to-resolve-and-from-where); `--external-dns` publishes both names with your DNS provider.
 - **Outbound internet access** while `pivot run` runs and while the components start:
   - the registries the components' Helm charts come from: `ghcr.io` (Argo CD, CloudNativePG, valkey-operator, forge-operator) and `quay.io` (cert-manager)
@@ -25,18 +26,20 @@
 
 ## Checking first
 
-`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote`, `--argocd-host`, `--forge`, `--crucible`, `--external-dns`, `--gatekeeper`, `--image-updater`, `--renovate` and `--renovate-host` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
+`pivot check --pre` reads the cluster and changes nothing. It takes the same `--context`, `--namespace`, `--remote`, `--argocd-host`, `--forge`, `--expose`, `--gateway-class`, `--crucible`, `--external-dns`, `--gatekeeper`, `--image-updater`, `--renovate` and `--renovate-host` as `pivot run`, and the same `PIVOT_*` environment variables. It exits 1 if any check fails.
 
 On a hub (`--crucible`), workload clusters connect to argocd-agent's principal on port 443 of a `LoadBalancer` Service, so the cluster needs a load balancer implementation, and the name in `--agent-host` a DNS record for it.
 
-They pull their git repos from `--workload-git-host`, which the same ingress controller serves as `--remote`, so it needs a DNS record that resolves from the workload clusters and from inside the hub. `--workload-allow-from` limits who can connect. It's an ingress-nginx annotation, so another controller ignores it, and the controller has to see the clients' own addresses: with a cloud load balancer that usually means `externalTrafficPolicy: Local` or the PROXY protocol.
+They pull their git repos from `--workload-git-host`, which the same Gateway, or ingress controller, serves as `--remote`, so it needs a DNS record that resolves from the workload clusters and from inside the hub. `--workload-allow-from` limits who can connect, and needs `--expose ingress`: the Gateway API has no way to limit a route to some addresses. It's an ingress-nginx annotation, so another controller ignores it, and the controller has to see the clients' own addresses: with a cloud load balancer that usually means `externalTrafficPolicy: Local` or the PROXY protocol.
 
 | Check | Fails or warns when |
 |---|---|
 | Kubernetes | the API server can't be reached |
 | cluster-admin | a SelfSubjectAccessReview for every verb on every resource is denied |
 | default StorageClass | there's none (fail), or more than one (warn) |
-| IngressClass | there's none, so no ingress controller is installed |
+| Gateway API | the Gateway, HTTPRoute, ReferenceGrant or BackendTLSPolicy CRD isn't installed |
+| GatewayClass `--gateway-class` | it isn't there, or its controller hasn't accepted it |
+| IngressClass, with `--expose ingress` | there's none, so no ingress controller is installed |
 | namespaces `pivot` and `argocd` | either exists already (warn): `pivot run` doesn't reconcile an earlier run |
 | `infra/` | it exists, so `pivot run` won't start |
 | `--remote`, `--argocd-host`, and `--renovate-host` with `--renovate` | the name doesn't resolve from your workstation (warn) |
@@ -49,7 +52,8 @@ $ pivot check --pre
 ok   Kubernetes                      API server v1.38.0
 ok   cluster-admin                   allowed
 ok   default StorageClass            standard
-FAIL IngressClass                    none: install an ingress controller; the Forge gets an Ingress for --remote
+ok   Gateway API                     Gateway, HTTPRoute, ReferenceGrant and BackendTLSPolicy
+FAIL GatewayClass cilium             not there: install a Gateway API implementation (Cilium's with gatewayAPI.enabled), or pass --gateway-class
 ...
 ok   chart argo-cd                   10.20.6 pulled, checked and renders for v1.38.0
 ```

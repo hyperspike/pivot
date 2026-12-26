@@ -132,6 +132,9 @@ type K8s struct {
 	remote string
 	// acme, if set, issues the public hosts' certificates; see UseACME.
 	acme *ACME
+	// gatewayClass, if set, is the GatewayClass of the Gateway the public
+	// hosts are served through, in place of Ingresses; see UseGateway.
+	gatewayClass string
 	// profile sizes the Forge; see UseProfile.
 	profile Profile
 	// imageUpdater is whether CreateGitea gives Argo CD Image Updater its
@@ -957,7 +960,7 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 				// same CA, when it sends the infra repo's webhook.
 				"trustCertIssuer": true,
 				"ingress": map[string]interface{}{
-					"host": domain,
+					hostKey: domain,
 					// ingress-nginx refuses a request body over
 					// 1 MB by default, which an image layer pushed
 					// to the registry, or a large git push, is.
@@ -995,6 +998,18 @@ func (k *K8s) CreateGitea(forge Forge, user, password, readerPassword, domain st
 				"webhookHosts": WebhookHosts(),
 			},
 		},
+	}
+	if gw := k.Gateway(); gw != nil {
+		// The forge's HTTPRoute, on the Gateway's listener for domain,
+		// which serves the same certificate the Ingress would have.
+		spec := gitea.Object[SPEC].(map[string]interface{})
+		ingress := spec["ingress"].(map[string]interface{})
+		delete(spec, "ingress")
+		spec["gateway"] = map[string]interface{}{
+			parentRefsKey: []interface{}{map[string]interface{}{NAME: gw.Name, sectionNameKey: listenerForge}},
+			"host":        domain,
+			"certificate": ingress["certificate"],
+		}
 	}
 	if k.renovate {
 		gitea.Object[SPEC].(map[string]interface{})["webhookHosts"] = append(WebhookHosts(), renovateServiceHost())

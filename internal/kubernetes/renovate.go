@@ -122,6 +122,9 @@ type Renovate struct {
 	// CA is what the forge's certificate at Remote is checked against, in
 	// PEM. Empty only in a dry run, which issues no CA.
 	CA []byte
+	// Gateway, if set, is the Gateway the UI is served through, in place
+	// of an Ingress.
+	Gateway *GatewayRef
 }
 
 // RenovateSecrets are the values pivot generates for --renovate, none of
@@ -293,7 +296,7 @@ func (r Renovate) job() *unstructured.Unstructured {
 }
 
 // Settings are the values pivot generates for renovate-operator's chart:
-// the UI's Ingress, its sign-in through the forge as clientID, and a policy
+// the UI's Ingress or HTTPRoute, its sign-in through the forge as clientID, and a policy
 // that lets a RenovateJob send the bot's token only to the forge.
 func (r Renovate) Settings(clientID string) map[string]interface{} {
 	oidc := map[string]interface{}{
@@ -308,21 +311,31 @@ func (r Renovate) Settings(clientID string) map[string]interface{} {
 	if len(r.CA) > 0 {
 		oidc["caCert"] = map[string]interface{}{"existingSecret": renovateTrust, secretKeyKey: caCertKey}
 	}
-	return map[string]interface{}{
+	settings := map[string]interface{}{
 		authKey: map[string]interface{}{"oidc": oidc},
-		"ingress": map[string]interface{}{
-			enabledKey:         true,
-			"ingressClassName": ingressClass,
-			"host":             r.Host,
-			"tls": []interface{}{map[string]interface{}{
-				"hosts": []interface{}{r.Host}, secretNameKey: renovateUICert,
-			}},
-		},
 		"policy": map[string]interface{}{
 			enabledKey:     true,
 			"allowedHosts": []interface{}{hostname(r.Remote)},
 		},
 	}
+	if r.Gateway != nil {
+		// The Gateway's listener for Host serves renovateUICert.
+		settings["route"] = map[string]interface{}{
+			enabledKey:    true,
+			hostnamesKey:  []interface{}{r.Host},
+			parentRefsKey: r.Gateway.parentRefs(listenerRenovate),
+		}
+		return settings
+	}
+	settings["ingress"] = map[string]interface{}{
+		enabledKey:         true,
+		"ingressClassName": ingressClass,
+		hostKey:            r.Host,
+		"tls": []interface{}{map[string]interface{}{
+			"hosts": []interface{}{r.Host}, secretNameKey: renovateUICert,
+		}},
+	}
+	return settings
 }
 
 // hostname is host in lower case and without a port, as the operator's
@@ -378,6 +391,13 @@ func (k *K8s) CreateRenovate(r Renovate, s RenovateSecrets) error {
 		return err
 	}
 	objs = append(objs, cert)
+	if gw := k.Gateway(); gw != nil {
+		grant := secretGrant(renovateNamespace(), renovateUICert, gw.Namespace)
+		if err := k.create(refGrantsGVR, grant); err != nil {
+			return err
+		}
+		objs = append(objs, grant)
+	}
 	for _, o := range []struct {
 		resource string
 		obj      *unstructured.Unstructured

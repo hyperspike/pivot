@@ -14,7 +14,8 @@ const (
 	// which pivot doesn't use (Argo CD signs people in through the forge
 	// itself), or the notifications controller unless --notify needs it.
 	ProfileCutdown Profile = "cutdown"
-	// ProfileStandard is what pivot run has always installed.
+	// ProfileStandard is what pivot run installed before ProfileCutdown
+	// became the default.
 	ProfileStandard Profile = "standard"
 	// ProfileHA runs two of each Argo CD component that can share the
 	// work, with PodDisruptionBudgets, Argo CD's cache with Sentinel and
@@ -24,13 +25,18 @@ const (
 	ProfileHA Profile = "ha"
 )
 
+// DefaultProfile is --profile's default: ProfileCutdown, since pivot uses
+// neither Dex nor, without --notify, the notifications controller, and a
+// database replica only matters to a cluster that keeps its nodes.
+const DefaultProfile = ProfileCutdown
+
 // Profiles are the profiles there are, in the order --profile lists them.
 var Profiles = []Profile{ProfileCutdown, ProfileStandard, ProfileHA}
 
-// ParseProfile parses --profile. Empty is ProfileStandard.
+// ParseProfile parses --profile. Empty is DefaultProfile.
 func ParseProfile(s string) (Profile, error) {
 	if s == "" {
-		return ProfileStandard, nil
+		return DefaultProfile, nil
 	}
 	for _, p := range Profiles {
 		if Profile(strings.ToLower(s)) == p {

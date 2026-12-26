@@ -181,8 +181,10 @@ kubectl rollout status -n kube-system deploy/coredns --timeout=120s
 # --- pivot -------------------------------------------------------------
 
 cd "$WORK"
-flags=(--forge "$FORGE" --remote "$REMOTE" --argocd-host "$ARGOCD_HOST")
-pre_flags=(--remote "$REMOTE" --argocd-host "$ARGOCD_HOST")
+# kind's cluster serves ingress-nginx, not the Gateway API, so the hosts
+# are Ingresses rather than pivot's default Gateway.
+flags=(--forge "$FORGE" --remote "$REMOTE" --argocd-host "$ARGOCD_HOST" --expose ingress)
+pre_flags=(--remote "$REMOTE" --argocd-host "$ARGOCD_HOST" --expose ingress)
 if [ "$GATEKEEPER" = 1 ]; then
 	flags+=(--gatekeeper)
 	pre_flags+=(--gatekeeper)

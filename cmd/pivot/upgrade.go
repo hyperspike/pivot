@@ -545,6 +545,11 @@ func drifted(r chart.Release, committed []byte) bool {
 		return false
 	}
 	// By name: planUpgrades sets r's namespace to its element's.
+	if r.Name == chart.Releases[chart.CertManager].Name {
+		// With a Gateway, pivot run turns cert-manager's Gateway API on.
+		v, err := r.ValuesWith(kubernetes.CertManagerGatewaySettings())
+		return err != nil || !bytes.Equal(committed, v)
+	}
 	if r.Name != chart.Releases[chart.ArgoCD].Name {
 		return true
 	}
@@ -560,16 +565,19 @@ func drifted(r chart.Release, committed []byte) bool {
 		return true
 	}
 	// Every setting pivot can generate: the CA, the keys, Agents and
-	// Notify are optional, and each profile sets keys of its own.
+	// Notify are optional, each profile sets keys of its own, and the
+	// Gateway's route replaces the Ingress.
 	generated := map[string]interface{}{}
 	for _, p := range kubernetes.Profiles {
 		for _, notify := range []*kubernetes.Notify{nil, {Service: kubernetes.NotifyWebhook}} {
-			v, err := kubernetes.ArgoSettings{CA: []byte("-"), Keys: []kubernetes.GPGKey{{}}, Agents: true,
-				Notify: notify, Profile: p}.Values()
-			if err != nil {
-				return true
+			for _, gw := range []*kubernetes.GatewayRef{nil, {}} {
+				v, err := kubernetes.ArgoSettings{CA: []byte("-"), Keys: []kubernetes.GPGKey{{}}, Agents: true,
+					Notify: notify, Profile: p, Gateway: gw}.Values()
+				if err != nil {
+					return true
+				}
+				mergeKeys(generated, v)
 			}
-			mergeKeys(generated, v)
 		}
 	}
 	if !generatedKeys(settings, generated, "") {

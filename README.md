@@ -54,7 +54,7 @@ Flags:
       --acme-ca-file string               PEM roots the ACME server's certificates chain to; pivot knows Let's Encrypt's [env PIVOT_ACME_CA_FILE]
       --acme-email string                 get publicly trusted certificates for --remote and --argocd-host with ACME, with this account email (from the pivot CA if not set) [env PIVOT_ACME_EMAIL]
       --acme-server string                ACME directory URL; Let's Encrypt staging is https://acme-staging-v02.api.letsencrypt.org/directory [env PIVOT_ACME_SERVER] (default "https://acme-v02.api.letsencrypt.org/directory")
-      --acme-solver string                how the ACME server checks the hosts: http01 (through the Ingress, on port 80), or dns01 (with --dns-provider) [env PIVOT_ACME_SOLVER] (default "http01")
+      --acme-solver string                how the ACME server checks the hosts: http01 (through the Gateway or the Ingress, on port 80), or dns01 (with --dns-provider) [env PIVOT_ACME_SOLVER] (default "http01")
       --actions[=true|false]              run Actions runners for the infra org's repos, in user namespaces; needs Kubernetes 1.33+ and nodes that support them (see docs/actions.md) [env PIVOT_ACTIONS]
       --agent-host string                 with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at [env PIVOT_AGENT_HOST] (default "argocd-agent.local.net")
       --argocd-host string                host Argo CD is served at, for SSO through the forge [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
@@ -67,6 +67,7 @@ Flags:
       --dns-provider string               DNS provider for --acme-solver dns01 and --external-dns: cloudflare, digitalocean or route53 [env PIVOT_DNS_PROVIDER]
       --dns-zone string                   DNS zone --remote and --argocd-host are in, such as example.com; only it is used [env PIVOT_DNS_ZONE]
   -d, --dry-run[=true|false]              generate and commit infra/ locally without touching the cluster; delete infra/ before a real run [env PIVOT_DRY_RUN]
+      --expose string                     how the forge, Argo CD and Renovate are served: gateway, through a Gateway of --gateway-class, or ingress, through Ingresses of class nginx (see docs/dns-and-tls.md) [env PIVOT_EXPOSE] (default "gateway")
       --external-dns[=true|false]         install external-dns, which publishes --remote and --argocd-host with --dns-provider [env PIVOT_EXTERNAL_DNS]
       --external-dns-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_DNS_VERSION] (default "v0.24.0")
       --external-secrets-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_SECRETS_VERSION] (default "v3.0.0")
@@ -75,13 +76,14 @@ Flags:
       --image-updater[=true|false]        install Argo CD Image Updater, which commits new image tags from the forge's registry to main as a bot with its own signing key (see docs/image-updater.md) [env PIVOT_IMAGE_UPDATER]
       --gatekeeper[=true|false]           install OPA Gatekeeper, with baseline Pod policies that only warn [env PIVOT_GATEKEEPER]
       --gatekeeper-version string         release tag to install; it must be one pivot pins a chart for [env PIVOT_GATEKEEPER_VERSION] (default "v3.24.0")
+      --gateway-class string              GatewayClass of the Gateway pivot makes, with --expose gateway [env PIVOT_GATEWAY_CLASS] (default "cilium")
   -h, --help[=true|false]                 help for run
   -n, --namespace string                  namespace for the forge and pivot's secrets [env PIVOT_NAMESPACE] (default "pivot")
       --notify string                     send word of failed syncs and degraded Applications with Argo CD Notifications: webhook, slack or email [env PIVOT_NOTIFY]
       --notify-credentials-file string    file of --notify's settings, as KEY=value lines: WEBHOOK_URL (and WEBHOOK_AUTHORIZATION), SLACK_TOKEN, or EMAIL_HOST, EMAIL_PORT, EMAIL_FROM (and EMAIL_USERNAME, EMAIL_PASSWORD) [env PIVOT_NOTIFY_CREDENTIALS_FILE]
       --notify-to string                  the Slack channel, or the email address, --notify sends to [env PIVOT_NOTIFY_TO]
       --password-file string              file holding the forge admin password, or - for stdin (generated if not set) [env PIVOT_PASSWD]
-      --profile string                    how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD server, repo server and ApplicationSet controller, Argo CD's cache with Sentinel, and a Valkey for the forge) [env PIVOT_PROFILE] (default "standard")
+      --profile string                    how much to run: cutdown (one Postgres instance, no Dex), standard, or ha (two of each Argo CD server, repo server and ApplicationSet controller, Argo CD's cache with Sentinel, and a Valkey for the forge) [env PIVOT_PROFILE] (default "cutdown")
   -r, --remote string                     remote repository [env PIVOT_REMOTE] (default "git.local.net")
       --renovate[=true|false]             install renovate-operator, which runs Renovate as a bot that opens pull requests for the apps' dependencies and says when pivot has a new release (see docs/renovate.md) [env PIVOT_RENOVATE]
       --renovate-host string              host of renovate-operator's UI, with --renovate [env PIVOT_RENOVATE_HOST] (default "renovate.local.net")
@@ -112,7 +114,7 @@ The `Forge` is named after the forge: `forgejo`, or `gitea` with `--forge gitea`
 
 `--profile` sizes what `pivot run` installs for the cluster it's on:
 
-| | `cutdown` | `standard` (default) | `ha` |
+| | `cutdown` (default) | `standard` | `ha` |
 |---|---|---|---|
 | The forge's Postgres (`spec.postgres.instances`) | 1, no replica | forge-operator's default: a primary and a replica | as `standard` |
 | The forge's Valkey (`spec.valkey`) | with `--valkey` | with `--valkey` | always |
@@ -121,7 +123,7 @@ The `Forge` is named after the forge: `forgejo`, or `gitea` with `--forge gitea`
 | The notifications controller | off, unless `--notify` | on | on |
 | Argo CD's cache ([Valkey](#valkey)) | one server | one server | a primary and 2 replicas, 3 Sentinels, 2 HAProxy pods |
 
-`cutdown` is for a small cluster, such as single-node k3s. Dex is safe to leave out, since Argo CD signs people in through the forge itself, not through Dex. With one Postgres instance there's nothing to fail over to, and the database has no PodDisruptionBudget, so node drains go through.
+`cutdown` is the default, and fits a small cluster, such as single-node k3s. `standard` is what pivot installed before `cutdown` became the default: pass `--profile standard` for the forge's database to have a replica. Dex is safe to leave out, since Argo CD signs people in through the forge itself, not through Dex. With one Postgres instance there's nothing to fail over to, and the database has no PodDisruptionBudget, so node drains go through.
 
 `ha` needs at least two schedulable nodes to spread over: the chart's default soft anti-affinity puts the second pod of each pair on another node when it can. Some things stay single in every profile. The forge is one pod, since forge-operator runs Gitea and Forgejo as one replica. Argo CD's application controller is one pod: more replicas only shard it by cluster.
 
@@ -137,7 +139,7 @@ Argo CD's cache is a standalone [Valkey](https://github.com/hyperspike/valkey-op
 
 ### Public certificates and DNS
 
-By default, the Ingresses at `--remote` and `--argocd-host` serve certificates from the pivot CA, which only Argo CD, the forge and pivot trust. `--acme-email` gets them from Let's Encrypt instead (or another ACME server, with `--acme-server`), through an HTTP-01 challenge on the Ingress or, with `--acme-solver dns01`, a DNS-01 challenge with your DNS provider. Everything inside the cluster keeps the pivot CA. `--external-dns` installs [external-dns](https://github.com/kubernetes-sigs/external-dns), which publishes both names with the same provider. Cloudflare, DigitalOcean and Route53 are supported. See [DNS and TLS](docs/dns-and-tls.md).
+By default, pivot serves `--remote` and `--argocd-host` through a Gateway (`--expose gateway`, of `--gateway-class`, Cilium's by default), or with `--expose ingress` through Ingresses of class `nginx`; see [DNS and TLS](docs/dns-and-tls.md#gateway-or-ingress). Either way, they serve certificates from the pivot CA, which only Argo CD, the forge and pivot trust. `--acme-email` gets them from Let's Encrypt instead (or another ACME server, with `--acme-server`), through an HTTP-01 challenge on the Ingress or, with `--acme-solver dns01`, a DNS-01 challenge with your DNS provider. Everything inside the cluster keeps the pivot CA. `--external-dns` installs [external-dns](https://github.com/kubernetes-sigs/external-dns), which publishes both names with the same provider. Cloudflare, DigitalOcean and Route53 are supported. See [DNS and TLS](docs/dns-and-tls.md).
 
 `--secrets openbao` makes [OpenBao](https://openbao.org/) the pivot CA, so its key never leaves OpenBao instead of sitting in a Secret, and installs [External Secrets Operator](https://external-secrets.io/) to sync apps' secrets from it into their namespaces. See [Secrets with OpenBao](docs/secrets.md).
 

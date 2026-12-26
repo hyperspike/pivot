@@ -1,6 +1,24 @@
 # DNS and TLS
 
-pivot serves two hosts through Ingresses: the forge at `--remote` (default `git.local.net`) and Argo CD at `--argocd-host` (default `argocd.local.net`). This page covers the names they need, and where their certificates come from ([#236](https://github.com/hyperspike/pivot/issues/236)).
+pivot serves two hosts, through a Gateway by default or through Ingresses: the forge at `--remote` (default `git.local.net`) and Argo CD at `--argocd-host` (default `argocd.local.net`). This page covers how they're served, the names they need, and where their certificates come from ([#236](https://github.com/hyperspike/pivot/issues/236)).
+
+## Gateway or Ingress
+
+`--expose gateway`, the default, serves the hosts through the [Gateway API](https://gateway-api.sigs.k8s.io/). pivot commits one Gateway, `pivot`, to the forge's directory (`forgejo/forgejo.yaml`, in the forge's namespace), of `--gateway-class` (default `cilium`). It has an HTTPS listener for each host, and each listener takes routes from that host's namespace alone:
+
+| Listener | Host | Certificate | Route |
+|---|---|---|---|
+| `forge` | `--remote` | `<forge>-gateway-tls`, which forge-operator issues for the `Forge`'s `spec.gateway` | forge-operator's HTTPRoute, with a BackendTLSPolicy that checks the forge's own certificate |
+| `argocd` | `--argocd-host` | `argocd-server-ingress-tls`, in `argocd`, which a ReferenceGrant there lets the Gateway read (`argocd/argocd-server-tls.yaml`) | the Argo CD chart's HTTPRoute, and its BackendTLSPolicy, which checks argocd-server's certificate against the pivot CA in the `argocd-server-ca` ConfigMap |
+| `renovate`, with `--renovate` | `--renovate-host` | `renovate-ui-tls`, in Renovate's namespace, with a ReferenceGrant there | the renovate-operator chart's HTTPRoute |
+| `workloads`, on a hub | `--workload-git-host` | `gitea-workloads-tls` | pivot's HTTPRoute `gitea-workloads`, for `/workloads` alone |
+| `http`, with `--acme-solver http01` | any, on port 80 | none | cert-manager's challenge routes |
+
+With Cilium, the Gateway's address is the `LoadBalancer` Service `cilium-gateway-pivot` in the forge's namespace. Point the hosts' DNS at it, as `make minikube` does in CoreDNS. The cluster needs the Gateway API's standard CRDs, v1.4 or later, for BackendTLSPolicy: the forge and argocd-server serve TLS themselves, and the Gateway verifies them. `pivot check --pre` checks for the CRDs and the GatewayClass, and `pivot check` for the Gateway's listeners.
+
+`--expose ingress` serves the hosts through Ingresses of class `nginx` instead, as pivot did before: the `Forge`'s `spec.ingress`, argocd-server's and Renovate's Ingresses from their charts, and an Ingress for `--workload-git-host`. `--workload-allow-from` needs it: the Gateway API has no standard way to limit a route to some addresses.
+
+`pivot upgrade` doesn't move an existing infra repo from Ingresses to the Gateway.
 
 ## What has to resolve, and from where
 
@@ -13,7 +31,7 @@ pivot serves two hosts through Ingresses: the forge at `--remote` (default `git.
 | `--renovate-host`, with `--renovate` | your workstation, and the forge's users' browsers | [Renovate](renovate.md)'s UI, and its SSO redirect |
 | `--workload-git-host`, on a hub | workload clusters, and inside the hub | see [Prerequisites](prerequisites.md) |
 
-Both names must resolve to the ingress controller's address. Pods resolve names through the cluster's DNS, CoreDNS on most clusters, not through your workstation's `/etc/hosts`. So a name that resolves only on your workstation lets you open the UIs, but SSO fails. For a cluster without public DNS, rewrite the names in CoreDNS, as `make minikube` and the end-to-end test do (see [`hack/minikube.sh`](../hack/minikube.sh)).
+Both names must resolve to the Gateway's address, or with `--expose ingress` the ingress controller's. Pods resolve names through the cluster's DNS, CoreDNS on most clusters, not through your workstation's `/etc/hosts`. So a name that resolves only on your workstation lets you open the UIs, but SSO fails. For a cluster without public DNS, rewrite the names in CoreDNS, as `make minikube` and the end-to-end test do (see [`hack/minikube.sh`](../hack/minikube.sh)).
 
 `pivot check --pre` resolves both names from your workstation. It can't check that they resolve inside the cluster.
 
@@ -24,8 +42,8 @@ Everything else pivot sets up talks over in-cluster names, which the cluster's D
 `pivot run` creates the pivot CA with cert-manager (the `pivot-ca` ClusterIssuer, in `cert-manager/pivot-ca.yaml`), and issues every certificate from it:
 
 - the forge's own certificate, for its in-cluster names;
-- the forge's Ingress certificate, for `--remote`;
-- argocd-server's certificate, `argocd/argocd-server-tls.yaml`, for its in-cluster names and `--argocd-host`, which its Ingress serves too.
+- the forge's Gateway (or Ingress) certificate, for `--remote`;
+- argocd-server's certificate, `argocd/argocd-server-tls.yaml`, for its in-cluster names. With an Ingress it names `--argocd-host` too, which the Ingress serves it at; the Gateway serves a certificate of its own there, `argocd-server-ingress-tls`, in the same file.
 
 Argo CD, the forge and pivot trust the pivot CA. Browsers and `git` on your workstation don't, so they warn until you trust `pivot-ca.crt`; [TUTORIAL.md](../TUTORIAL.md) shows how to export it.
 
@@ -68,10 +86,10 @@ To move to production later, change `server` in `cert-manager/pivot-acme.yaml`, 
 
 ### HTTP-01 (the default)
 
-`--acme-solver http01` proves the names through the Ingress. cert-manager adds a path under `/.well-known/acme-challenge/` to an Ingress of class `nginx`, and the ACME server fetches it. So:
+`--acme-solver http01` proves the names through the Gateway, or the Ingress. With the Gateway, cert-manager adds an HTTPRoute for `/.well-known/acme-challenge/` beside each certificate, on the Gateway's `http` listener on port 80; pivot turns on cert-manager's Gateway API support for it (`config.enableGatewayAPI` in `cert-manager/values.yaml`). With an Ingress, it adds the path to an Ingress of class `nginx`. Either way the ACME server fetches it, so:
 
-- both names must resolve, in public DNS, to the ingress controller;
-- the ingress controller must take HTTP on port 80 from the internet. ingress-nginx serves the challenge path over plain HTTP, even for hosts it redirects to HTTPS.
+- both names must resolve, in public DNS, to the Gateway or the ingress controller;
+- that must take HTTP on port 80 from the internet. ingress-nginx serves the challenge path over plain HTTP, even for hosts it redirects to HTTPS.
 
 A cluster that isn't reachable from the internet needs DNS-01.
 
@@ -122,7 +140,7 @@ pivot run ... --external-dns --dns-provider cloudflare --dns-zone example.com \
   --dns-credentials-file cloudflare.env
 ```
 
-`--external-dns` installs [external-dns](https://github.com/kubernetes-sigs/external-dns) from its chart, like the other components, in the `external-dns` namespace (`external-dns/values.yaml`). It watches Ingresses and publishes their hosts, `--remote` and `--argocd-host` included, as records for the ingress controller's address, taken from the Ingress's status. It works with or without ACME, and with either solver, so HTTP-01 and external-dns together need no DNS set up by hand.
+`--external-dns` installs [external-dns](https://github.com/kubernetes-sigs/external-dns) from its chart, like the other components, in the `external-dns` namespace (`external-dns/values.yaml`). It watches the HTTPRoutes on pivot's Gateway (`sources: [gateway-httproute]`), or with `--expose ingress` the Ingresses, and publishes their hosts, `--remote` and `--argocd-host` included, as records for the address in the Gateway's or the Ingress's status. It works with or without ACME, and with either solver, so HTTP-01 and external-dns together need no DNS set up by hand.
 
 pivot's values:
 

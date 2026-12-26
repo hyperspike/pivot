@@ -41,6 +41,34 @@ type ArgoSettings struct {
 	Notify *Notify
 	// Profile sizes Argo CD's components; see Profile.argoValues.
 	Profile Profile
+	// Gateway, if set, is the Gateway argocd-server is served through, in
+	// place of an Ingress.
+	Gateway *GatewayRef
+}
+
+// gatewayValues are argocd-server's values for s.Gateway: an HTTPRoute on
+// its listener for ArgoHost, and a BackendTLSPolicy, since argocd-server
+// serves TLS itself, that checks its certificate (ArgoServerCertificate)
+// for its in-cluster host against the pivot CA, in ArgoServerCA. The
+// Gateway serves argocd-server-ingress-tls at ArgoHost.
+func (s ArgoSettings) gatewayValues(server map[string]interface{}) {
+	server["httproute"] = map[string]interface{}{
+		enabledKey:    true,
+		parentRefsKey: s.Gateway.parentRefs(listenerArgoCD),
+		hostnamesKey:  []interface{}{s.ArgoHost},
+	}
+	server["backendTLSPolicy"] = map[string]interface{}{
+		enabledKey: true,
+		"targetRefs": []interface{}{map[string]interface{}{
+			groupKey: "", KIND: "Service", NAME: "argocd-server", sectionNameKey: "https",
+		}},
+		"validation": map[string]interface{}{
+			hostnameKey: ArgoServerHost,
+			"caCertificateRefs": []interface{}{map[string]interface{}{
+				groupKey: "", KIND: "ConfigMap", NAME: ArgoServerCA,
+			}},
+		},
+	}
 }
 
 // ingressTLS sets the tls of argocd-server's Ingress: argocd-server-tls,
@@ -83,6 +111,8 @@ func joinPEM(bundles ...[]byte) []byte {
 // Values returns s as Argo CD chart values:
 //   - global.domain, which sets argocd-cm's url, and the host of
 //     argocd-server's Ingress
+//   - with Gateway, argocd-server's HTTPRoute and BackendTLSPolicy
+//     (gatewayValues), and otherwise:
 //   - argocd-server's Ingress, on forge-operator's ingress class, with the
 //     argocd-server-tls certificate from the pivot CA, which also names
 //     ArgoHost (ArgoServerCertificate), or with PublicRoots the ACME
@@ -154,13 +184,18 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 	if len(s.Keys) > 0 {
 		configs["gpg"] = map[string]interface{}{"keys": gpgKeyData(s.Keys)}
 	}
-	ingress := map[string]interface{}{
-		enabledKey:         true,
-		"ingressClassName": ingressClass,
-		ANNOTATIONS:        map[string]interface{}{nginxBackendProtocol: "HTTPS"},
+	server := map[string]interface{}{}
+	if s.Gateway != nil {
+		s.gatewayValues(server)
+	} else {
+		ingress := map[string]interface{}{
+			enabledKey:         true,
+			"ingressClassName": ingressClass,
+			ANNOTATIONS:        map[string]interface{}{nginxBackendProtocol: "HTTPS"},
+		}
+		s.ingressTLS(ingress)
+		server["ingress"] = ingress
 	}
-	s.ingressTLS(ingress)
-	server := map[string]interface{}{"ingress": ingress}
 	if s.Agents {
 		server["extraArgs"] = []string{"--application-namespaces=*"}
 	}

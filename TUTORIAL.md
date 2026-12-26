@@ -12,7 +12,7 @@ Before you begin, ensure you have the following:
 *   `kubectl` installed and configured to access your cluster.
 *   `git` installed on your local machine.
 
-The cluster also needs a default StorageClass, an ingress controller, outbound internet access, and DNS for `--remote` that resolves from inside the cluster. See [Prerequisites](docs/prerequisites.md) for the full list.
+The cluster also needs a default StorageClass, a Gateway API implementation (or an ingress controller, with `--expose ingress`), outbound internet access, and DNS for `--remote` that resolves from inside the cluster. See [Prerequisites](docs/prerequisites.md) for the full list.
 
 ## 1. Installation
 
@@ -91,7 +91,7 @@ Once installed, you can start the bootstrapping process.
     *   `-u, --user string`: Remote user the `infra` repository is pushed as (default "pivot"). `pivot password` takes the same flag.
     *   `-r, --remote string`: Set the remote repository domain (default "git.local.net").
     *   `--argocd-host string`: Host Argo CD is served at, for SSO through the forge (default "argocd.local.net").
-    *   `--profile string`: How much to run: `cutdown` for a small cluster such as single-node k3s, `standard` (default), or `ha`. See [Profiles](README.md#profiles).
+    *   `--profile string`: How much to run: `cutdown` (default), which fits a small cluster such as single-node k3s, `standard`, which gives the forge's database a replica, or `ha`. See [Profiles](README.md#profiles).
     *   `-c, --context string`: Use an explicit Kubernetes context (env `PIVOT_CONTEXT`) instead of the current one. A global flag: `pivot proxy` and `pivot password` honor it too.
     *   `--progress`: Show each step as it runs and how long it took, one line each, instead of the log, which goes to `--log-file` (default `pivot-run.log`, appended to). Warnings and errors still show. Good for watching a run, or showing one live.
     *   `-d, --dry-run`: Generate `infra/` locally without touching the cluster. It still pulls the charts and commits. Delete `infra/` before the real run. See [What `--dry-run` does](docs/prerequisites.md#what---dry-run-does).

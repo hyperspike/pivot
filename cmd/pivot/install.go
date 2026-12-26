@@ -228,7 +228,7 @@ func startExternalDNS(ctx context.Context, in *installer, d *kubernetes.DNS, own
 	if err := in.k8s.CreateDNSCredentials(r.Namespace, d); err != nil {
 		return nil, fmt.Errorf("storing %s's credentials: %w", r.Name, err)
 	}
-	values, err := r.ValuesWith(kubernetes.ExternalDNSSettings(d, owner))
+	values, err := r.ValuesWith(kubernetes.ExternalDNSSettings(d, owner, in.k8s.Gateway() != nil))
 	if err != nil {
 		return nil, err
 	}

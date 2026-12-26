@@ -29,11 +29,12 @@ var checkCmd = &cobra.Command{
 	Short: "check that a cluster can run pivot (--pre), or that what pivot set up is healthy",
 	Long: `pivot check --pre checks that the cluster can run pivot run, before it
 changes anything: the Kubernetes version against every pinned chart,
-cluster-admin rights, a default StorageClass, an IngressClass, the chart
+cluster-admin rights, a default StorageClass, the Gateway API's CRDs and
+--gateway-class (or with --expose ingress an IngressClass), the chart
 registries, the names --remote and --argocd-host, and that neither infra/ nor
 an earlier run's namespaces are there.
 
-pivot check, after a bootstrap, checks the pivot CA, the Forge, Argo CD's
+pivot check, after a bootstrap, checks the pivot CA, the Forge, the Gateway, Argo CD's
 OAuthApps, the pivot AppProject and its ApplicationSets, that every
 Application is synced and healthy, and what infra/ has that Gitea doesn't.
 
@@ -51,6 +52,13 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 				Detail: fmt.Sprintf("can't load the kubeconfig: %v", err)})
 		}
 		if pre {
+			expose, err := kubernetes.ParseExpose(flagOrEnv(cmd, "expose", envOf["expose"]))
+			if err != nil {
+				checks = append(checks, kubernetes.Check{Name: "--expose", Outcome: kubernetes.Fail, Detail: err.Error()})
+			}
+			if k8s != nil && expose == kubernetes.ExposeGateway {
+				k8s.UseGateway(flagOrEnv(cmd, "gateway-class", envOf["gateway-class"]))
+			}
 			if k8s != nil {
 				checks = append(checks, k8s.Preflight()...)
 			}
@@ -73,6 +81,9 @@ It exits 1 if any check fails. It only reads; it changes nothing.`,
 				versions.ArgoCDAgent = git.DefaultVersions.ArgoCDAgent
 			}
 			argo.Agents = versions.ArgoCDAgent != ""
+			if expose == kubernetes.ExposeGateway {
+				argo.Gateway = &kubernetes.GatewayRef{Name: kubernetes.GatewayName, Namespace: namespace}
+			}
 			if dns, _ := cmd.Flags().GetBool("external-dns"); dns && versions.ExternalDNS == "" {
 				versions.ExternalDNS = git.DefaultVersions.ExternalDNS
 			}
@@ -118,6 +129,8 @@ var envOf = map[string]string{
 	"renovate-host": "PIVOT_RENOVATE_HOST",
 	"namespace":     "PIVOT_NAMESPACE",
 	"forge":         "PIVOT_FORGE",
+	"expose":        "PIVOT_EXPOSE",
+	"gateway-class": "PIVOT_GATEWAY_CLASS",
 }
 
 // flagOrEnv returns the flag's value if it was given, then env's, and then
@@ -445,6 +458,11 @@ func init() {
 		"--renovate passed to pivot run: check renovate-operator's chart too [env PIVOT_RENOVATE]")
 	checkCmd.Flags().String("renovate-host", "renovate.local.net",
 		"--renovate-host passed to pivot run, checked with --renovate [env PIVOT_RENOVATE_HOST]")
+	checkCmd.Flags().String("expose", string(kubernetes.ExposeGateway),
+		"--expose passed to pivot run: check for the Gateway API and --gateway-class, or an IngressClass "+
+			"[env PIVOT_EXPOSE]")
+	checkCmd.Flags().String("gateway-class", kubernetes.DefaultGatewayClass,
+		"--gateway-class passed to pivot run [env PIVOT_GATEWAY_CLASS]")
 	checkCmd.Flags().String("secrets", "",
 		"--secrets passed to pivot run: check vault-operator's and External Secrets Operator's charts too "+
 			"[env PIVOT_SECRETS]")
