@@ -82,8 +82,8 @@ var defaultClassAnnotations = []string{
 }
 
 // Preflight checks that the cluster can run pivot run: the Kubernetes
-// version, cluster-admin rights, a default StorageClass, an IngressClass,
-// and that no earlier run left its namespaces behind.
+// version, cluster-admin rights, a default StorageClass, with a Gateway the
+// Gateway API and the GatewayClass, or else an IngressClass, and that no earlier run left its namespaces behind.
 func (k *K8s) Preflight() []Check {
 	var out []Check
 	version, _, err := k.Server()
@@ -92,7 +92,12 @@ func (k *K8s) Preflight() []Check {
 		return append(out, fail("Kubernetes", "can't reach the API server: %v", err))
 	}
 	out = append(out, pass("Kubernetes", "API server %s", version))
-	out = append(out, k.checkAdmin(), k.checkStorageClass(), k.checkIngressClass())
+	out = append(out, k.checkAdmin(), k.checkStorageClass())
+	if k.Gateway() != nil {
+		out = append(out, k.checkGatewayAPI(), k.checkGatewayClass())
+	} else {
+		out = append(out, k.checkIngressClass())
+	}
 	for _, ns := range []string{k.namespace, ARGOCD} {
 		out = append(out, k.checkNoNamespace(ns))
 	}
@@ -182,6 +187,61 @@ func (k *K8s) checkIngressClass() Check {
 	return pass(name, "%s", strings.Join(names, ", "))
 }
 
+// gatewayAPIs are the Gateway API kinds pivot run makes, or has the charts
+// and forge-operator make, with a Gateway.
+var gatewayAPIs = []schema.GroupVersionResource{
+	gatewaysGVR, httpRoutesGVR, refGrantsGVR,
+	{Group: gatewayGroup, Version: "v1", Resource: "backendtlspolicies"},
+}
+
+// checkGatewayAPI checks for the Gateway API's CRDs, which a Gateway
+// implementation needs installed but often leaves to the cluster's admin.
+func (k *K8s) checkGatewayAPI() Check {
+	const name = "Gateway API"
+	var missing []string
+	for _, gvr := range gatewayAPIs {
+		_, err := k.client.Resource(gvr).List(k.ctx, metav1.ListOptions{Limit: 1})
+		switch {
+		case apierrors.IsNotFound(err):
+			missing = append(missing, gvr.Resource+"."+gvr.Group+"/"+gvr.Version)
+		case err != nil:
+			return fail(name, "can't list %s: %v", gvr.Resource, err)
+		}
+	}
+	if len(missing) > 0 {
+		return fail(name, "missing %s: install the Gateway API's standard CRDs, v1.4 or later "+
+			"(or run pivot with --expose ingress)", strings.Join(missing, ", "))
+	}
+	return pass(name, "Gateway, HTTPRoute, ReferenceGrant and BackendTLSPolicy")
+}
+
+// checkGatewayClass checks that the GatewayClass pivot's Gateway is of is
+// there, and that its controller has accepted it.
+func (k *K8s) checkGatewayClass() Check {
+	name := "GatewayClass " + k.gatewayClass
+	gc, err := k.client.Resource(gatewayClassesGVR).Get(k.ctx, k.gatewayClass, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return fail(name, "not there: install a Gateway API implementation (Cilium's with "+
+			"gatewayAPI.enabled), or pass --gateway-class")
+	case err != nil:
+		return fail(name, "can't get it: %v", err)
+	}
+	controller, _, _ := unstructured.NestedString(gc.Object, SPEC, "controllerName")
+	conds, _, _ := unstructured.NestedSlice(gc.Object, statusField, conditionsKey)
+	for _, c := range conds {
+		m, ok := c.(map[string]interface{})
+		if !ok || m[TYPE] != "Accepted" {
+			continue
+		}
+		if m[statusField] == "True" {
+			return pass(name, "accepted by %s", controller)
+		}
+		return fail(name, "not accepted by %s: %v", controller, m["message"])
+	}
+	return warn(name, "%s hasn't accepted it yet", controller)
+}
+
 // checkNoNamespace warns about a namespace an earlier run, or another
 // install, left: pivot run doesn't reconcile one.
 func (k *K8s) checkNoNamespace(ns string) Check {
@@ -208,6 +268,7 @@ func (k *K8s) Health() []Check {
 		k.checkForge(),
 	}
 	out = append(out, k.checkACME()...)
+	out = append(out, k.checkGateway()...)
 	for _, app := range k.ArgoOAuthApps("") {
 		out = append(out, k.checkCurrent("OAuthApp "+app.GetName(), oauthAppsGVR, ARGOCD, app.GetName()))
 	}
@@ -235,6 +296,50 @@ func (k *K8s) checkACME() []Check {
 		current("ACME issuer", issuer),
 		k.checkCurrent("Argo CD's Ingress certificate", certificatesGVR, ARGOCD, argoIngressTLS),
 	}
+}
+
+// checkGateway checks that the Gateway's implementation has programmed it,
+// and each of its listeners, if pivot run made one: there are no checks
+// for Ingresses. A listener that isn't is usually missing its certificate's
+// Secret, or the ReferenceGrant that lets the Gateway read it.
+func (k *K8s) checkGateway() []Check {
+	gw, c, notFound := k.get("Gateway "+GatewayName, gatewaysGVR, k.namespace, GatewayName)
+	switch {
+	case notFound:
+		return nil
+	case c != nil:
+		return []Check{*c}
+	}
+	out := []Check{condition("Gateway "+GatewayName, gw.Object, "Programmed")}
+	listeners, _, _ := unstructured.NestedSlice(gw.Object, statusField, "listeners")
+	for _, l := range listeners {
+		m, ok := l.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		out = append(out, condition(fmt.Sprintf("Gateway listener %v", m[NAME]), m, "Programmed"))
+	}
+	return out
+}
+
+// condition is a Check of obj's condition of type cond, under
+// status.conditions, or for a Gateway's listener status, conditions.
+func condition(name string, obj map[string]interface{}, cond string) Check {
+	conds, _, _ := unstructured.NestedSlice(obj, statusField, conditionsKey)
+	if conds == nil {
+		conds, _, _ = unstructured.NestedSlice(obj, conditionsKey)
+	}
+	for _, c := range conds {
+		m, ok := c.(map[string]interface{})
+		if !ok || m[TYPE] != cond {
+			continue
+		}
+		if m[statusField] == "True" {
+			return pass(name, "%s", cond)
+		}
+		return fail(name, "not %s: %v: %v", cond, m["reason"], m["message"])
+	}
+	return warn(name, "no %s condition yet", cond)
 }
 
 // get returns the object, or a Check that says why it couldn't, and

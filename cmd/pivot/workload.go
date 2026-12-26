@@ -69,7 +69,19 @@ func workloadGitServer(rf repoForge) (gitServer, error) {
 		return gitServer{}, fmt.Errorf("%s: %w", rf.file, err)
 	}
 	for _, o := range objs {
-		if o.GetKind() != "Ingress" || o.GetName() != kubernetes.WorkloadGitIngress {
+		if o.GetName() != kubernetes.WorkloadGitIngress {
+			continue
+		}
+		switch o.GetKind() {
+		case "Ingress":
+		case "HTTPRoute":
+			// pivot's route has the one host, its Gateway listener's.
+			hosts, _, _ := unstructured.NestedStringSlice(o.Object, "spec", "hostnames")
+			if len(hosts) == 0 || hosts[0] == "" {
+				return gitServer{}, fmt.Errorf("%s: the HTTPRoute %s has no hostname", rf.file, kubernetes.WorkloadGitIngress)
+			}
+			return gitServer{host: hosts[0], namespace: o.GetNamespace(), forge: rf.forge.GetName()}, nil
+		default:
 			continue
 		}
 		rules, _, _ := unstructured.NestedSlice(o.Object, "spec", "rules")

@@ -10,7 +10,7 @@ It's off by default, because it gives another identity write access to `infra`. 
 
 ## Before you run it
 
-`--renovate-host` needs a DNS record for the ingress controller, like `--argocd-host`. It must be a host of its own. `--remote` has to resolve in the cluster to the ingress controller, as Argo CD's SSO already needs. `pivot check --pre --renovate` checks the name and the chart.
+`--renovate-host` needs a DNS record for the Gateway (or the ingress controller), like `--argocd-host`. It must be a host of its own. `--remote` has to resolve in the cluster to the Gateway, as Argo CD's SSO already needs. `pivot check --pre --renovate` checks the name and the chart.
 
 ## What pivot sets up
 

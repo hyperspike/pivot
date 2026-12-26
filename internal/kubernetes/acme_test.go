@@ -196,7 +196,7 @@ dns01:
 		t.Run(tc.name, func(t *testing.T) {
 			a := tc.acme
 			a.Email, a.Server, a.Roots = "ops@example.com", LetsEncryptStaging, roots
-			issuer := ACMEIssuerObject(&a)
+			issuer := ACMEIssuerObject(&a, nil)
 			if issuer.GetName() != ACMEIssuer || issuer.GetKind() != kindClusterIssuer {
 				t.Errorf("issuer is %s %s", issuer.GetKind(), issuer.GetName())
 			}
@@ -218,7 +218,7 @@ dns01:
 
 func TestExternalDNSSettings(t *testing.T) {
 	s := ExternalDNSSettings(&DNS{Provider: Route53, Zone: testZone,
-		Credentials: map[string]string{awsSecretAccessKey: "s", awsAccessKeyID: "i"}}, "git.example.com")
+		Credentials: map[string]string{awsSecretAccessKey: "s", awsAccessKeyID: "i"}}, "git.example.com", false)
 	got, err := goyaml.Marshal(s)
 	if err != nil {
 		t.Fatal(err)
@@ -238,18 +238,25 @@ env:
       name: pivot-dns
 provider:
   name: aws
+sources:
+- ingress
 txtOwnerId: git.example.com
 `
 	if string(got) != want {
 		t.Errorf("settings:\n%s\nwant:\n%s", got, want)
 	}
 	// An IAM role: no env, and no zone means no domainFilters.
-	s = ExternalDNSSettings(&DNS{Provider: Route53}, "o")
+	s = ExternalDNSSettings(&DNS{Provider: Route53}, "o", false)
 	if _, ok := s["env"]; ok {
 		t.Errorf("env = %v without credentials", s["env"])
 	}
 	if _, ok := s["domainFilters"]; ok {
 		t.Errorf("domainFilters = %v without a zone", s["domainFilters"])
+	}
+	// With a Gateway, its HTTPRoutes and not Ingresses.
+	s = ExternalDNSSettings(&DNS{Provider: Route53}, "o", true)
+	if got, want := s["sources"], []interface{}{"gateway-httproute"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sources = %v with a Gateway, want %v", got, want)
 	}
 }
 

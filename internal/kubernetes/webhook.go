@@ -17,7 +17,9 @@ import (
 //   - argocd-server gets a certificate from the pivot CA, in the
 //     argocd-server-tls Secret it serves with when that exists. Its
 //     Ingress serves the same one at --argocd-host, or with ACME another,
-//     argocd-server-ingress-tls, from the ACME server.
+//     argocd-server-ingress-tls, from the ACME server. The Gateway always
+//     serves argocd-server-ingress-tls, from the ACME server or the pivot
+//     CA.
 //   - The Forge trusts the pivot CA for its own requests
 //     (spec.trustCertIssuer), and lets webhooks reach ArgoServerHost
 //     (spec.webhookHosts).
@@ -102,8 +104,11 @@ func WebhookHosts() []interface{} {
 // needn't be installed yet: TrustArgoWebhook gives it the secret once it is.
 func (k *K8s) CreateArgoWebhook(argoHost, secret string) error {
 	certs := []*unstructured.Unstructured{ArgoServerCertificate(argoHost)}
-	if k.acme != nil {
-		certs = []*unstructured.Unstructured{ArgoServerCertificate(""), argoIngressCertificate(argoHost)}
+	// The Gateway serves a certificate of its own at argoHost, as the
+	// Ingress does with ACME: the Gateway is in another namespace, which
+	// a ReferenceGrant lets read only that Secret, not argocd-server's.
+	if k.acme != nil || k.Gateway() != nil {
+		certs = []*unstructured.Unstructured{ArgoServerCertificate(""), argoIngressCertificate(argoHost, k.publicIssuer())}
 	}
 	k.list[webhookCert] = certs
 	for _, cert := range certs {
@@ -161,4 +166,26 @@ func (k *K8s) ArgoWebhookYAML() ([]byte, error) {
 		out = append(append(out, "---\n"...), y...)
 	}
 	return out, nil
+}
+
+// CreateArgoGateway lets the Gateway serve argocd-server-ingress-tls, with
+// a ReferenceGrant, and check argocd-server's certificate against ca, the
+// pivot CA, in ArgoServerCA, which the Argo CD chart's BackendTLSPolicy
+// names. Without a Gateway it does nothing. Call it after
+// CreateArgoWebhook, whose file it adds to; ca is nil in a dry run.
+func (k *K8s) CreateArgoGateway(ca []byte) error {
+	gw := k.Gateway()
+	if gw == nil {
+		return nil
+	}
+	grant := secretGrant(ARGOCD, argoIngressTLS, gw.Namespace)
+	if err := k.create(refGrantsGVR, grant); err != nil {
+		return err
+	}
+	cm := argoServerCA(ca)
+	if err := k.create(configMapsGVR, cm); err != nil {
+		return err
+	}
+	k.list[webhookCert] = append(k.list[webhookCert], grant, cm)
+	return nil
 }

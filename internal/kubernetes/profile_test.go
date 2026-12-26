@@ -11,7 +11,7 @@ import (
 
 func TestParseProfile(t *testing.T) {
 	for in, want := range map[string]Profile{
-		"":         ProfileStandard,
+		"":         ProfileCutdown,
 		"standard": ProfileStandard,
 		"cutdown":  ProfileCutdown,
 		"HA":       ProfileHA,

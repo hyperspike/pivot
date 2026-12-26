@@ -8,6 +8,13 @@ export SCRIPT_DIR=$( cd -- "$( dirname -- "$0" )" >/dev/null 2>&1 && pwd )
 # own memory setting is set, so it's passed to node add as MINIKUBE_MEMORY.
 # The ISO's root filesystem takes about 1GB of it.
 MEMORY=${MEMORY:-4g}
+# The Gateway API's CRDs, which Cilium serves pivot's Gateway with, and which
+# it needs installed before it starts. Cilium 1.20 supports v1.6; the
+# standard channel has BackendTLSPolicy, which the Gateway checks the
+# forge's and argocd-server's certificates with.
+GATEWAY_API_VERSION=${GATEWAY_API_VERSION:-v1.6.3}
+# The namespace pivot run puts the forge, and its Gateway, in: --namespace.
+NAMESPACE=${NAMESPACE:-pivot}
 
 
 bootcluster_linux() {
@@ -39,6 +46,10 @@ data:
 		--host-only-cidr 10.59.0.0/16 \
 		--dns-domain cluster.$name --cni=blank.yaml --profile=$name
 
+	# Before Cilium's chart is rendered: --validate checks its GatewayClass
+	# against the cluster's APIs.
+	minikube kubectl -p $name -- apply --server-side -f \
+		https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml
 	echo "---
 apiVersion: v1
 kind: ConfigMap
@@ -70,10 +81,8 @@ data:
 		--set socketLB.enabled=true \
 		--set kubeProxyReplacement=true \
 		--set k8sServiceHost=$(minikube ip -p $name) \
-		--set ingressController.enabled=true \
-		--set ingressController.loadbalancerMode=dedicated \
-		--set ingressController.secretsNamespace.name=kube-system \
-		--set ingressController.secretsNamespace.create=false \
+		--set gatewayAPI.enabled=true \
+		--set gatewayAPI.gatewayClass.create=true \
 		--set localRedirectPolicy=true \
 		--set loadBalancer.l7.backend=envoy \
 		--set-string extraConfig.enable-envoy-config=true \
@@ -108,17 +117,26 @@ bootcluster_macos() {
 		--dns-domain cluster.$name --cni=cilium --profile=$name
 }
 
-addons() {
-	kubectl delete pod -l k8s-app=kube-dns -n kube-system
-	minikube addons enable registry -p north
-	minikube addons enable ingress  -p north
+# ingress_nginx is for macOS, whose minikube runs its own Cilium, without
+# the Gateway API: pivot run needs --expose ingress there.
+ingress_nginx() {
+	minikube addons enable ingress -p north
 	# sed reads from a pipe, not -i: GNU and BSD (macOS) sed disagree on -i.
 	kubectl get svc -n ingress-nginx ingress-nginx-controller -o yaml |
 		sed -e 's/NodePort/LoadBalancer/' -e '/allocateNode/d' > .ingress.yaml
 	kubectl apply -f .ingress.yaml
 	kubectl apply -f ${SCRIPT_DIR}/ingress.yaml
 	kubectl delete po -n ingress-nginx -l app.kubernetes.io/component=controller
+}
+
+addons() {
 	kubectl delete pod -l k8s-app=kube-dns -n kube-system
+	minikube addons enable registry -p north
+	if [ "$OS" = "Darwin" ]; then
+		ingress_nginx
+	fi
+	kubectl delete pod -l k8s-app=kube-dns -n kube-system
+	# sed reads from a pipe, not -i: GNU and BSD (macOS) sed disagree on -i.
 	kubectl get deployment -n kube-system coredns -o yaml |
 		sed -e 's/\(replicas:\).*/\1 2/' > .coredns.yaml
 	kubectl apply -f .coredns.yaml
@@ -127,8 +145,10 @@ addons() {
 
 # pivot needs --remote and --argocd-host to resolve from inside the cluster
 # (argocd-server discovers the forge's OIDC provider there, and repo-server
-# pulls infra from it), so point both at the ingress controller in CoreDNS,
-# as hack/e2e/e2e.sh does, and --renovate-host with them. REMOTE= ARGOCD_HOST=
+# pulls infra from it), so point both at the Service Cilium makes for pivot's
+# Gateway in CoreDNS, as hack/e2e/e2e.sh does for its ingress controller, and
+# --renovate-host with them. The Service is there once pivot run has made the
+# Gateway; until then the names don't resolve. REMOTE= ARGOCD_HOST=
 # RENOVATE_HOST= (empty) skips it.
 dns() {
 	remote=${REMOTE-git.local.net}
@@ -137,7 +157,10 @@ dns() {
 	if [ -z "$remote$argocd$renovate" ]; then
 		return
 	fi
-	svc=ingress-nginx-controller.ingress-nginx.svc.cluster.$1
+	svc=cilium-gateway-pivot.$NAMESPACE.svc.cluster.$1
+	if [ "$OS" = "Darwin" ]; then
+		svc=ingress-nginx-controller.ingress-nginx.svc.cluster.$1
+	fi
 	kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' |
 		awk -v r="$remote" -v a="$argocd" -v n="$renovate" -v svc="$svc" '
 			/^ *rewrite name exact / { next }

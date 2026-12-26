@@ -45,7 +45,9 @@ const (
 	NginxAllowFrom = "nginx.ingress.kubernetes.io/whitelist-source-range"
 	// ingressClass is forge-operator's default, which serves Gitea itself.
 	ingressClass = "nginx"
-	readOnly     = "read"
+	// forgeHTTPSPort is the port of the Forge's Service with spec.tls.
+	forgeHTTPSPort = 443
+	readOnly       = "read"
 
 	descriptionKey = "description"
 	instanceKey    = "instance"
@@ -88,6 +90,20 @@ func (w WorkloadGit) Validate(giteaHost, giteaNamespace string) error {
 	return nil
 }
 
+// ErrAllowFromGateway is CheckWorkloadGit's error for AllowFrom with a
+// Gateway.
+var ErrAllowFromGateway = errors.New("--workload-allow-from needs --expose ingress: " +
+	"the Gateway API has no way to limit a route to some addresses, and ingress-nginx does")
+
+// CheckWorkloadGit returns an error unless w can be served the way k serves
+// the public hosts.
+func (k *K8s) CheckWorkloadGit(w WorkloadGit) error {
+	if k.Gateway() != nil && len(w.AllowFrom) > 0 {
+		return ErrAllowFromGateway
+	}
+	return nil
+}
+
 // WorkloadRepoURL is the URL of the repo of the workload cluster name, for
 // clusters that reach Gitea at host.
 func WorkloadRepoURL(host, name string) string {
@@ -102,6 +118,9 @@ func WorkloadRepoURL(host, name string) string {
 func (k *K8s) CreateWorkloadGit(w WorkloadGit, user, readerPassword string, ca []byte) error {
 	if w.Host == "" {
 		return errors.New("no host for workload clusters to pull from")
+	}
+	if err := k.CheckWorkloadGit(w); err != nil {
+		return err
 	}
 	org := &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: forgeAPIVersion,
@@ -151,38 +170,17 @@ func (k *K8s) CreateWorkloadGit(w WorkloadGit, user, readerPassword string, ca [
 	if err := k.create(certificatesGVR, cert); err != nil {
 		return err
 	}
-	annotations := map[string]interface{}{nginxBackendProtocol: "HTTPS"}
-	if len(w.AllowFrom) > 0 {
-		annotations[NginxAllowFrom] = strings.Join(w.AllowFrom, ",")
-	}
-	ingress := &unstructured.Unstructured{Object: map[string]interface{}{
-		APIVERSION: "networking.k8s.io/v1",
-		KIND:       "Ingress",
-		METADATA: map[string]interface{}{
-			NAME: WorkloadGitIngress, NAMESPACE: k.namespace, ANNOTATIONS: annotations,
-		},
-		SPEC: map[string]interface{}{
-			"ingressClassName": ingressClass,
-			"rules": []interface{}{map[string]interface{}{
-				"host": w.Host,
-				"http": map[string]interface{}{"paths": []interface{}{map[string]interface{}{
-					// The org alone: not /api, /user/login or /infra.
-					PATH:       "/" + Workloads,
-					"pathType": "Prefix",
-					"backend": map[string]interface{}{"service": map[string]interface{}{
-						NAME: k.forge, "port": map[string]interface{}{NAME: "http"},
-					}},
-				}}},
-			}},
-			"tls": []interface{}{map[string]interface{}{
-				"hosts": []interface{}{w.Host}, secretNameKey: tlsSecret,
-			}},
-		},
-	}}
-	if err := k.create(ingressesGVR, ingress); err != nil {
+	var route *unstructured.Unstructured
+	var err error
+	if gw := k.Gateway(); gw != nil {
+		route = k.workloadGitRoute(*gw, w.Host)
+		if err := k.create(httpRoutesGVR, route); err != nil {
+			return err
+		}
+	} else if route, err = k.workloadGitIngress(w, tlsSecret); err != nil {
 		return err
 	}
-	k.list[GITEA] = append(k.list[GITEA], org, cert, ingress)
+	k.list[GITEA] = append(k.list[GITEA], org, cert, route)
 
 	if err := k.CreateNamespace(Workloads); err != nil {
 		return err
@@ -304,4 +302,66 @@ func marshalAll(objs []*unstructured.Unstructured) ([]byte, error) {
 		b.Write(y)
 	}
 	return []byte(b.String()), nil
+}
+
+// workloadGitIngress is the Ingress of class nginx that serves the
+// workloads org at w.Host, with the certificate in tlsSecret.
+func (k *K8s) workloadGitIngress(w WorkloadGit, tlsSecret string) (*unstructured.Unstructured, error) {
+	annotations := map[string]interface{}{nginxBackendProtocol: "HTTPS"}
+	if len(w.AllowFrom) > 0 {
+		annotations[NginxAllowFrom] = strings.Join(w.AllowFrom, ",")
+	}
+	ingress := &unstructured.Unstructured{Object: map[string]interface{}{
+		APIVERSION: "networking.k8s.io/v1",
+		KIND:       "Ingress",
+		METADATA: map[string]interface{}{
+			NAME: WorkloadGitIngress, NAMESPACE: k.namespace, ANNOTATIONS: annotations,
+		},
+		SPEC: map[string]interface{}{
+			"ingressClassName": ingressClass,
+			"rules": []interface{}{map[string]interface{}{
+				"host": w.Host,
+				"http": map[string]interface{}{"paths": []interface{}{map[string]interface{}{
+					// The org alone: not /api, /user/login or /infra.
+					PATH:       "/" + Workloads,
+					"pathType": "Prefix",
+					"backend": map[string]interface{}{"service": map[string]interface{}{
+						NAME: k.forge, "port": map[string]interface{}{NAME: "http"},
+					}},
+				}}},
+			}},
+			"tls": []interface{}{map[string]interface{}{
+				"hosts": []interface{}{w.Host}, secretNameKey: tlsSecret,
+			}},
+		},
+	}}
+	if err := k.create(ingressesGVR, ingress); err != nil {
+		return nil, err
+	}
+	return ingress, nil
+}
+
+// workloadGitRoute is the HTTPRoute, on gw's listener for host, that
+// serves the workloads org. The Gateway serves its certificate, and checks
+// Gitea's with the BackendTLSPolicy forge-operator made for the Forge's
+// own HTTPRoute.
+func (k *K8s) workloadGitRoute(gw GatewayRef, host string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		APIVERSION: gatewayAPIVersion,
+		KIND:       kindHTTPRoute,
+		METADATA:   map[string]interface{}{NAME: WorkloadGitIngress, NAMESPACE: k.namespace},
+		SPEC: map[string]interface{}{
+			parentRefsKey: gw.parentRefs(listenerWorkloads),
+			hostnamesKey:  []interface{}{host},
+			rulesKey: []interface{}{map[string]interface{}{
+				// The org alone: not /api, /user/login or /infra.
+				"matches": []interface{}{map[string]interface{}{
+					PATH: map[string]interface{}{TYPE: "PathPrefix", "value": "/" + Workloads},
+				}},
+				"backendRefs": []interface{}{map[string]interface{}{
+					NAME: k.forge, portKey: int64(forgeHTTPSPort),
+				}},
+			}},
+		},
+	}}
 }

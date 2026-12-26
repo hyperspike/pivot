@@ -60,10 +60,12 @@ e2e: pivot
 
 .PHONY: minikube minikube-destroy minikube-registry tunnel registry-proxy
 # minikube starts a 3-node minikube cluster, profile north, for development:
-# kvm2 with Cilium on Linux, the registry and ingress addons, and every PVC
-# writable by rootless pods, and --remote, --argocd-host and --renovate-host
-# (REMOTE=, ARGOCD_HOST=, RENOVATE_HOST=) resolving to the ingress in CoreDNS. It doesn't install
-# anything pivot run does.
+# kvm2 with Cilium on Linux, serving the Gateway API (the CRDs, and the
+# cilium GatewayClass pivot run's Gateway is of), the registry addon, every
+# PVC writable by rootless pods, and --remote, --argocd-host and
+# --renovate-host (REMOTE=, ARGOCD_HOST=, RENOVATE_HOST=) resolving to the
+# Gateway's Service in CoreDNS. macOS gets the ingress addon instead, for
+# pivot run --expose ingress. It doesn't install anything pivot run does.
 minikube: ## Spool up a local minikube cluster for development
 	$QK8S_VERSION=$(K8S_VERSION) \
 	  CILIUM_VERSION=$(CILIUM_VERSION) \
@@ -74,14 +76,14 @@ minikube: ## Spool up a local minikube cluster for development
 
 # minikube-registry lets north's nodes pull images from the forge's
 # registry once pivot run is done: each resolves --remote (REMOTE=) to the
-# ingress controller, and CRI-O trusts the pivot CA for it.
+# Gateway, and CRI-O trusts the pivot CA for it.
 minikube-registry: ## Let the minikube nodes pull from the forge's registry
 	$Q$(if $(filter command line environment,$(origin REMOTE)),REMOTE=$(REMOTE)) hack/minikube-registry.sh
 
 minikube-destroy: ## Destroy the local minikube cluster
 	$Q$(MINIKUBE) delete -p north
 
-tunnel: ## Turn on minikube's tunnel, to reach the ingress
+tunnel: ## Turn on minikube's tunnel, to reach the Gateway
 	$Q$(MINIKUBE) tunnel -p north
 
 registry-proxy: ## Turn on a port to push locally built images into the cluster

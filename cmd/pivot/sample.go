@@ -57,10 +57,10 @@ func sampleScaffold(repo *git.Spool, o appOptions) (*sample, error) {
 		return nil, fmt.Errorf("--sample needs Actions runners to build the app, and %s has no Runner: "+
 			"bootstrap with pivot run --actions, or add one (see docs/actions.md)", rf.file)
 	}
-	remote, _, _ := unstructured.NestedString(rf.forge.Object, "spec", "ingress", "host")
+	remote := kubernetes.ForgePublicHost(rf.forge)
 	if remote == "" {
-		return nil, fmt.Errorf("%s: the Forge has no spec.ingress.host, the public host the nodes pull "+
-			"images from", rf.file)
+		return nil, fmt.Errorf("%s: the Forge has no spec.gateway.host or spec.ingress.host, the public "+
+			"host the nodes pull images from", rf.file)
 	}
 	forge := kubernetes.Gitea
 	if img, _, _ := unstructured.NestedString(rf.forge.Object, "spec", "image"); strings.Contains(img, "forgejo") {

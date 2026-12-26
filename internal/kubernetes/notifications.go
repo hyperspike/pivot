@@ -201,9 +201,9 @@ func (n *Notify) service() (string, map[string]interface{}) {
 	}
 	port, _ := strconv.Atoi(n.Credentials[emailPort])
 	opts := map[string]interface{}{
-		"host": n.Credentials[emailHost],
-		"port": port,
-		"from": n.Credentials[emailFrom],
+		hostKey: n.Credentials[emailHost],
+		"port":  port,
+		"from":  n.Credentials[emailFrom],
 	}
 	if _, ok := n.Credentials[emailUsername]; ok {
 		opts["username"] = secretRef(emailUsername)
