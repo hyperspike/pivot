@@ -59,6 +59,24 @@ func TestCreateRepoAgentFiles(t *testing.T) {
 	}
 }
 
+// The README and AGENTS.md both link pivot's documentation.
+func TestDocsLinked(t *testing.T) {
+	if !strings.Contains(string(agentsMD), "]("+DocsURL+")") {
+		t.Errorf("AGENTS.md doesn't link %s", DocsURL)
+	}
+	s, err := CreateRepo(context.Background(), zap.NewNop().Sugar(), t.TempDir(), DefaultVersions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, err := os.ReadFile(filepath.Join(s.Path, readmeFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), "]("+DocsURL+")") || !strings.Contains(string(readme), "| Component | Version |") {
+		t.Errorf("README.md doesn't link %s, or lost its versions:\n%s", DocsURL, readme)
+	}
+}
+
 // AGENTS.md names the comment pivot puts above the settings it generates,
 // as ValuesWith writes it.
 func TestAgentsNamesSettingsComment(t *testing.T) {

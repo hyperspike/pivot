@@ -99,6 +99,9 @@ func CreateRepo(ctx context.Context, log *zap.SugaredLogger, path string, versio
 // readmeFile is the README pivot writes at the repo's root.
 const readmeFile = "README.md"
 
+// DocsURL is pivot's documentation, which the README and AGENTS.md link.
+const DocsURL = "https://docs.hyperspike.io/pivot/"
+
 // AgentsFile is the repo's instructions for coding agents, and for people,
 // on how to change it: AGENTS.md, which most agents read. ClaudeFile and
 // GeminiFile, which Claude Code and Gemini CLI read instead, import it.
@@ -134,7 +137,9 @@ func (s *Spool) readme(v Versions) error {
 		return err
 	}
 	files := agentFiles()
-	files[readmeFile] = []byte("# Pivot GitOps\n\nBootstrapped by pivot with:\n\n" + v.Markdown())
+	files[readmeFile] = []byte("# Pivot GitOps\n\nThe cluster's GitOps repo, which Argo CD applies. To change it, see [" +
+		AgentsFile + "](" + AgentsFile + ") and pivot's documentation at [docs.hyperspike.io/pivot](" + DocsURL + ").\n\n" +
+		"Bootstrapped by pivot with:\n\n" + v.Markdown())
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)

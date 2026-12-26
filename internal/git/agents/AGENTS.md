@@ -30,4 +30,4 @@ This is the `infra` repo [pivot](https://github.com/hyperspike/pivot) bootstrapp
 - **Don't remove or loosen** the AppProjects' `sourceIntegrity`, the `Repo`'s branch protection, or anything else that lets an unsigned or unreviewed commit reach the cluster.
 - **Check before and after.** `kubectl kustomize <dir>` renders a directory as Argo CD will. `pivot check` reports whether everything pivot set up is healthy, and every Application synced.
 
-See pivot's [day-2 guide](https://github.com/hyperspike/pivot/blob/main/docs/day-2.md) for more.
+See pivot's documentation at [docs.hyperspike.io/pivot](https://docs.hyperspike.io/pivot/) for more.
