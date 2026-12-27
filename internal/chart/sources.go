@@ -127,14 +127,14 @@ var loadSources = sync.OnceValues(func() (map[string]Source, error) {
 // PIVOT_TEST_UPSTREAM=1).
 var DefaultPins = map[string]Pin{
 	ArgoCD: {
-		Version:    "10.20.6",
-		AppVersion: "v3.6.4",
-		Digest:     "sha256:0dca68ac8ccf565d40c56cff2b9e6a2a6495f6ade3754baa4f94e5cf7cfa33ad",
+		Version:    "10.20.14",
+		AppVersion: "v3.6.7",
+		Digest:     "sha256:7968492da54e6185dfcdb87d51b15cea29b8a07025e263111d20bc77a2e5fb43",
 	},
 	CertManager: {
-		Version:    "v1.21.3",
-		AppVersion: "v1.21.3",
-		Digest:     "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17",
+		Version:    "v1.22.0",
+		AppVersion: "v1.22.0",
+		Digest:     "sha256:32282a777ad6a5719960dc9792877520bfa209dd5344e27f642860f28bd19301",
 	},
 	CloudNativePG: {
 		Version:    "0.30.0",
@@ -142,14 +142,14 @@ var DefaultPins = map[string]Pin{
 		Digest:     "sha256:993da831f6ef8dd38b8d22da88a4c21fc4d5a520c02a1ceee4cde4f593e77c3c",
 	},
 	ValkeyOperator: {
-		Version:    "0.6.0",
-		AppVersion: "v0.6.0",
-		Digest:     "sha256:0b22a3ad9716198aeb516ecc30faef636a159eb6fb0bab4b5aee44e93361eff9",
+		Version:    "0.7.1",
+		AppVersion: "v0.7.1",
+		Digest:     "sha256:9de8b57b9c8e845212b146763e28a5b8670f5853c5c54d6cb091ca67b525ce2c",
 	},
 	ForgeOperator: {
-		Version:    "0.10.5",
-		AppVersion: "v0.10.5",
-		Digest:     "sha256:9c61a42edf60623ea06b681df7e76e90ee19d16763f3b44c95c8ed2d2c472d95",
+		Version:    "0.11.1",
+		AppVersion: "v0.11.1",
+		Digest:     "sha256:82e0b0a27ecfeb1be2849b4bc558bda1a41db90414a363719fd68b739906a340",
 	},
 	Crucible: {
 		Version:    "0.3.0",
@@ -170,9 +170,9 @@ var DefaultPins = map[string]Pin{
 		Digest:     "sha256:5bd5e88c90ff1cbf60317f09c81e4e5f5d399078318f5fd9719568d7ee3ff607",
 	},
 	VaultOperator: {
-		Version:    "1.24.1",
-		AppVersion: "v1.24.1",
-		Digest:     "sha256:55cc9f21986e597bdb3d2a7e2cfa709d0d1cbbf046eaa3ea1377308a631c7d13",
+		Version:    "1.25.0",
+		AppVersion: "v1.25.0",
+		Digest:     "sha256:fef2f2f8577980fe0143bde7f13f0277d36e459d494ae5833eeaf750cdd9e1a0",
 	},
 	ExternalSecrets: {
 		Version:    "3.0.0",
