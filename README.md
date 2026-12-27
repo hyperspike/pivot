@@ -58,8 +58,8 @@ Flags:
       --actions[=true|false]              run Actions runners for the infra org's repos, in user namespaces; needs Kubernetes 1.33+ and nodes that support them (see docs/actions.md) [env PIVOT_ACTIONS]
       --agent-host string                 with --crucible, the DNS name or IP address workload clusters reach the hub's argocd-agent principal at [env PIVOT_AGENT_HOST] (default "argocd-agent.local.net")
       --argocd-host string                host Argo CD is served at, for SSO through the forge [env PIVOT_ARGOCD_HOST] (default "argocd.local.net")
-      --argocd-version string             release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.4")
-      --cert-manager-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.21.3")
+      --argocd-version string             release tag to install; it must be one pivot pins a chart for [env PIVOT_ARGOCD_VERSION] (default "v3.6.7")
+      --cert-manager-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_CERT_MANAGER_VERSION] (default "v1.22.0")
       --cnpg-version string               release tag to install; it must be one pivot pins a chart for [env PIVOT_CNPG_VERSION] (default "v1.31.0")
       --crucible[=true|false]             make this cluster a crucible hub: install crucible-operator and argocd-agent's principal [env PIVOT_CRUCIBLE]
       --crucible-version string           release tag to install; it must be one pivot pins a chart for [env PIVOT_CRUCIBLE_VERSION] (default "v0.3.0")
@@ -72,7 +72,7 @@ Flags:
       --external-dns-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_DNS_VERSION] (default "v0.24.0")
       --external-secrets-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_SECRETS_VERSION] (default "v3.0.0")
       --forge string                      forge to run: forgejo, or gitea [env PIVOT_FORGE] (default "forgejo")
-      --forge-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.10.5")
+      --forge-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.11.1")
       --image-updater[=true|false]        install Argo CD Image Updater, which commits new image tags from the forge's registry to main as a bot with its own signing key (see docs/image-updater.md) [env PIVOT_IMAGE_UPDATER]
       --gatekeeper[=true|false]           install OPA Gatekeeper, with baseline Pod policies that only warn [env PIVOT_GATEKEEPER]
       --gatekeeper-version string         release tag to install; it must be one pivot pins a chart for [env PIVOT_GATEKEEPER_VERSION] (default "v3.24.0")
@@ -90,8 +90,8 @@ Flags:
       --secrets string                    where secrets are kept: openbao runs OpenBao as the pivot CA, and External Secrets Operator to sync apps' secrets from it (the pivot CA's key is in a Secret if not set) [env PIVOT_SECRETS]
   -u, --user string                       remote user [env PIVOT_USER] (default "pivot")
   -k, --valkey[=true|false]               run a Valkey for the forge's cache, sessions and queue; --profile ha always does [env PIVOT_VALKEY]
-      --valkey-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.6.0")
-      --vault-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_VAULT_OPERATOR_VERSION] (default "v1.24.1")
+      --valkey-operator-version string    release tag to install; it must be one pivot pins a chart for [env PIVOT_VALKEY_OPERATOR_VERSION] (default "v0.7.1")
+      --vault-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_VAULT_OPERATOR_VERSION] (default "v1.25.0")
       --workload-allow-from string        with --crucible, the IPs or CIDRs, separated by commas, that may connect to --workload-git-host; any if not set [env PIVOT_WORKLOAD_ALLOW_FROM]
       --workload-git-host string          with --crucible, the DNS name workload clusters pull their git repos from; it can't be --remote [env PIVOT_WORKLOAD_GIT_HOST] (default "workloads.local.net")
 
@@ -104,7 +104,7 @@ The forge's database runs on [CloudNativePG](https://cloudnative-pg.io/): pivot 
 
 ### Forgejo or Gitea
 
-pivot runs [Forgejo](https://forgejo.org) by default, pinned to `codeberg.org/forgejo/forgejo:17.0.4`, the release the pinned forge-operator is tested with. `--forge gitea` runs Gitea instead, as pivot did before: the `Forge` has no `spec.image`, so it runs the Gitea release forge-operator ships with (28.5.0 for v0.10.5), and upgrading forge-operator upgrades Gitea.
+pivot runs [Forgejo](https://forgejo.org) by default, pinned to `codeberg.org/forgejo/forgejo:17.0.5`, the release the pinned forge-operator is tested with. `--forge gitea` runs Gitea instead, as pivot did before: the `Forge` has no `spec.image`, so it runs the Gitea release forge-operator ships with (28.5.0 for v0.11.1), and upgrading forge-operator upgrades Gitea.
 
 The choice is made once, by `pivot run`. forge-operator can't switch a running forge from one to the other, since their databases have diverged, and `pivot upgrade` never changes it, so a cluster bootstrapped with Gitea stays on Gitea. `pivot upgrade` moves a Forgejo `Forge` on the official image to the release a newer pivot pins; see [Upgrading Forgejo](docs/upgrading.md#upgrading-forgejo). To move it yourself, change `spec.image` on the `Forge` in `forgejo/forgejo.yaml` through a pull request; forge-operator refuses a downgrade or an upgrade path Forgejo doesn't support.
 
@@ -272,15 +272,15 @@ Each pivot release installs fixed, tested versions of its components:
 
 | Component | Default version | Flag |
 |---|---|---|
-| [Argo CD](https://github.com/argoproj/argo-cd) | `v3.6.4` | `--argocd-version` |
-| [cert-manager](https://github.com/cert-manager/cert-manager) | `v1.21.3` | `--cert-manager-version` |
-| [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.6.0` | `--valkey-operator-version` |
+| [Argo CD](https://github.com/argoproj/argo-cd) | `v3.6.7` | `--argocd-version` |
+| [cert-manager](https://github.com/cert-manager/cert-manager) | `v1.22.0` | `--cert-manager-version` |
+| [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.7.1` | `--valkey-operator-version` |
 | [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.31.0` | `--cnpg-version` |
-| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.10.5` | `--forge-operator-version` |
+| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.11.1` | `--forge-operator-version` |
 | [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.3.0` | `--crucible-version` |
 | [argocd-agent](https://github.com/argoproj-labs/argocd-agent)'s principal, with `--crucible` | `v0.11.1` | none: it has to be the version crucible installs on workload clusters |
 | [external-dns](https://github.com/kubernetes-sigs/external-dns), with `--external-dns` | `v0.24.0` | `--external-dns-version` |
-| bank-vaults' [vault-operator](https://github.com/bank-vaults/vault-operator), running [OpenBao](https://github.com/openbao/openbao) `2.7.4`, with `--secrets openbao` | `v1.24.1` | `--vault-operator-version` |
+| bank-vaults' [vault-operator](https://github.com/bank-vaults/vault-operator), running [OpenBao](https://github.com/openbao/openbao) `2.7.4`, with `--secrets openbao` | `v1.25.0` | `--vault-operator-version` |
 | [External Secrets Operator](https://github.com/external-secrets/external-secrets), with `--secrets openbao` | `v3.0.0` | `--external-secrets-version` |
 | [OPA Gatekeeper](https://github.com/open-policy-agent/gatekeeper), with `--gatekeeper` | `v3.24.0` | `--gatekeeper-version` |
 | [Argo CD Image Updater](https://github.com/argoproj-labs/argocd-image-updater), with `--image-updater` | `v1.5.1` | none: pivot's values run its image in an init container too |

@@ -160,7 +160,7 @@ var DefaultPins = map[string]Pin{
 	// image.tag in values/argocd-agent-principal.yaml, with crucible.
 	ArgoCDAgent: {
 		Version:    "0.3.9",
-		AppVersion: "v0.10.1",
+		AppVersion: "v0.10.0",
 		Release:    "v0.11.1",
 		Digest:     "sha256:1dbd93a8de90f336a5862efc49d7841165d5b1a45e41309877cd66b041bb8c2e",
 	},

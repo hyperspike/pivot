@@ -138,7 +138,7 @@ func TestUpgradeDryRun(t *testing.T) {
 	}
 	for _, want := range []string{
 		"cert-manager: up to date",
-		"argo-cd: v3.5.0 → v3.6.4 (chart 2.0.0); " +
+		"argo-cd: v3.5.0 → v3.6.7 (chart 2.0.0); " +
 			"the pivot AppProject now allows PriorityClass.scheduling.k8s.io, argocd-extra",
 		"Dry run: nothing pushed or committed.",
 		// The repo's values differ from pivot's.
@@ -202,7 +202,7 @@ func TestUpgradeRefusesDowngradeAndDirtyRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "argo-cd: the repo has v9.0.0, newer than this pivot's v3.6.4; not downgraded") {
+	if !strings.Contains(out.String(), "argo-cd: the repo has v9.0.0, newer than this pivot's v3.6.7; not downgraded") {
 		t.Errorf("downgrade:\n%s", out.String())
 	}
 }
@@ -219,7 +219,7 @@ func TestUpgradeSameRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	same, _ := git.SetReadmeVersion(readme, componentRepos[chart.ArgoCD], "v3.6.4")
+	same, _ := git.SetReadmeVersion(readme, componentRepos[chart.ArgoCD], "v3.6.7")
 	if err := repo.Commit("Argo CD's chart, pushed by hand", map[string][]byte{"README.md": same}); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestUpgradeSameRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "argo-cd: the repo has v3.6.4, as this pivot does, but another chart") ||
+	if !strings.Contains(out.String(), "argo-cd: the repo has v3.6.7, as this pivot does, but another chart") ||
 		!strings.Contains(out.String(), "Nothing to upgrade.") {
 		t.Errorf("same release, unnamed:\n%s", out.String())
 	}
@@ -238,7 +238,7 @@ func TestUpgradeSameRelease(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "argo-cd: v3.6.4 → v3.6.4 (chart 2.0.0)") {
+	if !strings.Contains(out.String(), "argo-cd: v3.6.7 → v3.6.7 (chart 2.0.0)") {
 		t.Errorf("same release, named:\n%s", out.String())
 	}
 }
@@ -269,7 +269,7 @@ func TestUpgradeNoReadmeRelease(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "argo-cd: sha256:") || !strings.Contains(out.String(), "→ v3.6.4 (chart 2.0.0)") {
+	if !strings.Contains(out.String(), "argo-cd: sha256:") || !strings.Contains(out.String(), "→ v3.6.7 (chart 2.0.0)") {
 		t.Errorf("no README release, named:\n%s", out.String())
 	}
 }
@@ -652,7 +652,7 @@ func TestRecordPivot(t *testing.T) {
 	const next = "v0.9.0"
 	readme := func(pivot string) []byte {
 		return []byte("# Pivot GitOps\n\nBootstrapped by pivot with:\n\n" +
-			git.Versions{ArgoCD: "v3.6.4", Pivot: pivot}.Markdown())
+			git.Versions{ArgoCD: "v3.6.7", Pivot: pivot}.Markdown())
 	}
 	for _, c := range []struct {
 		version, listed string
