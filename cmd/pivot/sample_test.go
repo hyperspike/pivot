@@ -27,7 +27,7 @@ kind: Forge
 metadata:
   name: forgejo
 spec:
-  image: codeberg.org/forgejo/forgejo:17.0.4
+  image: codeberg.org/forgejo/forgejo:17.0.5
   ingress:
     host: git.local.net
 ---

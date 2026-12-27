@@ -68,15 +68,15 @@ func PivotRelease(version string) bool {
 // tested with. Bump them together, in their own commit, along with their
 // charts in chart.DefaultPins.
 var DefaultVersions = Versions{
-	ArgoCD:           "v3.6.4",
-	CertManager:      "v1.21.3",
-	ValkeyOperator:   "v0.6.0",
+	ArgoCD:           "v3.6.7",
+	CertManager:      "v1.22.0",
+	ValkeyOperator:   "v0.7.1",
 	CNPG:             "v1.31.0",
-	ForgeOperator:    "v0.10.5",
+	ForgeOperator:    "v0.11.1",
 	Crucible:         "v0.3.0",
 	ArgoCDAgent:      "v0.11.1",
 	ExternalDNS:      "v0.24.0",
-	VaultOperator:    "v1.24.1",
+	VaultOperator:    "v1.25.0",
 	ExternalSecrets:  "v3.0.0",
 	Gatekeeper:       "v3.24.0",
 	ImageUpdater:     "v1.5.1",

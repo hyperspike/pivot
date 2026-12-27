@@ -125,13 +125,13 @@ func TestUpgradeForgejoDryRun(t *testing.T) {
 		want                string
 	}{
 		{name: "v0.6.0, older", layout: layoutV060, image: oldForgejo,
-			want: "forgejo: 11.0.1 → 17.0.4 (spec.image of the Forge in gitea/gitea.yaml)"},
+			want: "forgejo: 11.0.1 → 17.0.5 (spec.image of the Forge in gitea/gitea.yaml)"},
 		{name: "forgejo, older rootless", layout: forgejoComponent, image: oldForgejo + "-rootless",
-			want: "forgejo: 11.0.1-rootless → 17.0.4-rootless (spec.image of the Forge in forgejo/forgejo.yaml)"},
+			want: "forgejo: 11.0.1-rootless → 17.0.5-rootless (spec.image of the Forge in forgejo/forgejo.yaml)"},
 		{name: "v0.6.0, as it pinned", layout: layoutV060, image: kubernetes.ForgejoImage,
 			want: "forgejo: up to date, " + kubernetes.ForgejoImage},
 		{name: "forgejo, newer", layout: forgejoComponent, image: "codeberg.org/forgejo/forgejo:18.0.0",
-			want: "forgejo: codeberg.org/forgejo/forgejo:18.0.0 is newer than this pivot's 17.0.4; not downgraded"},
+			want: "forgejo: codeberg.org/forgejo/forgejo:18.0.0 is newer than this pivot's 17.0.5; not downgraded"},
 		{name: "gitea", layout: kubernetes.GITEA, want: "forgejo: the Forge has no spec.image, so it runs Gitea"},
 		{name: "v0.6.0 with Gitea", layout: layoutV060, want: "forgejo: the Forge has no spec.image, so it runs Gitea"},
 		{name: "mirror", layout: forgejoComponent, image: "registry.example.com/forgejo/forgejo:11.0.1",
@@ -161,7 +161,7 @@ func TestUpgradeForgejoDryRun(t *testing.T) {
 func TestUpgradeForgejoNamed(t *testing.T) {
 	dir, _ := forgeRepo(t, layoutV060, oldForgejo, false)
 	out := upgradeOut(t, dir, true, forgejoComponent)
-	if !strings.Contains(out, "forgejo: 11.0.1 → 17.0.4") || strings.Contains(out, "argo-cd") {
+	if !strings.Contains(out, "forgejo: 11.0.1 → 17.0.5") || strings.Contains(out, "argo-cd") {
 		t.Errorf("forgejo alone:\n%s", out)
 	}
 	out = upgradeOut(t, dir, true, chart.CertManager)
@@ -207,7 +207,7 @@ func TestUpgradeForgejoCommits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.HasPrefix(c.Message, "Upgrade Forgejo to 17.0.4-rootless\n") || !strings.Contains(c.Message, file) {
+			if !strings.HasPrefix(c.Message, "Upgrade Forgejo to 17.0.5-rootless\n") || !strings.Contains(c.Message, file) {
 				t.Errorf("commit message:\n%s", c.Message)
 			}
 			f, err := c.File(file)
