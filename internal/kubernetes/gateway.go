@@ -154,8 +154,14 @@ func (k *K8s) gatewayObject(h GatewayHosts) *unstructured.Unstructured {
 			"allowedRoutes": allowed,
 		}
 	}
+	// forge-operator issues the Forge's listener certificate as
+	// <forge>-gateway-tls, and the Hagane's as its public <forge>-tls.
+	forgeTLS := k.forge + "-gateway-tls"
+	if k.hagane {
+		forgeTLS = k.forge + "-tls"
+	}
 	listeners := []interface{}{
-		https(listenerForge, h.Forge, k.forge+"-gateway-tls", "", same),
+		https(listenerForge, h.Forge, forgeTLS, "", same),
 		https(listenerArgoCD, h.ArgoCD, argoIngressTLS, ARGOCD, from(ARGOCD)),
 	}
 	// Where cert-manager's HTTP-01 challenges are: beside each certificate.

@@ -1,0 +1,180 @@
+package kubernetes
+
+import (
+	"strings"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+func haganeK8s(t *testing.T) *K8s {
+	t.Helper()
+	k := dryK8s(t)
+	if err := k.UseForge(Hagane.Name()); err != nil {
+		t.Fatal(err)
+	}
+	k.UseHagane()
+	if err := k.UseRemote(testHaganeHost); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// haganeObj finds the object of kind and name in objs.
+func haganeObj(t *testing.T, objs []*unstructured.Unstructured, kind, name string) *unstructured.Unstructured {
+	t.Helper()
+	for _, o := range objs {
+		if o.GetKind() == kind && o.GetName() == name {
+			return o
+		}
+	}
+	t.Fatalf("no %s %s", kind, name)
+	return nil
+}
+
+func TestCreateHagane(t *testing.T) {
+	k := haganeK8s(t)
+	if err := k.CreateHagane(testAdmin, testHaganeHost, []byte("CA")); err != nil {
+		t.Fatal(err)
+	}
+	objs := k.list[GITEA]
+	h := haganeObj(t, objs, KindHagane, "hagane")
+	if h.GetLabels()[ForgeLabel] != forgeLabelValue {
+		t.Errorf("labels = %v", h.GetLabels())
+	}
+	for path, want := range map[string]string{
+		"version":                    HaganeVersion,
+		"gitdb.version":              GitdbVersion,
+		"signing.format":             "openpgp",
+		"ingress.host":               testHaganeHost,
+		"ingress.certificate.issuer": CAName,
+		"trustCA.name":               haganeTrustCA,
+	} {
+		if got, _, _ := unstructured.NestedString(h.Object, append([]string{SPEC}, strings.Split(path, ".")...)...); got != want {
+			t.Errorf("spec.%s = %q, want %q", path, got, want)
+		}
+	}
+	// The charts need a registry, which only the Cell topology has.
+	if _, ok, _ := unstructured.NestedMap(h.Object, SPEC, "registry"); !ok {
+		t.Error("no spec.registry")
+	}
+	ca := haganeObj(t, objs, kindSecret, haganeTrustCA)
+	if got, _, _ := unstructured.NestedString(ca.Object, "stringData", "ca.crt"); got != "CA" {
+		t.Errorf("pivot-ca's ca.crt = %q", got)
+	}
+
+	// pivot is a bot with a token, not a password; there's no password
+	// Secret, and nothing is anyone's admin.
+	bot := haganeObj(t, objs, kindUser, testAdmin)
+	if b, _, _ := unstructured.NestedBool(bot.Object, SPEC, "bot"); !b {
+		t.Error("pivot isn't a bot")
+	}
+	if _, ok, _ := unstructured.NestedMap(bot.Object, SPEC, "password"); ok {
+		t.Error("pivot has a password")
+	}
+	if got, _, _ := unstructured.NestedString(bot.Object, SPEC, instanceKey, KIND); got != KindHagane {
+		t.Errorf("pivot's instance kind = %q", got)
+	}
+	for _, o := range objs {
+		if o.GetKind() == kindSecret && strings.HasSuffix(o.GetName(), "-password") {
+			t.Errorf("password Secret %s", o.GetName())
+		}
+		if o.GetKind() == "OAuthApp" {
+			t.Errorf("OAuthApp %s on a Hagane", o.GetName())
+		}
+	}
+
+	// Argo CD's bot is in argocd, committed apart, with its tokens as
+	// credential templates.
+	reader := haganeObj(t, k.list[haganeArgo], kindUser, ArgoReader)
+	if reader.GetNamespace() != ARGOCD {
+		t.Errorf("argocd bot in %s", reader.GetNamespace())
+	}
+	if got, _, _ := unstructured.NestedString(reader.Object, SPEC, instanceKey, NAMESPACE); got != k.Namespace() {
+		t.Errorf("argocd bot's instance namespace = %q", got)
+	}
+	tokens, _, _ := unstructured.NestedSlice(reader.Object, SPEC, "tokens")
+	urls := map[string]string{}
+	for _, tok := range tokens {
+		m := tok.(map[string]interface{})
+		tmpl := m["secretTemplate"].(map[string]interface{})
+		if tmpl[LABELS].(map[string]interface{})["argocd.argoproj.io/secret-type"] != "repo-creds" {
+			t.Errorf("token %s isn't a repo-creds template", m[NAME])
+		}
+		data := tmpl["data"].(map[string]interface{})
+		if data["password"] != "{{ .Token }}" {
+			t.Errorf("token %s's password = %v", m[NAME], data["password"])
+		}
+		urls[data[TYPE].(string)] = data["url"].(string)
+	}
+	// The templates must cover the URLs Argo CD pulls from.
+	if !strings.HasPrefix(k.RepoURL(), urls["git"]) {
+		t.Errorf("git creds %q don't cover %s", urls["git"], k.RepoURL())
+	}
+	if !strings.HasPrefix(k.ChartURL("argo-cd"), urls["oci"]) {
+		t.Errorf("oci creds %q don't cover %s", urls["oci"], k.ChartURL("argo-cd"))
+	}
+
+	// The committed infra Repo protects main with no bypass; the live one
+	// lets pivot bypass it while it bootstraps.
+	committed := haganeObj(t, objs, "Repo", "infra")
+	bps, _, _ := unstructured.NestedSlice(committed.Object, SPEC, "branchProtections")
+	if len(bps) != 1 || bps[0].(map[string]interface{})["bypassAllowlistUsers"] != nil {
+		t.Errorf("committed branchProtections = %v", bps)
+	}
+	live := k.haganeInfraRepo([]string{testAdmin})
+	bps, _, _ = unstructured.NestedSlice(live.Object, SPEC, "branchProtections")
+	if got := bps[0].(map[string]interface{})["bypassAllowlistUsers"]; len(got.([]interface{})) != 1 {
+		t.Errorf("live bypass = %v", got)
+	}
+	haganeObj(t, objs, "Repo", HaganeChartsRepo)
+
+	if err := k.CreateHagane(ArgoReader, testHaganeHost, nil); err == nil {
+		t.Error("CreateHagane as argocd succeeded")
+	}
+}
+
+func TestHaganeChartURL(t *testing.T) {
+	k := haganeK8s(t)
+	if got, want := k.ChartURL("argo-cd"), "oci://git.local.net/infra/charts/argo-cd"; got != want {
+		t.Errorf("ChartURL = %q, want %q", got, want)
+	}
+}
+
+func TestCreateHaganeGateway(t *testing.T) {
+	k := gatewayK8s(t)
+	if err := k.UseForge(Hagane.Name()); err != nil {
+		t.Fatal(err)
+	}
+	k.UseHagane()
+	if err := k.CreateHagane(testAdmin, giteaHost, nil); err != nil {
+		t.Fatal(err)
+	}
+	h := haganeObj(t, k.list[GITEA], KindHagane, "hagane")
+	if _, ok, _ := unstructured.NestedMap(h.Object, SPEC, "ingress"); ok {
+		t.Error("spec.ingress with a Gateway")
+	}
+	if got, _, _ := unstructured.NestedString(h.Object, SPEC, "gateway", "host"); got != giteaHost {
+		t.Errorf("spec.gateway.host = %q", got)
+	}
+}
+
+func TestArgoValuesNoSSOOnHagane(t *testing.T) {
+	v, err := ArgoSettings{ArgoHost: testArgoHost, Forge: Hagane, GiteaHost: testHaganeHost}.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configs, _ := v["configs"].(map[string]interface{})
+	if _, ok := configs["cm"]; ok {
+		t.Error("oidc.config on a Hagane")
+	}
+	if _, ok := configs["rbac"]; ok {
+		t.Error("SSO RBAC on a Hagane")
+	}
+	if !Forgejo.SSO() || !Gitea.SSO() || Hagane.SSO() {
+		t.Error("SSO()")
+	}
+}
+
+// testHaganeHost is the Hagane's public host in these tests.
+const testHaganeHost = "git.local.net"

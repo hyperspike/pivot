@@ -14,8 +14,9 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// Forge is which forge pivot runs: Forgejo or Gitea. forge-operator runs
-// either from the same Forge kind, and tells them apart by spec.image.
+// Forge is which forge pivot runs: Forgejo, Gitea or Hagane. forge-operator
+// runs Forgejo and Gitea from the same Forge kind, and tells them apart by
+// spec.image; Hagane has a kind of its own (see docs/design/hagane.md).
 type Forge string
 
 const (
@@ -23,6 +24,8 @@ const (
 	Forgejo Forge = "forgejo"
 	// Gitea is the forge pivot ran before Forgejo was its default.
 	Gitea Forge = "gitea"
+	// Hagane is Hyperspike's forge, on gitdb.
+	Hagane Forge = "hagane"
 
 	// ForgejoImage is the Forgejo release the pinned forge-operator is
 	// tested with. Unlike Gitea, forge-operator doesn't run Forgejo without
@@ -30,8 +33,16 @@ const (
 	ForgejoImage = "codeberg.org/forgejo/forgejo:17.0.5"
 )
 
+// HaganeVersion is the Hagane release pivot runs, and GitdbVersion the
+// gitdb release it runs on: Hagane 0.1.0 pins gitdb's main at a commit
+// gitdb v0.2.3 is the first release of.
+const (
+	HaganeVersion = "0.1.0"
+	GitdbVersion  = "0.2.3"
+)
+
 // Forges are the forges pivot can run, its default first.
-var Forges = []Forge{Forgejo, Gitea}
+var Forges = []Forge{Forgejo, Gitea, Hagane}
 
 // ParseForge returns the forge s names.
 func ParseForge(s string) (Forge, error) {
@@ -40,17 +51,40 @@ func ParseForge(s string) (Forge, error) {
 			return f, nil
 		}
 	}
-	return "", fmt.Errorf("unknown forge %q: use %s or %s", s, Forgejo, Gitea)
+	return "", fmt.Errorf("unknown forge %q: use %s, %s or %s", s, Forgejo, Gitea, Hagane)
 }
 
 // Title is the forge's name as people read it, such as on Argo CD's
 // sign-in button.
 func (f Forge) Title() string {
-	if f == Gitea {
+	switch f {
+	case Gitea:
 		return "Gitea"
+	case Hagane:
+		return "Hagane"
 	}
 	return "Forgejo"
 }
+
+// SSO is whether Argo CD signs people in through f. Hagane has no OAuth2
+// provider yet, so in Hagane mode only Argo CD's local admin signs in.
+func (f Forge) SSO() bool {
+	return f != Hagane
+}
+
+// Kind is forge-operator's kind for f: Forge, or Hagane.
+func (f Forge) Kind() string {
+	if f == Hagane {
+		return KindHagane
+	}
+	return KindForge
+}
+
+// forge-operator's kinds for a forge.
+const (
+	KindForge  = "Forge"
+	KindHagane = "Hagane"
+)
 
 // image is the Forge's spec.image: Forgejo's pinned release, or none for
 // Gitea, which runs the release forge-operator ships with, as it always has.

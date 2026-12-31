@@ -58,6 +58,10 @@ func findRepoForge(repo *git.Spool) (repoForge, error) {
 			"remove the one that isn't", strings.Join(files, " and "))
 	}
 	rf := found[0]
+	if rf.file == kubernetes.ForgeFile(kubernetes.Hagane.Name()) {
+		return repoForge{}, fmt.Errorf("the infra repo's forge is a Hagane (%s), which this command doesn't work "+
+			"with yet; see docs/design/hagane.md", rf.file)
+	}
 	objs, err := manifestObjects(rf.data)
 	if err != nil {
 		return repoForge{}, fmt.Errorf("%s: %w", rf.file, err)

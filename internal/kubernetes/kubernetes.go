@@ -126,6 +126,8 @@ type K8s struct {
 	log    *zap.SugaredLogger
 	// namespace holds Gitea, its users' secrets and its custom resources.
 	namespace string
+	// hagane is whether the forge is a Hagane; see UseHagane.
+	hagane bool
 	// forge is the name of the Forge; see ForgeName.
 	forge string
 	// remote is the forge's public host, --remote; see UseRemote.
@@ -543,6 +545,11 @@ type ChartApp struct {
 
 // ChartURL is the in-cluster URL Argo CD pulls chart from.
 func (k *K8s) ChartURL(chart string) string {
+	if k.hagane {
+		// The public host, as RepoURL: Hagane's in-cluster Service is
+		// plain HTTP, and its registry is per repo.
+		return "oci://" + k.remote + "/" + ChartsOwner + "/" + HaganeChartsRepo + "/" + chart
+	}
 	return "oci://" + k.ForgeHost() + "/" + ChartsOwner + "/" + chart
 }
 
@@ -662,9 +669,15 @@ func (k *K8s) CreateArgoInit(readerPassword string, signingKeyIDs []string, char
 	if err != nil {
 		return err
 	}
-	secrets := []*unstructured.Unstructured{k.repoSecret(infraRepoSecret, "git", k.RepoURL(), readerPassword)}
-	for _, c := range charts {
-		secrets = append(secrets, k.repoSecret("chart-"+c.Chart, "oci", k.ChartURL(c.Chart), readerPassword))
+	var secrets []*unstructured.Unstructured
+	// On a Hagane, forge-operator writes the argocd bot's tokens as Argo
+	// CD's credential templates (CreateHagane), and rewrites them as it
+	// rotates them.
+	if !k.hagane {
+		secrets = append(secrets, k.repoSecret(infraRepoSecret, "git", k.RepoURL(), readerPassword))
+		for _, c := range charts {
+			secrets = append(secrets, k.repoSecret("chart-"+c.Chart, "oci", k.ChartURL(c.Chart), readerPassword))
+		}
 	}
 	for _, s := range secrets {
 		if err := k.create(secretsGVR, s); err != nil {

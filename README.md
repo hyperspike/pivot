@@ -110,6 +110,17 @@ The choice is made once, by `pivot run`. forge-operator can't switch a running f
 
 The `Forge` is named after the forge: `forgejo`, or `gitea` with `--forge gitea`. So are its directory in the infra repo, `forgejo/` or `gitea/`, its Argo CD Application, its pod, `forgejo-0` or `gitea-0`, and its in-cluster host, `forgejo.<namespace>.svc` or `gitea.<namespace>.svc`. pivot v0.6.0 and earlier named the `Forge` `gitea` whichever forge ran, and those clusters keep that name: pivot never renames it. `pivot check`, `proxy`, `upgrade`, `uninstall` and `workload` find the `Forge` either way. On the cluster, it's the one with the `pivot.hyperspike.io/forge` label pivot sets, or else the one named `gitea`, or else the only `Forge` in the namespace. In the infra repo, it's in whichever of `forgejo/forgejo.yaml` and `gitea/gitea.yaml` is there. These docs use the names a Forgejo bootstrap has. With Forgejo, Argo CD's sign-in button says Forgejo, and the first time each person signs in, Forgejo asks them to authorize Argo CD: Forgejo has no setting to skip that, which forge-operator's `skipSecondaryAuthorization` sets on Gitea.
 
+### Hagane (preview)
+
+`pivot run --forge hagane` runs [Hagane](https://github.com/hyperspike/hagane) 0.1.0 on gitdb 0.2.3, as forge-operator's `Hagane` kind, named `hagane`, in `hagane/hagane.yaml`. It needs forge-operator v0.12.0 or later. It differs from Forgejo in four ways:
+
+- **There's no password admin.** pivot works as the bot User `--user`, with a token. At the end of the run it invites `--hagane-owner` (default `admin`) to own the Hagane, and prints the one-time enrolment link. The owner signs in with a passkey.
+- **Argo CD has no SSO yet.** Hagane isn't an OAuth2 provider, so only Argo CD's local `admin` signs in.
+- **Argo CD's credentials are templates.** forge-operator writes them from the `argocd` bot's tokens, in `argocd/hagane-bot.yaml`, and rewrites them each time it rotates the tokens, every 20 days.
+- **The charts are in the repo `infra/charts`,** at `oci://<--remote>/infra/charts/<chart>`, since Hagane's registry is per repo.
+
+`--renovate`, `--image-updater`, `--actions` and `--crucible` aren't supported with Hagane yet. Neither are `pivot commit`, `upgrade`, `sample`, `workload` and `app` on a Hagane. See [docs/design/hagane.md](docs/design/hagane.md).
+
 ### Profiles
 
 `--profile` sizes what `pivot run` installs for the cluster it's on:

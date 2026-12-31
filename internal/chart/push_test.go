@@ -123,6 +123,27 @@ func TestPushReadsBack(t *testing.T) {
 	}
 }
 
+func TestRewriteRealmHagane(t *testing.T) {
+	// Hagane's realm keeps its path, and the port-forward is plain HTTP.
+	got, err := rewriteRealm(`Bearer realm="https://git.example.com/api/registry/token",service="hagane-registry"`,
+		"http", "localhost:8080")
+	want := `Bearer realm="http://localhost:8080/api/registry/token",service="hagane-registry"`
+	if err != nil || got != want {
+		t.Errorf("got %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestRepositoryOwnerPath(t *testing.T) {
+	if _, err := (Forge{Host: "localhost:8080", Owner: "infra/charts", PlainHTTP: true}).Repository("argo-cd"); err != nil {
+		t.Errorf("infra/charts: %v", err)
+	}
+	for _, owner := range []string{"infra/", "/charts", "infra//charts", "Infra/charts"} {
+		if _, err := (Forge{Host: "localhost:8080", Owner: owner}).Repository("argo-cd"); err == nil {
+			t.Errorf("%q: no error", owner)
+		}
+	}
+}
+
 func TestRewriteRealm(t *testing.T) {
 	for _, tc := range []struct{ in, want, wantErr string }{
 		{`Bearer realm="https://git.example.com/v2/token",service="container_registry",scope="*"`,
@@ -135,7 +156,7 @@ func TestRewriteRealm(t *testing.T) {
 		{`Bearer service="x"`, `Bearer service="x"`, ""},
 		{`Bearer realm="/v2/token"`, "", "isn't a URL"},
 	} {
-		got, err := rewriteRealm(tc.in, "localhost:3000")
+		got, err := rewriteRealm(tc.in, "https", "localhost:3000")
 		if tc.wantErr != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("%s: got %v, want %q", tc.in, err, tc.wantErr)
