@@ -102,6 +102,10 @@ func TestCreateHagane(t *testing.T) {
 			t.Errorf("token %s isn't a repo-creds template", m[NAME])
 		}
 		data := tmpl["data"].(map[string]interface{})
+		// forge-operator refuses the keys it writes itself.
+		if _, ok := data["username"]; ok {
+			t.Errorf("token %s's template sets username", m[NAME])
+		}
 		if data["password"] != "{{ .Token }}" {
 			t.Errorf("token %s's password = %v", m[NAME], data["password"])
 		}

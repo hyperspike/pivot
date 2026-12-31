@@ -152,10 +152,10 @@ func (k *K8s) haganeBot(name, namespace, email string, tokens []interface{}) *un
 // Credential templates aren't scoped to a project, as pivot's repository
 // Secrets are: the AppProjects' sourceRepos decide what each may pull.
 func argoCredsToken(name, kind, prefix string, scopes []interface{}) map[string]interface{} {
+	// No username: forge-operator writes the bot's login under it itself.
 	data := map[string]interface{}{
 		TYPE:        kind,
 		urlKey:      prefix,
-		"username":  ArgoReader,
 		passwordKey: "{{ .Token }}",
 	}
 	return map[string]interface{}{
