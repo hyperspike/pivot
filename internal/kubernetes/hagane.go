@@ -153,7 +153,7 @@ func (k *K8s) haganeBot(name, namespace, email string, tokens []interface{}) *un
 // Secrets are: the AppProjects' sourceRepos decide what each may pull.
 func argoCredsToken(name, kind, prefix string, scopes []interface{}) map[string]interface{} {
 	// No username: forge-operator writes the bot's login under it itself.
-	data := map[string]interface{}{
+	data := map[string]interface{}{ // #nosec G101 -- a template placeholder, not a credential
 		TYPE:        kind,
 		urlKey:      prefix,
 		passwordKey: "{{ .Token }}",
@@ -163,7 +163,7 @@ func argoCredsToken(name, kind, prefix string, scopes []interface{}) map[string]
 		scopesKey:     scopes,
 		secretNameKey: "argocd-" + name + "-creds",
 		"secretTemplate": map[string]interface{}{
-			LABELS: map[string]interface{}{"argocd.argoproj.io/secret-type": "repo-creds"},
+			LABELS: map[string]interface{}{"argocd.argoproj.io/secret-type": "repo-creds"}, // #nosec G101 -- a Secret type label, not a credential
 			"data": data,
 		},
 	}
