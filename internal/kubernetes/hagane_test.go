@@ -163,20 +163,41 @@ func TestCreateHaganeGateway(t *testing.T) {
 	}
 }
 
-func TestArgoValuesNoSSOOnHagane(t *testing.T) {
+// Argo CD signs people in through Hagane as through Forgejo: the same
+// OAuthApps, on the Hagane, and Hagane as the OIDC issuer.
+func TestArgoSSOOnHagane(t *testing.T) {
+	k := haganeK8s(t)
+	if err := k.CreateArgoSSO(testArgoHost); err != nil {
+		t.Fatal(err)
+	}
+	if len(k.list[sso]) != 2 {
+		t.Fatalf("got %d OAuthApps, want 2", len(k.list[sso]))
+	}
+	for _, app := range k.list[sso] {
+		inst, _, _ := unstructured.NestedStringMap(app.Object, SPEC, instanceKey)
+		if inst[KIND] != KindHagane || inst[NAME] != k.ForgeName() || inst[NAMESPACE] != k.Namespace() {
+			t.Errorf("%s: instance = %v", app.GetName(), inst)
+		}
+		if skip, _, _ := unstructured.NestedBool(app.Object, SPEC, "skipSecondaryAuthorization"); !skip {
+			t.Errorf("%s isn't trusted, so Argo CD's users would be asked to consent", app.GetName())
+		}
+	}
+
 	v, err := ArgoSettings{ArgoHost: testArgoHost, Forge: Hagane, GiteaHost: testHaganeHost}.Values()
 	if err != nil {
 		t.Fatal(err)
 	}
 	configs, _ := v["configs"].(map[string]interface{})
-	if _, ok := configs["cm"]; ok {
-		t.Error("oidc.config on a Hagane")
+	cm, _ := configs["cm"].(map[string]interface{})
+	oidc, _ := cm["oidc.config"].(string)
+	for _, want := range []string{"name: Hagane", "issuer: https://" + testHaganeHost, "- groups"} {
+		if !strings.Contains(oidc, want) {
+			t.Errorf("oidc.config has no %q:\n%s", want, oidc)
+		}
 	}
-	if _, ok := configs["rbac"]; ok {
-		t.Error("SSO RBAC on a Hagane")
-	}
-	if !Forgejo.SSO() || !Gitea.SSO() || Hagane.SSO() {
-		t.Error("SSO()")
+	rbac, _ := configs["rbac"].(map[string]interface{})
+	if p, _ := rbac["policy.csv"].(string); !strings.Contains(p, "g, infra:admin, role:admin") {
+		t.Errorf("policy.csv = %q", p)
 	}
 }
 

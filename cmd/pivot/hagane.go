@@ -22,10 +22,10 @@ const haganeLocal = "localhost:" + kubernetes.HaganeHTTPPort
 // token.
 const haganeReadyTimeout = 20 * time.Minute
 
-// minHaganeOperator is the first forge-operator release with the Hagane
-// kind, and with what pivot needs of it: signing, webhook hosts, and token
-// Secret templates.
-const minHaganeOperator = "v0.12.0"
+// minHaganeOperator is the first forge-operator release with what pivot
+// needs of the Hagane kind: signing, webhook hosts, token Secret templates
+// (v0.12.0), and OAuthApps on a Hagane for Argo CD's SSO (v0.13.0).
+const minHaganeOperator = "v0.13.0"
 
 // haganeOperator is whether forge-operator version runs a Hagane as pivot
 // needs: minHaganeOperator or later. A version that isn't a release, such as
