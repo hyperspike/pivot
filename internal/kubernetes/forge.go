@@ -34,11 +34,11 @@ const (
 )
 
 // HaganeVersion is the Hagane release pivot runs, and GitdbVersion the
-// gitdb release it runs on: Hagane 0.1.0 pins gitdb's main at a commit
-// gitdb v0.2.3 is the first release of.
+// gitdb release it runs on. gitdb v0.2.4 is the first that keeps an OpenPGP
+// file key's fingerprint across restarts, which signing in a Cell needs.
 const (
-	HaganeVersion = "0.1.0"
-	GitdbVersion  = "0.2.3"
+	HaganeVersion = "0.1.1"
+	GitdbVersion  = "0.2.4"
 )
 
 // Forges are the forges pivot can run, its default first.
