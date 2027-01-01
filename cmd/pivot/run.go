@@ -94,6 +94,14 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err != nil {
 			log.Fatalw("check --expose", "error", err)
 		}
+		if forge == kubernetes.Hagane {
+			if err := checkHaganeRun(versionsFromFlags(), viper.GetBool("PIVOT_RENOVATE"),
+				viper.GetBool("PIVOT_ACTIONS"), viper.GetBool("PIVOT_CRUCIBLE"),
+				viper.GetString("PIVOT_USER"), viper.GetString("PIVOT_HAGANE_OWNER")); err != nil {
+				log.Fatalw("check --forge", "error", err)
+			}
+			k8s.UseHagane()
+		}
 		if expose == kubernetes.ExposeGateway {
 			class := viper.GetString("PIVOT_GATEWAY_CLASS")
 			if class == "" {
@@ -402,7 +410,12 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to install "+j.name, "error", err)
 			}
 		}
-		if err := k8s.CreateGitea(forge, user, pass, readerPass, remote, valkey); err != nil {
+		if forge == kubernetes.Hagane {
+			err = k8s.CreateHagane(user, remote, ca)
+		} else {
+			err = k8s.CreateGitea(forge, user, pass, readerPass, remote, valkey)
+		}
+		if err != nil {
 			log.Fatalw("failed to create "+forge.Title(), "error", err)
 		}
 		hosts := kubernetes.GatewayHosts{Forge: remote, ArgoCD: argoHost}
@@ -443,17 +456,28 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if err := r.GenerateKustomize(k8s.Namespace(), k8s.ForgeName()); err != nil {
 			log.Fatalw("failed to generate kustomize", "error", err)
 		}
-		if err := k8s.CreateArgoSSO(argoHost); err != nil {
-			log.Fatalw("failed to create argocd oauth apps", "error", err)
+		if forge == kubernetes.Hagane {
+			bot, err := k8s.HaganeArgoYAML()
+			if err != nil {
+				log.Fatalw("failed to marshal Argo CD's bot", "error", err)
+			}
+			if err := r.AddToKustomization("argocd", "hagane-bot.yaml", "resources", bot); err != nil {
+				log.Fatalw("failed to add Argo CD's bot", "error", err)
+			}
 		}
-		apps, err := k8s.ArgoSSOYAML()
-		if err != nil {
-			log.Fatalw("failed to marshal argocd oauth apps", "error", err)
-		}
-		// In argocd/, not the forge's directory: the kustomization's namespace would
-		// move them out of argocd, where Argo CD reads their Secrets.
-		if err := r.AddToKustomization("argocd", "oauthapps.yaml", "resources", apps); err != nil {
-			log.Fatalw("failed to add argocd oauth apps", "error", err)
+		if forge.SSO() {
+			if err := k8s.CreateArgoSSO(argoHost); err != nil {
+				log.Fatalw("failed to create argocd oauth apps", "error", err)
+			}
+			apps, err := k8s.ArgoSSOYAML()
+			if err != nil {
+				log.Fatalw("failed to marshal argocd oauth apps", "error", err)
+			}
+			// In argocd/, not the forge's directory: the kustomization's namespace would
+			// move them out of argocd, where Argo CD reads their Secrets.
+			if err := r.AddToKustomization("argocd", "oauthapps.yaml", "resources", apps); err != nil {
+				log.Fatalw("failed to add argocd oauth apps", "error", err)
+			}
 		}
 		// What needs Argo CD, while the forge comes up.
 		if err := jobs.argoCD.wait(); err != nil {
@@ -495,6 +519,9 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		}
 
 		repoURL := "https://localhost:3000/infra/infra.git"
+		if forge == kubernetes.Hagane {
+			repoURL = "http://" + haganeLocal + "/infra/infra.git"
+		}
 		if err := r.AddRemote("local", repoURL); err != nil {
 			log.Fatalw("failed to add remote", "error", err)
 		}
@@ -511,6 +538,29 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to trust pivot CA for "+remote+" in the infra repo", "error", err)
 			}
 		}
+		// pivot run works as user: with its password, or on a Hagane,
+		// which takes no passwords over Basic auth, with its bot token.
+		pushPass := pass
+		forgePod, forgePort := k8s.ForgePod(), ""
+		forgeURL := "https://localhost:3000"
+		if forge == kubernetes.Hagane && !dryRun {
+			forgeURL = "http://" + haganeLocal
+			forgePort = kubernetes.HaganeHTTPPort
+			err := watch.time("hagane ready", func() error {
+				_, err := k8s.WaitHaganeReady(haganeReadyTimeout)
+				return err
+			})
+			if err != nil {
+				forgeUp(err)
+				log.Fatalw("Hagane never became ready; check the Hagane in namespace "+k8s.Namespace(), "error", err)
+			}
+			if forgePod, err = k8s.HaganeServePod(); err != nil {
+				log.Fatalw("failed to find Hagane's pod", "error", err)
+			}
+			if pushPass, err = k8s.HaganeToken(user, haganeReadyTimeout); err != nil {
+				log.Fatalw("failed to read the pivot bot's token", "error", err)
+			}
+		}
 		if !dryRun {
 			go func() {
 				forwarder, err := proxy.NewForwarder(ctx, log, viper.GetString("PIVOT_CONTEXT"))
@@ -522,7 +572,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				if progress != nil {
 					forwarder.Out, forwarder.ErrOut = io.Discard, progress
 				}
-				if err := forwarder.ForwardPorts(k8s.ForgePod(), k8s.Namespace(), ""); err != nil {
+				if err := forwarder.ForwardPorts(forgePod, k8s.Namespace(), forgePort); err != nil {
 					log.Fatalw("failed to forward ports", "error", err)
 				}
 			}()
@@ -530,13 +580,19 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			if err != nil {
 				log.Fatalw("failed to load pivot CA", "error", err)
 			}
-			if err := waitHealthy(client, "https://localhost:3000/api/healthz"); err != nil {
+			// Hagane's readiness is its Ready condition, waited for
+			// above; through the forward, its API answering.
+			healthURL := forgeURL + "/api/healthz"
+			if forge == kubernetes.Hagane {
+				healthURL = forgeURL + "/api/v1/signing-key.gpg"
+			}
+			if err := waitHealthy(client, healthURL); err != nil {
 				forgeUp(err)
 				log.Fatalw(forge.Title()+" never became healthy; check the Forge in namespace "+k8s.Namespace(),
 					"error", err)
 			}
 			forgeUp(nil)
-			forgeKey, err := fetchSigningKey(client, "https://localhost:3000/api/v1/signing-key.gpg")
+			forgeKey, err := fetchSigningKey(client, forgeURL+"/api/v1/signing-key.gpg")
 			if err != nil {
 				log.Fatalw("failed to fetch "+forge.Title()+"'s commit signing key; check the Forge's SigningReady "+
 					"condition in namespace "+k8s.Namespace(), "error", err)
@@ -569,7 +625,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 					"only once the kubelet refreshes its keys", "error", err)
 			}
 			err = watch.time("push infra", func() error {
-				return pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) })
+				return pushWithRetry(log, func() error { return r.PushBasic("local", user, pushPass) })
 			})
 			if err != nil {
 				log.Fatalw("failed to push the infra repo to "+forge.Title(), "error", err)
@@ -582,6 +638,11 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				Client:   client,
 				Username: user,
 				Password: pass,
+			}
+			if forge == kubernetes.Hagane {
+				registry.Host, registry.PlainHTTP = haganeLocal, true
+				registry.Owner = kubernetes.ChartsOwner + "/" + kubernetes.HaganeChartsRepo
+				registry.Password = pushPass
 			}
 			// Argo CD installs every component from its chart in the
 			// forge, so it can't take over without them. The infra repo
@@ -642,7 +703,7 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 			// The init Application already exists, so if init/ doesn't
 			// reach Gitea, Argo CD can't sync it and never takes over.
 			err := watch.time("push handoff", func() error {
-				return pushWithRetry(log, func() error { return r.PushBasic("local", user, pass) })
+				return pushWithRetry(log, func() error { return r.PushBasic("local", user, pushPass) })
 			})
 			if err != nil {
 				unpushed, uerr := r.Unpushed("local")
@@ -661,9 +722,23 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 					"its merges until it does; run `pivot check`", "error", err)
 			}
 		}
+		// Last: the link is the one way in for a person, and works once.
+		var invite string
+		if forge == kubernetes.Hagane && !dryRun {
+			owner := viper.GetString("PIVOT_HAGANE_OWNER")
+			if invite, err = k8s.InviteHaganeOwner(owner); err != nil {
+				log.Errorw("failed to invite "+owner+" to own the Hagane; run `kubectl -n "+k8s.Namespace()+
+					" exec deploy/"+k8s.ForgeName()+" -c hagane -- /usr/local/bin/hagane local-account invite "+
+					"<enterprise> "+owner+" --owner`", "error", err)
+			}
+		}
 		watch.summary()
 		if progress != nil {
 			progress.stop()
+		}
+		if invite != "" {
+			// Not logged: until it's used, the link is a credential.
+			fmt.Println("\nEnrol as the Hagane's owner, with a passkey:\n" + invite)
 		}
 	},
 }
@@ -984,7 +1059,12 @@ func init() {
 		panic(err)
 	}
 	runCmd.Flags().String("forge", string(kubernetes.Forgejo),
-		"forge to run: forgejo, or gitea [env PIVOT_FORGE]")
+		"forge to run: forgejo, gitea, or hagane [env PIVOT_FORGE]")
+	runCmd.Flags().String(haganeOwnerFlag, "admin",
+		"with --forge hagane, the login of the person invited to own the Hagane [env PIVOT_HAGANE_OWNER]")
+	if err := viper.BindPFlag("PIVOT_HAGANE_OWNER", runCmd.Flags().Lookup(haganeOwnerFlag)); err != nil {
+		panic(err)
+	}
 	if err := viper.BindPFlag("PIVOT_FORGE", runCmd.Flags().Lookup("forge")); err != nil {
 		panic(err)
 	}

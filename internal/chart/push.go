@@ -136,13 +136,19 @@ func Push(ctx context.Context, target oras.Target, c *Chart) (ocispec.Descriptor
 	return desc, nil
 }
 
-// Forge is a Gitea or Forgejo package registry that pivot pushes charts to.
+// Forge is a forge's package registry that pivot pushes charts to: Gitea's
+// or Forgejo's, or Hagane's.
 type Forge struct {
 	// Host is where pivot reaches the forge, e.g. "localhost:3000" through
-	// a port-forward. It's always HTTPS.
+	// a port-forward. It's HTTPS unless PlainHTTP.
 	Host string
-	// Owner is the user or organization the charts are pushed to. Who may
-	// push or pull them is who may write or read its packages.
+	// PlainHTTP is for a forge pivot reaches over plain HTTP: Hagane's pod,
+	// whose Ingress terminates TLS.
+	PlainHTTP bool
+	// Owner is where the charts are pushed to: a user or organization on
+	// Gitea, whose packages' readers and writers may pull and push them,
+	// or an org's repo on Hagane, such as infra/charts, whose registry is
+	// per repo.
 	Owner string
 	// Client trusts the forge's certificate.
 	Client *http.Client
@@ -157,12 +163,21 @@ var imageNameRE = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*$`)
 // <Host>/<Owner>/<chart>, the same path Argo CD pulls it from at the
 // forge's in-cluster host.
 func (f Forge) Repository(chart string) (*remote.Repository, error) {
-	if !imageNameRE.MatchString(f.Owner) || !imageNameRE.MatchString(chart) {
+	valid := imageNameRE.MatchString(chart)
+	for _, part := range strings.Split(f.Owner, "/") {
+		valid = valid && imageNameRE.MatchString(part)
+	}
+	if !valid {
 		return nil, fmt.Errorf("chart %s: %q/%q isn't a repository name the forge accepts", chart, f.Owner, chart)
 	}
 	repo, err := remote.NewRepository(f.Host + "/" + f.Owner + "/" + chart)
 	if err != nil {
 		return nil, fmt.Errorf("chart %s: %w", chart, err)
+	}
+	repo.PlainHTTP = f.PlainHTTP
+	scheme := "https"
+	if f.PlainHTTP {
+		scheme = "http"
 	}
 	var base http.RoundTripper
 	if f.Client != nil {
@@ -179,7 +194,7 @@ func (f Forge) Repository(chart string) (*remote.Repository, error) {
 			// pivot run retries a failed push itself, and the two would
 			// multiply.
 			Timeout:   PushTimeout,
-			Transport: &realmTransport{base: base, host: host},
+			Transport: &realmTransport{base: base, scheme: scheme, host: host},
 		},
 		Cache: auth.NewCache(),
 		Credential: func(_ context.Context, h string) (auth.Credential, error) {
@@ -199,13 +214,13 @@ func (f Forge) Repository(chart string) (*remote.Repository, error) {
 const PushTimeout = 5 * time.Minute
 
 // realmTransport points the token realm in a registry's challenges at
-// host, where pivot reaches the registry. Gitea names its ROOT_URL as the
+// scheme://host, where pivot reaches the registry. Gitea names its ROOT_URL as the
 // realm, the forge's public address, which needn't resolve from where
 // pivot runs, and whose certificate the forge itself doesn't serve. It also
 // keeps the credentials, which go to the realm, from going anywhere else.
 type realmTransport struct {
-	base http.RoundTripper
-	host string
+	base         http.RoundTripper
+	scheme, host string
 }
 
 func (t *realmTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -219,7 +234,7 @@ func (t *realmTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	rewritten := make([]string, 0, len(challenges))
 	for _, c := range challenges {
-		r, err := rewriteRealm(c, t.host)
+		r, err := rewriteRealm(c, t.scheme, t.host)
 		if err != nil {
 			_ = res.Body.Close()
 			return nil, err
@@ -246,10 +261,11 @@ var realmRE = regexp.MustCompile(`(?i)\brealm="([^"]*)"`)
 var bearerRE = regexp.MustCompile(`(?i)^\s*bearer\b`)
 
 // rewriteRealm returns a Bearer challenge with its realm's scheme and host
-// replaced by https://host, and its path by the part from /v2/ on: the
+// replaced by scheme://host, and its path by the part from /v2/ on: the
 // forge serves the registry at its root, whatever path its ROOT_URL
-// names. Other challenges are returned as they are.
-func rewriteRealm(challenge, host string) (string, error) {
+// names. A realm with no /v2/ in it, such as Hagane's /api/registry/token,
+// keeps its path. Other challenges are returned as they are.
+func rewriteRealm(challenge, scheme, host string) (string, error) {
 	if !bearerRE.MatchString(challenge) {
 		return challenge, nil
 	}
@@ -262,7 +278,7 @@ func rewriteRealm(challenge, host string) (string, error) {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "", fmt.Errorf("%w: %q", ErrBadRealm, realm)
 	}
-	u.Scheme, u.Host = "https", host
+	u.Scheme, u.Host = scheme, host
 	// The last /v2/: ROOT_URL's own path may hold one too.
 	if i := strings.LastIndex(u.Path, "/v2/"); i > 0 {
 		u.Path, u.RawPath = u.Path[i:], ""

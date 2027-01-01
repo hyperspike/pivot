@@ -72,7 +72,7 @@ Flags:
       --external-dns-version string       release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_DNS_VERSION] (default "v0.24.0")
       --external-secrets-version string   release tag to install; it must be one pivot pins a chart for [env PIVOT_EXTERNAL_SECRETS_VERSION] (default "v3.0.0")
       --forge string                      forge to run: forgejo, or gitea [env PIVOT_FORGE] (default "forgejo")
-      --forge-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.11.1")
+      --forge-operator-version string     release tag to install; it must be one pivot pins a chart for [env PIVOT_FORGE_OPERATOR_VERSION] (default "v0.12.0")
       --image-updater[=true|false]        install Argo CD Image Updater, which commits new image tags from the forge's registry to main as a bot with its own signing key (see docs/image-updater.md) [env PIVOT_IMAGE_UPDATER]
       --gatekeeper[=true|false]           install OPA Gatekeeper, with baseline Pod policies that only warn [env PIVOT_GATEKEEPER]
       --gatekeeper-version string         release tag to install; it must be one pivot pins a chart for [env PIVOT_GATEKEEPER_VERSION] (default "v3.24.0")
@@ -104,11 +104,22 @@ The forge's database runs on [CloudNativePG](https://cloudnative-pg.io/): pivot 
 
 ### Forgejo or Gitea
 
-pivot runs [Forgejo](https://forgejo.org) by default, pinned to `codeberg.org/forgejo/forgejo:17.0.5`, the release the pinned forge-operator is tested with. `--forge gitea` runs Gitea instead, as pivot did before: the `Forge` has no `spec.image`, so it runs the Gitea release forge-operator ships with (28.5.0 for v0.11.1), and upgrading forge-operator upgrades Gitea.
+pivot runs [Forgejo](https://forgejo.org) by default, pinned to `codeberg.org/forgejo/forgejo:17.0.5`, the release the pinned forge-operator is tested with. `--forge gitea` runs Gitea instead, as pivot did before: the `Forge` has no `spec.image`, so it runs the Gitea release forge-operator ships with (28.5.0 for v0.12.0), and upgrading forge-operator upgrades Gitea.
 
 The choice is made once, by `pivot run`. forge-operator can't switch a running forge from one to the other, since their databases have diverged, and `pivot upgrade` never changes it, so a cluster bootstrapped with Gitea stays on Gitea. `pivot upgrade` moves a Forgejo `Forge` on the official image to the release a newer pivot pins; see [Upgrading Forgejo](docs/upgrading.md#upgrading-forgejo). To move it yourself, change `spec.image` on the `Forge` in `forgejo/forgejo.yaml` through a pull request; forge-operator refuses a downgrade or an upgrade path Forgejo doesn't support.
 
 The `Forge` is named after the forge: `forgejo`, or `gitea` with `--forge gitea`. So are its directory in the infra repo, `forgejo/` or `gitea/`, its Argo CD Application, its pod, `forgejo-0` or `gitea-0`, and its in-cluster host, `forgejo.<namespace>.svc` or `gitea.<namespace>.svc`. pivot v0.6.0 and earlier named the `Forge` `gitea` whichever forge ran, and those clusters keep that name: pivot never renames it. `pivot check`, `proxy`, `upgrade`, `uninstall` and `workload` find the `Forge` either way. On the cluster, it's the one with the `pivot.hyperspike.io/forge` label pivot sets, or else the one named `gitea`, or else the only `Forge` in the namespace. In the infra repo, it's in whichever of `forgejo/forgejo.yaml` and `gitea/gitea.yaml` is there. These docs use the names a Forgejo bootstrap has. With Forgejo, Argo CD's sign-in button says Forgejo, and the first time each person signs in, Forgejo asks them to authorize Argo CD: Forgejo has no setting to skip that, which forge-operator's `skipSecondaryAuthorization` sets on Gitea.
+
+### Hagane (preview)
+
+`pivot run --forge hagane` runs [Hagane](https://github.com/hyperspike/hagane) 0.1.1 on gitdb 0.2.4, as forge-operator's `Hagane` kind, named `hagane`, in `hagane/hagane.yaml`. It needs forge-operator v0.12.0 or later. It differs from Forgejo in four ways:
+
+- **There's no password admin.** pivot works as the bot User `--user`, with a token. At the end of the run it invites `--hagane-owner` (default `admin`) to own the Hagane, and prints the one-time enrolment link. The owner signs in with a passkey.
+- **Argo CD has no SSO yet.** Hagane isn't an OAuth2 provider, so only Argo CD's local `admin` signs in.
+- **Argo CD's credentials are templates.** forge-operator writes them from the `argocd` bot's tokens, in `argocd/hagane-bot.yaml`, and rewrites them each time it rotates the tokens, every 20 days.
+- **The charts are in the repo `infra/charts`,** at `oci://<--remote>/infra/charts/<chart>`, since Hagane's registry is per repo.
+
+`--renovate`, `--image-updater`, `--actions` and `--crucible` aren't supported with Hagane yet. Neither are `pivot commit`, `upgrade`, `sample`, `workload` and `app` on a Hagane. See [docs/design/hagane.md](docs/design/hagane.md).
 
 ### Profiles
 
@@ -276,7 +287,7 @@ Each pivot release installs fixed, tested versions of its components:
 | [cert-manager](https://github.com/cert-manager/cert-manager) | `v1.22.0` | `--cert-manager-version` |
 | [valkey-operator](https://github.com/hyperspike/valkey-operator) | `v0.7.1` | `--valkey-operator-version` |
 | [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg) | `v1.31.0` | `--cnpg-version` |
-| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.11.1` | `--forge-operator-version` |
+| [forge-operator](https://github.com/hyperspike/forge-operator) | `v0.12.0` | `--forge-operator-version` |
 | [crucible](https://github.com/hyperspike/crucible), with `--crucible` | `v0.3.0` | `--crucible-version` |
 | [argocd-agent](https://github.com/argoproj-labs/argocd-agent)'s principal, with `--crucible` | `v0.11.1` | none: it has to be the version crucible installs on workload clusters |
 | [external-dns](https://github.com/kubernetes-sigs/external-dns), with `--external-dns` | `v0.24.0` | `--external-dns-version` |

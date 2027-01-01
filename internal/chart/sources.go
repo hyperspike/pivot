@@ -147,9 +147,9 @@ var DefaultPins = map[string]Pin{
 		Digest:     "sha256:9de8b57b9c8e845212b146763e28a5b8670f5853c5c54d6cb091ca67b525ce2c",
 	},
 	ForgeOperator: {
-		Version:    "0.11.1",
-		AppVersion: "v0.11.1",
-		Digest:     "sha256:82e0b0a27ecfeb1be2849b4bc558bda1a41db90414a363719fd68b739906a340",
+		Version:    "0.12.0",
+		AppVersion: "v0.12.0",
+		Digest:     "sha256:dd53720cf1702c52c856cf1ca18bb569ed23c17501000e8858180daf89273edd",
 	},
 	Crucible: {
 		Version:    "0.3.0",

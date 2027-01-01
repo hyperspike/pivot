@@ -168,6 +168,12 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 				"g, " + infraOrg + ":" + ReadersTeam + ", role:readonly\n",
 		},
 	}
+	if !s.Forge.SSO() {
+		// No one signs in through the forge, so only the local admin
+		// does (docs/design/hagane.md).
+		delete(configs, "cm")
+		delete(configs, "rbac")
+	}
 	certs := map[string]interface{}{}
 	if len(s.CA) > 0 {
 		certs[s.InClusterHost] = string(joinPEM(s.CA, s.PublicRoots))

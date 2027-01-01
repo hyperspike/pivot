@@ -10,7 +10,7 @@ import (
 )
 
 func TestParseForge(t *testing.T) {
-	for in, want := range map[string]Forge{"forgejo": Forgejo, "gitea": Gitea} {
+	for in, want := range map[string]Forge{"forgejo": Forgejo, "gitea": Gitea, "hagane": Hagane} {
 		if got, err := ParseForge(in); err != nil || got != want {
 			t.Errorf("ParseForge(%q) = %q, %v; want %q", in, got, err, want)
 		}
@@ -55,7 +55,7 @@ func TestCreateGiteaImage(t *testing.T) {
 // orgs and OAuthApps, the workload Ingress, Argo CD's repo and chart URLs,
 // and the Application of its directory. A Gitea bootstrap looks as it did.
 func TestForgeNameReferences(t *testing.T) {
-	for _, forge := range Forges {
+	for _, forge := range []Forge{Forgejo, Gitea} {
 		name := forge.Name()
 		k := dryK8s(t)
 		if err := k.UseForge(name); err != nil {
