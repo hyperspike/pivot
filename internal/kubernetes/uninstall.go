@@ -79,7 +79,7 @@ func (k *K8s) components() []component {
 		{name: r[chart.ForgeOperator].Name,
 			apps:       []string{r[chart.ForgeOperator].Name, "gitea-operator"},
 			namespaces: []string{r[chart.ForgeOperator].Namespace, "gitea-operator"},
-			crdGroups:  []string{forgeGroup}},
+			crdGroups:  []string{forgeGroup, gitdbGroup}},
 		{name: r[chart.CloudNativePG].Name,
 			apps:       []string{r[chart.CloudNativePG].Name, "postgres-operator"},
 			namespaces: []string{r[chart.CloudNativePG].Namespace, "postgres-operator"},
@@ -128,6 +128,11 @@ const crucibleGroup = "crucible.hyperspike.io"
 // forgeGroup is the API group of forge-operator's and valkey-operator's
 // custom resources.
 const forgeGroup = "hyperspike.io"
+
+// gitdbGroup is the API group of gitdb's NodeSet, a Hagane's storage, whose
+// CRD forge-operator v0.12.0 and later installs when it starts, whatever
+// the forge.
+const gitdbGroup = "gitdb.hyperspike.io"
 
 // Kinds of forge-operator and valkey-operator that go after the rest of
 // theirs: a Forge is Gitea, and a Valkey is a cache the Forge uses.

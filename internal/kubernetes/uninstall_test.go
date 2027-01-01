@@ -38,6 +38,7 @@ var (
 	forgeRes     = res(forgeGroup, "v1", "forges", kindForge, true)
 	repoRes      = res(forgeGroup, "v1", "repoes", "Repo", true)
 	valkeyRes    = res(forgeGroup, "v1", "valkeys", kindValkey, true)
+	nodeSetRes   = res(gitdbGroup, "v1alpha1", "nodesets", "NodeSet", true)
 	clusterRes   = res("postgresql.cnpg.io", "v1", "clusters", "Cluster", true)
 	certRes      = res(certManagerGroup, "v1", "certificates", "Certificate", true)
 	issuerRes    = res(certManagerGroup, "v1", "clusterissuers", kindClusterIssuer, false)
@@ -120,6 +121,7 @@ func TestPlanUninstall(t *testing.T) {
 		crd(appSetRes, tracked("argocd")),
 		crd(forgeRes),
 		crd(repoRes),
+		crd(nodeSetRes),
 		crd(valkeyRes, tracked("valkey-operator")),
 		crd(clusterRes, tracked("cloudnative-pg")),
 		crd(certRes, byPivot, release("cert-manager")),
@@ -188,6 +190,7 @@ func TestPlanUninstall(t *testing.T) {
 			"CustomResourceDefinition.apiextensions.k8s.io clusterissuers.cert-manager.io, " +
 			"CustomResourceDefinition.apiextensions.k8s.io clusters.postgresql.cnpg.io, " +
 			"CustomResourceDefinition.apiextensions.k8s.io forges.hyperspike.io, " +
+			"CustomResourceDefinition.apiextensions.k8s.io nodesets.gitdb.hyperspike.io, " +
 			"CustomResourceDefinition.apiextensions.k8s.io repoes.hyperspike.io, " +
 			"CustomResourceDefinition.apiextensions.k8s.io valkeys.hyperspike.io",
 	}
