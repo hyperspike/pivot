@@ -65,6 +65,19 @@ func (p Profile) postgresInstances() int64 {
 	return 0
 }
 
+// haganeCellRouters is the gitdb routers a Hagane runs, or 0 to leave
+// them unset. ProfileCutdown leaves them, so forge-operator (v0.14.0 and
+// later) makes the install one pod: serve, gitdb's node, router and
+// reconciler, and distribution for the charts, beside its Postgres. The
+// other profiles ask for the cell's two, which makes the install a cell,
+// as before: one pod can't yet grow into one.
+func (p Profile) haganeCellRouters() int64 {
+	if p == ProfileStandard || p == ProfileHA {
+		return 2
+	}
+	return 0
+}
+
 // enabledKey turns a component of a chart on or off.
 const enabledKey = "enabled"
 
