@@ -18,7 +18,7 @@ Made 2026-12-31:
 | Need | Forgejo / Gitea | Hagane |
 |---|---|---|
 | The forge object | `Forge` `forgejo`, `forgejo/forgejo.yaml` | `Hagane` `hagane`, `hagane/hagane.yaml`: `version`, `gitdb{version, replicas: 1}`, `ingress` (the same `IngressSpec`), `registry: {}`, `signing{format: openpgp}`, and `valkey` per the profile |
-| Topology | One StatefulSet, pod `<name>-0` | Cell: charts need `spec.registry`, which the single-pod topology doesn't have. serve, the registry door and distribution run as Deployments, with gitdb under its own gitdb-operator |
+| Topology | One StatefulSet, pod `<name>-0` | With `--profile cutdown`, one pod, `<name>-0`: serve, gitdb's node, router and reconciler, and distribution for the charts (forge-operator v0.14.0 and later; before, a cell). With `standard` and `ha`, `gitdb.routers: 2` makes it a cell: serve, the registry door and distribution run as Deployments, with gitdb under its own gitdb-operator. One pod can't yet grow into a cell |
 | pivot's own account | User `pivot`, admin with a password | Bot User `pivot`. Its token `pivot-bootstrap` (`write:repository`, `write:package`) is read from its Secret |
 | The human admin | The same `pivot` User | An owner, invited by a Job; the link is printed |
 | Argo CD's reader | User `argocd` with a password | Bot User `argocd`, created in the `argocd` namespace, with a `read:repository` and `read:package` token |

@@ -129,6 +129,7 @@ The `Forge` is named after the forge: `forgejo`, or `gitea` with `--forge gitea`
 |---|---|---|---|
 | The forge's Postgres (`spec.postgres.instances`) | 1, no replica | forge-operator's default: a primary and a replica | as `standard` |
 | The forge's Valkey (`spec.valkey`) | with `--valkey` | with `--valkey` | always |
+| A Hagane (`--forge hagane`) | one pod, beside its Postgres | a cell (`gitdb.routers: 2`): serve, the registry, distribution and gitdb's parts as their own Deployments | as `standard` |
 | argocd-server, the repo server, the ApplicationSet controller | 1 each | 1 each | 2 each, with a PodDisruptionBudget of `minAvailable: 1` |
 | Dex | off | on | on |
 | The notifications controller | off, unless `--notify` | on | on |

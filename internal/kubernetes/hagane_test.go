@@ -54,7 +54,7 @@ func TestCreateHagane(t *testing.T) {
 			t.Errorf("spec.%s = %q, want %q", path, got, want)
 		}
 	}
-	// The charts need a registry, which only the Cell topology has.
+	// The charts need a registry.
 	if _, ok, _ := unstructured.NestedMap(h.Object, SPEC, "registry"); !ok {
 		t.Error("no spec.registry")
 	}
@@ -135,6 +135,26 @@ func TestCreateHagane(t *testing.T) {
 
 	if err := k.CreateHagane(ArgoReader, testHaganeHost, nil); err == nil {
 		t.Error("CreateHagane as argocd succeeded")
+	}
+}
+
+// TestHaganeProfile checks cutdown leaves the Hagane one pod, and the other
+// profiles keep it a cell.
+func TestHaganeProfile(t *testing.T) {
+	for p, want := range map[Profile]int64{"": 0, ProfileCutdown: 0, ProfileStandard: 2, ProfileHA: 2} {
+		k := haganeK8s(t)
+		k.UseProfile(p)
+		h := k.haganeObject(testHaganeHost)
+		got, ok, _ := unstructured.NestedInt64(h.Object, SPEC, "gitdb", "routers")
+		if want == 0 && ok {
+			t.Errorf("%q: spec.gitdb.routers = %d, want unset, for one pod", p, got)
+		}
+		if want > 0 && got != want {
+			t.Errorf("%q: spec.gitdb.routers = %d, want %d, for a cell", p, got, want)
+		}
+		if _, ok, _ := unstructured.NestedMap(h.Object, SPEC, "registry"); !ok {
+			t.Errorf("%q: no spec.registry", p)
+		}
 	}
 }
 

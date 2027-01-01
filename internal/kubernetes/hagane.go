@@ -58,12 +58,12 @@ func HaganeBootstrapSecret(user string) string {
 	return user + "-" + HaganeBootstrapToken + "-token"
 }
 
-// hagane returns the Hagane: Cell topology, since the charts need
-// spec.registry, which the single-pod topology has none of; one gitdb node,
-// in gitdb's single-node profile; the same Ingress the Forge has; and
-// OpenPGP signing of the commits gitdb makes, merges above all.
+// haganeObject returns the Hagane: one gitdb node, in gitdb's single-node
+// profile; a registry for the charts; the same Ingress the Forge has; and
+// OpenPGP signing of the commits gitdb makes, merges above all. Its size
+// is the profile's: see Profile.haganeCellRouters.
 func (k *K8s) haganeObject(domain string) *unstructured.Unstructured {
-	return &unstructured.Unstructured{Object: map[string]interface{}{
+	h := &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: forgeAPIVersion,
 		KIND:       KindHagane,
 		METADATA: map[string]interface{}{
@@ -96,6 +96,11 @@ func (k *K8s) haganeObject(domain string) *unstructured.Unstructured {
 			"trustCA":      map[string]interface{}{NAME: haganeTrustCA},
 		},
 	}}
+	if n := k.profile.haganeCellRouters(); n > 0 {
+		gitdb := h.Object[SPEC].(map[string]interface{})["gitdb"].(map[string]interface{})
+		gitdb["routers"] = n
+	}
+	return h
 }
 
 // haganeTrustCA is the Secret, beside the Hagane, of the pivot CA's
@@ -394,8 +399,8 @@ func objCondition(o *unstructured.Unstructured, typ string) (status, reason, mes
 }
 
 // HaganeServePod returns a running pod of hagane serve, to port-forward to:
-// in the Cell topology serve is a Deployment, so its pods' names aren't
-// known ahead.
+// in a cell serve is a Deployment, so its pods' names aren't known ahead,
+// and one pod is <name>-0; both have the serve label.
 func (k *K8s) HaganeServePod() (string, error) {
 	sel := "app.kubernetes.io/instance=" + k.forge + ",app.kubernetes.io/part-of=hagane," + haganeServeLabel + "=true"
 	pods, err := k.client.Resource(podsGVR).Namespace(k.namespace).List(k.ctx, metav1.ListOptions{LabelSelector: sel})
