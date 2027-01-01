@@ -34,10 +34,12 @@ const (
 )
 
 // HaganeVersion is the Hagane release pivot runs, and GitdbVersion the
-// gitdb release it runs on. gitdb v0.2.4 is the first that keeps an OpenPGP
-// file key's fingerprint across restarts, which signing in a Cell needs.
+// gitdb release it runs on. Hagane 0.2.0 is the first that's an OAuth2 and
+// OpenID Connect provider, which Argo CD's SSO needs; gitdb v0.2.4 is the
+// first that keeps an OpenPGP file key's fingerprint across restarts, which
+// signing in a Cell needs.
 const (
-	HaganeVersion = "0.1.1"
+	HaganeVersion = "0.2.0"
 	GitdbVersion  = "0.2.4"
 )
 
@@ -64,12 +66,6 @@ func (f Forge) Title() string {
 		return "Hagane"
 	}
 	return "Forgejo"
-}
-
-// SSO is whether Argo CD signs people in through f. Hagane has no OAuth2
-// provider yet, so in Hagane mode only Argo CD's local admin signs in.
-func (f Forge) SSO() bool {
-	return f != Hagane
 }
 
 // Kind is forge-operator's kind for f: Forge, or Hagane.

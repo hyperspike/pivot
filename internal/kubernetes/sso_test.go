@@ -37,6 +37,10 @@ func TestCreateArgoSSO(t *testing.T) {
 		if ns, _, _ := unstructured.NestedString(app.Object, SPEC, "instance", NAMESPACE); ns != DefaultNamespace {
 			t.Errorf("%s: instance namespace = %q", app.GetName(), ns)
 		}
+		// A Forge, forge-operator's default kind.
+		if _, ok, _ := unstructured.NestedString(app.Object, SPEC, "instance", KIND); ok {
+			t.Errorf("%s: instance has a kind", app.GetName())
+		}
 		if s, _, _ := unstructured.NestedString(app.Object, SPEC, "secretName"); s != want[i].secret {
 			t.Errorf("%s: secretName = %q", app.GetName(), s)
 		}

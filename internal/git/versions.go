@@ -72,7 +72,7 @@ var DefaultVersions = Versions{
 	CertManager:      "v1.22.0",
 	ValkeyOperator:   "v0.7.1",
 	CNPG:             "v1.31.0",
-	ForgeOperator:    "v0.12.0",
+	ForgeOperator:    "v0.13.0",
 	Crucible:         "v0.3.0",
 	ArgoCDAgent:      "v0.11.1",
 	ExternalDNS:      "v0.24.0",

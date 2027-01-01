@@ -148,7 +148,8 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 	oidc, err := goyaml.Marshal(oidcConfig{
 		Name: s.Forge.Title(),
 		// The forge's issuer is its ROOT_URL without the trailing slash
-		// (Gitea 1.27 and Forgejo 17 alike), and Argo CD's go-oidc refuses
+		// (Gitea 1.27 and Forgejo 17 alike; Hagane's is its external URL),
+		// and Argo CD's go-oidc refuses
 		// a provider whose discovery document names any other issuer.
 		Issuer:          "https://" + s.GiteaHost,
 		ClientID:        "$" + ArgoOAuthSecret + ":clientID",
@@ -167,12 +168,6 @@ func (s ArgoSettings) Values() (map[string]interface{}, error) {
 			"policy.csv": "g, " + infraOrg + ":" + AdminTeam + ", role:admin\n" +
 				"g, " + infraOrg + ":" + ReadersTeam + ", role:readonly\n",
 		},
-	}
-	if !s.Forge.SSO() {
-		// No one signs in through the forge, so only the local admin
-		// does (docs/design/hagane.md).
-		delete(configs, "cm")
-		delete(configs, "rbac")
 	}
 	certs := map[string]interface{}{}
 	if len(s.CA) > 0 {

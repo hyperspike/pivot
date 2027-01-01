@@ -465,19 +465,17 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Fatalw("failed to add Argo CD's bot", "error", err)
 			}
 		}
-		if forge.SSO() {
-			if err := k8s.CreateArgoSSO(argoHost); err != nil {
-				log.Fatalw("failed to create argocd oauth apps", "error", err)
-			}
-			apps, err := k8s.ArgoSSOYAML()
-			if err != nil {
-				log.Fatalw("failed to marshal argocd oauth apps", "error", err)
-			}
-			// In argocd/, not the forge's directory: the kustomization's namespace would
-			// move them out of argocd, where Argo CD reads their Secrets.
-			if err := r.AddToKustomization("argocd", "oauthapps.yaml", "resources", apps); err != nil {
-				log.Fatalw("failed to add argocd oauth apps", "error", err)
-			}
+		if err := k8s.CreateArgoSSO(argoHost); err != nil {
+			log.Fatalw("failed to create argocd oauth apps", "error", err)
+		}
+		apps, err := k8s.ArgoSSOYAML()
+		if err != nil {
+			log.Fatalw("failed to marshal argocd oauth apps", "error", err)
+		}
+		// In argocd/, not the forge's directory: the kustomization's namespace would
+		// move them out of argocd, where Argo CD reads their Secrets.
+		if err := r.AddToKustomization("argocd", "oauthapps.yaml", "resources", apps); err != nil {
+			log.Fatalw("failed to add argocd oauth apps", "error", err)
 		}
 		// What needs Argo CD, while the forge comes up.
 		if err := jobs.argoCD.wait(); err != nil {
@@ -739,6 +737,11 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 		if invite != "" {
 			// Not logged: until it's used, the link is a credential.
 			fmt.Println("\nEnrol as the Hagane's owner, with a passkey:\n" + invite)
+			// Argo CD's admins are the infra org's admin team, and the
+			// owner can't be a member until they've enrolled.
+			fmt.Println("\nThen, to sign in to Argo CD at https://" + argoHost + " as an admin, add " +
+				viper.GetString("PIVOT_HAGANE_OWNER") + " to the members of the infra Org's admin team in " +
+				repoDir + "/" + forgeFile + ", and push.")
 		}
 	},
 }
