@@ -17,8 +17,8 @@ import (
 
 // haganesGVR is forge-operator's Hagane kind.
 var (
-	haganesGVR = schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: "haganes"}
-	usersGVR   = schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: "users"}
+	haganesGVR = schema.GroupVersionResource{Group: forgeGroup, Version: "v1", Resource: "haganes"}
+	usersGVR   = schema.GroupVersionResource{Group: forgeGroup, Version: "v1", Resource: "users"}
 )
 
 const (

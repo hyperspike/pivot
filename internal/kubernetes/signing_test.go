@@ -194,7 +194,7 @@ func TestCreateNewForgeRefusesExisting(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(apiStatus(apierrors.NewAlreadyExists(
-			schema.GroupResource{Group: "hyperspike.io", Resource: "repoes"}, "infra").ErrStatus))
+			schema.GroupResource{Group: forgeGroup, Resource: "repoes"}, "infra").ErrStatus))
 	}))
 	defer srv.Close()
 	client, err := dynamic.NewForConfig(&rest.Config{Host: srv.URL})

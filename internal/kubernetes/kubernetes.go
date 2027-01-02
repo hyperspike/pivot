@@ -319,7 +319,7 @@ func (k *K8s) createNewForge(resource string, obj *unstructured.Unstructured) er
 }
 
 func (k *K8s) createForgeObject(resource string, obj *unstructured.Unstructured, keepExisting bool) error {
-	gvr := schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: resource}
+	gvr := schema.GroupVersionResource{Group: forgeGroup, Version: "v1", Resource: resource}
 	return k.retry("forge-operator "+resource, func() error { return k.createObject(gvr, obj, keepExisting) })
 }
 
