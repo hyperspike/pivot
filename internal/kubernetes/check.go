@@ -67,8 +67,8 @@ var (
 	namespacesGVR     = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 	certificatesGVR   = schema.GroupVersionResource{Group: certManagerGroup, Version: "v1", Resource: "certificates"}
 	clusterIssuersGVR = schema.GroupVersionResource{Group: certManagerGroup, Version: "v1", Resource: "clusterissuers"}
-	forgesGVR         = schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: "forges"}
-	oauthAppsGVR      = schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: "oauthapps"}
+	forgesGVR         = schema.GroupVersionResource{Group: forgeGroup, Version: "v1", Resource: "forges"}
+	oauthAppsGVR      = schema.GroupVersionResource{Group: forgeGroup, Version: "v1", Resource: "oauthapps"}
 	appProjectsGVR    = schema.GroupVersionResource{Group: argoGroup, Version: "v1alpha1", Resource: "appprojects"}
 	appSetsGVR        = schema.GroupVersionResource{Group: argoGroup, Version: "v1alpha1", Resource: "applicationsets"}
 	applicationsGVR   = schema.GroupVersionResource{Group: argoGroup, Version: "v1alpha1", Resource: "applications"}

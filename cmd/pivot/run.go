@@ -622,6 +622,13 @@ it skips only the cluster and the pushes. Delete infra/ before a real run.`,
 				log.Warnw("failed to restart Argo CD's repo server, so it trusts "+forge.Title()+"'s signing key "+
 					"only once the kubelet refreshes its keys", "error", err)
 			}
+			if forge == kubernetes.Hagane {
+				if err := watch.time("hagane gitdb users", func() error {
+					return k8s.SyncHaganeGitdb(user, haganeReadyTimeout)
+				}); err != nil {
+					log.Fatalw("failed to put pivot's and Argo CD's bots into Hagane's gitdb", "error", err)
+				}
+			}
 			err = watch.time("push infra", func() error {
 				return pushWithRetry(log, func() error { return r.PushBasic("local", user, pushPass) })
 			})
