@@ -16,7 +16,10 @@ import (
 // differs from Forgejo and why.
 
 // haganesGVR is forge-operator's Hagane kind.
-var haganesGVR = schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: "haganes"}
+var (
+	haganesGVR = schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: "haganes"}
+	usersGVR   = schema.GroupVersionResource{Group: "hyperspike.io", Version: "v1", Resource: "users"}
+)
 
 const (
 	// HaganeBootstrapToken is the name of the pivot bot's token, which
@@ -253,6 +256,7 @@ func (k *K8s) CreateHagane(user, domain string, ca []byte) error {
 			privateKey:     true,
 			descriptionKey: "The components' Helm charts, which Argo CD installs",
 			"org":          map[string]interface{}{NAME: infraOrg},
+			teamsKey:       haganeRepoTeams(),
 		},
 	}}
 	k.list[GITEA] = append(k.list[GITEA], charts)
@@ -284,12 +288,21 @@ func (k *K8s) haganeInfraRepo(bypassers []string) *unstructured.Unstructured {
 	spec["branchProtections"] = []interface{}{protection}
 	spec["org"] = map[string]interface{}{NAME: infraOrg}
 	spec["webhooks"] = []interface{}{argoWebhook()}
+	spec[teamsKey] = haganeRepoTeams()
 	return &unstructured.Unstructured{Object: map[string]interface{}{
 		APIVERSION: forgeAPIVersion,
 		KIND:       kindRepo,
 		METADATA:   map[string]interface{}{NAME: "infra", NAMESPACE: k.namespace},
 		SPEC:       spec,
 	}}
+}
+
+// haganeRepoTeams are the infra org's teams a Repo on a Hagane names. The
+// Org's includeAllRepos is Gitea's: on a Hagane forge-operator grants a
+// team a repo only from the Repo's spec.teams, at the Org team's
+// permission, so without these neither pivot nor Argo CD can see it.
+func haganeRepoTeams() []interface{} {
+	return []interface{}{AdminTeam, ReadersTeam}
 }
 
 // HaganeToken returns the pivot bot's bootstrap token, waiting for
@@ -320,6 +333,7 @@ func (k *K8s) HaganeToken(user string, timeout time.Duration) (string, error) {
 const (
 	botKey    = "bot"
 	tokensKey = "tokens"
+	teamsKey  = "teams"
 	kindRepo  = "Repo"
 )
 
@@ -436,4 +450,44 @@ func (k *K8s) InviteHaganeOwner(login string) (string, error) {
 		return "", errors.Wrapf(err, "inviting %s as the owner of the Hagane's enterprise", login)
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// SyncHaganeGitdb puts the pivot bot, user, and Argo CD's reader into
+// gitdb, once forge-operator has made both in the Hagane. Hagane makes a
+// person's gitdb account at sign-in, and its agents' and Actions bot's
+// when they first use git, but an enterprise bot's only when hagane
+// sync-gitdb-users runs: until then git over HTTPS refuses it ("Your
+// account isn't in gitdb yet"). The sync is idempotent, and runs in
+// serve's container, which has the migrator's database URL it needs.
+func (k *K8s) SyncHaganeGitdb(user string, timeout time.Duration) error {
+	bots := []struct{ namespace, name string }{{k.namespace, user}, {ARGOCD, ArgoReader}}
+	deadline := time.Now().Add(timeout)
+	for _, b := range bots {
+		for {
+			u, err := k.client.Resource(usersGVR).Namespace(b.namespace).Get(k.ctx, b.name, metav1.GetOptions{})
+			if err == nil {
+				if ok, _, _ := unstructured.NestedBool(u.Object, "status", "provisioned"); ok {
+					break
+				}
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("forge-operator didn't make the bot %s/%s in the Hagane in %s; check the User's Ready condition",
+					b.namespace, b.name, timeout)
+			}
+			select {
+			case <-k.ctx.Done():
+				return k.ctx.Err()
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+	pod, err := k.HaganeServePod()
+	if err != nil {
+		return err
+	}
+	if _, err := k.execInPod(k.namespace, pod, haganeContainer,
+		[]string{"/usr/local/bin/hagane", "sync-gitdb-users"}); err != nil {
+		return errors.Wrap(err, "syncing the Hagane's bots into gitdb")
+	}
+	return nil
 }

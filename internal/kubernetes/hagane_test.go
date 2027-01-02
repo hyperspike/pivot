@@ -63,6 +63,15 @@ func TestCreateHagane(t *testing.T) {
 		t.Errorf("pivot-ca's ca.crt = %q", got)
 	}
 
+	// Hagane ignores the Org's includeAllRepos: each Repo names the teams
+	// that get it, or pivot can't push and Argo CD can't read.
+	for _, name := range []string{HaganeChartsRepo, "infra"} {
+		teams, _, _ := unstructured.NestedSlice(haganeObj(t, objs, kindRepo, name).Object, SPEC, teamsKey)
+		if len(teams) != 2 || teams[0] != AdminTeam || teams[1] != ReadersTeam {
+			t.Errorf("Repo %s's teams = %v, want [%s %s]", name, teams, AdminTeam, ReadersTeam)
+		}
+	}
+
 	// pivot is a bot with a token, not a password; there's no password
 	// Secret, and nothing is anyone's admin.
 	bot := haganeObj(t, objs, kindUser, testAdmin)
